@@ -7,7 +7,7 @@ import (
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
 	"github.com/luispabon/steiner/internal/diagnostics"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/tool"
@@ -25,7 +25,7 @@ type DelegateDeps struct {
 	// Provider is the active provider used for child delegation runs.
 	Provider provider.Provider
 	// Events receives run and tool events emitted while building delegation handlers.
-	Events output.EventSink
+	Events evt.EventSink
 	// WorkDir is the working directory passed to delegated child agents.
 	WorkDir string
 	// HomeDir is the home directory passed to delegated child agents.
@@ -123,7 +123,7 @@ type DelegateDeps struct {
 	// ChildEvents receives child and Delegation* events. Children outlive the
 	// run that spawned them, so callers pass a runtime-lifetime sink here rather
 	// than a per-run one. When nil, Events is used.
-	ChildEvents output.EventSink
+	ChildEvents evt.EventSink
 	// ExtraAllowedTools provides per-agent-type extra tool names that should be
 	// included in child registries beyond the built-in allowlists. Keys are agent
 	// types; values are sorted, deduplicated registered tool names. Nil or empty

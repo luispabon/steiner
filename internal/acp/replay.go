@@ -9,7 +9,7 @@ import (
 	sdk "github.com/caelis-labs/acp-go-sdk"
 
 	"github.com/luispabon/steiner/internal/agent"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/tool"
 )
@@ -240,7 +240,7 @@ func (r *replayState) emitAssistantMessage(messageIndex int, msg agent.Message) 
 }
 
 func (r *replayState) emitToolCall(call agent.ToolCall, result *agent.Message, delivered delegationResult, hasDelivered bool) error {
-	started, ok := translateToolCallStarted(output.ToolCallStartedEvent{
+	started, ok := translateToolCallStarted(evt.ToolCallStartedEvent{
 		CallID:    call.ID,
 		Tool:      call.Name,
 		Arguments: call.Arguments,
@@ -253,7 +253,7 @@ func (r *replayState) emitToolCall(call agent.ToolCall, result *agent.Message, d
 	if err := r.emit(started); err != nil {
 		return err
 	}
-	finished, ok := translateToolCallFinished(output.ToolCallFinishedEvent{
+	finished, ok := translateToolCallFinished(evt.ToolCallFinishedEvent{
 		CallID: call.ID,
 		Tool:   call.Name,
 		Result: outcome.result,
@@ -489,7 +489,7 @@ func compactionRunText(run []agent.Message) string {
 // compactionReplayLine renders a compaction summary as one bounded line for
 // clients that do not support compaction updates.
 func compactionReplayLine(summary string) string {
-	preview := output.TruncateWithEllipsis(summary, compactionReplayDetail)
+	preview := evt.TruncateWithEllipsis(summary, compactionReplayDetail)
 	if preview == "" {
 		return compactionReplayTitle
 	}

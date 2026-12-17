@@ -8,7 +8,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 // Content-pipeline benchmarks: the cost of appending to / rebuilding a long
@@ -60,7 +60,7 @@ func newContentBenchModelWithClock(clock *testClock) *Model {
 		m = clock.attach(m)
 	}
 	m = updateModelDirect(m, tea.WindowSizeMsg{Width: 120, Height: 40})
-	return updateModelDirect(m, runtimeEventMsg{Event: output.NewRunStartedEvent("interactive", "bench-model", "", 4, 256)})
+	return updateModelDirect(m, runtimeEventMsg{Event: evt.NewRunStartedEvent("interactive", "bench-model", "", 4, 256)})
 }
 
 // benchEventTime pins every fixture event so transcript timestamps render the
@@ -69,7 +69,7 @@ func newContentBenchModelWithClock(clock *testClock) *Model {
 // second-resolution timestamps.
 var benchEventTime = time.Date(2026, 10, 4, 12, 0, 0, 0, time.UTC)
 
-func benchEvent(event output.Event) output.Event {
+func benchEvent(event evt.Event) evt.Event {
 	event.Timestamp = benchEventTime
 	return event
 }
@@ -81,20 +81,20 @@ func populateLongTranscript(m *Model, n int) *Model {
 	toolOut := strings.Repeat("package main\n\nfunc main() {\n\tprintln(\"hello\")\n}\n", 8)
 	for i := 0; i < n; i++ {
 		if i%6 == 0 {
-			m = updateModelDirect(m, runtimeEventMsg{Event: benchEvent(output.NewUserInputEvent(fmt.Sprintf("please look at module %d and tell me what it does", i), "interactive", nil))})
+			m = updateModelDirect(m, runtimeEventMsg{Event: benchEvent(evt.NewUserInputEvent(fmt.Sprintf("please look at module %d and tell me what it does", i), "interactive", nil))})
 		}
-		m = updateModelDirect(m, runtimeEventMsg{Event: benchEvent(output.NewAssistantMessageEvent(1, "assistant", benchMarkdownReply))})
+		m = updateModelDirect(m, runtimeEventMsg{Event: benchEvent(evt.NewAssistantMessageEvent(1, "assistant", benchMarkdownReply))})
 		id := fmt.Sprintf("call_%d", i)
 		name := "read"
 		if i%3 == 1 {
 			name = "bash"
 		}
-		m = updateModelDirect(m, runtimeEventMsg{Event: benchEvent(output.NewToolCallStartedEvent(1, name, id, map[string]any{"file_path": fmt.Sprintf("/src/mod%d/main.go", i)}))})
-		m = updateModelDirect(m, runtimeEventMsg{Event: benchEvent(output.NewToolCallFinishedEvent(1, name, id, toolOut, nil))})
+		m = updateModelDirect(m, runtimeEventMsg{Event: benchEvent(evt.NewToolCallStartedEvent(1, name, id, map[string]any{"file_path": fmt.Sprintf("/src/mod%d/main.go", i)}))})
+		m = updateModelDirect(m, runtimeEventMsg{Event: benchEvent(evt.NewToolCallFinishedEvent(1, name, id, toolOut, nil))})
 		if i%10 == 5 {
 			a := fmt.Sprintf("done_%d", i)
-			m = updateModelDirect(m, runtimeEventMsg{Event: benchEvent(output.NewDelegationStartedEvent(agentOcc(a), "investigate "+a, "", ""))})
-			m = updateModelDirect(m, runtimeEventMsg{Event: benchEvent(output.NewDelegationCompleteEvent(output.DelegationCompleteParams{
+			m = updateModelDirect(m, runtimeEventMsg{Event: benchEvent(evt.NewDelegationStartedEvent(agentOcc(a), "investigate "+a, "", ""))})
+			m = updateModelDirect(m, runtimeEventMsg{Event: benchEvent(evt.NewDelegationCompleteEvent(evt.DelegationCompleteParams{
 				DelegationOccurrence: agentOcc(a), Status: "complete", TurnCount: 3, TokenCount: 900, ToolCallCount: 4,
 				Output: strings.Repeat("finding about the module. ", 20),
 			}))})
@@ -132,7 +132,7 @@ func BenchmarkContentStreamDelta(b *testing.B) {
 	benchTranscriptSizes(b, func(b *testing.B, n int) {
 		benchResetEvery(b, 100, func() *Model { return populateLongTranscript(newContentBenchModel(), n) },
 			func(m *Model, _ int) {
-				stepSync(m, runtimeEventMsg{Event: output.NewAssistantChunkEventWithSource(2, "and some more streamed words, ", output.ChunkSourceAssistant)})
+				stepSync(m, runtimeEventMsg{Event: evt.NewAssistantChunkEventWithSource(2, "and some more streamed words, ", evt.ChunkSourceAssistant)})
 			})
 	})
 }
@@ -142,10 +142,10 @@ func BenchmarkContentStreamDelta(b *testing.B) {
 func BenchmarkContentStreamDeltaLongBuffer(b *testing.B) {
 	benchResetEvery(b, 100, func() *Model {
 		m := populateLongTranscript(newContentBenchModel(), 200)
-		m = updateModelDirect(m, runtimeEventMsg{Event: output.NewAssistantChunkEventWithSource(2, strings.Repeat("streamed words here ", 400), output.ChunkSourceAssistant)})
+		m = updateModelDirect(m, runtimeEventMsg{Event: evt.NewAssistantChunkEventWithSource(2, strings.Repeat("streamed words here ", 400), evt.ChunkSourceAssistant)})
 		return m
 	}, func(m *Model, _ int) {
-		stepSync(m, runtimeEventMsg{Event: output.NewAssistantChunkEventWithSource(2, "and some more streamed words, ", output.ChunkSourceAssistant)})
+		stepSync(m, runtimeEventMsg{Event: evt.NewAssistantChunkEventWithSource(2, "and some more streamed words, ", evt.ChunkSourceAssistant)})
 	})
 }
 
@@ -160,9 +160,9 @@ func BenchmarkContentStreamDeltaLongBuffer32K(b *testing.B) {
 	buf.WriteString(strings.Repeat("streamed words here ", 400))
 	benchResetEvery(b, 100, func() *Model {
 		m := populateLongTranscript(newContentBenchModel(), 200)
-		return updateModelDirect(m, runtimeEventMsg{Event: output.NewAssistantChunkEventWithSource(2, buf.String(), output.ChunkSourceAssistant)})
+		return updateModelDirect(m, runtimeEventMsg{Event: evt.NewAssistantChunkEventWithSource(2, buf.String(), evt.ChunkSourceAssistant)})
 	}, func(m *Model, _ int) {
-		stepSync(m, runtimeEventMsg{Event: output.NewAssistantChunkEventWithSource(2, "and some more streamed words, ", output.ChunkSourceAssistant)})
+		stepSync(m, runtimeEventMsg{Event: evt.NewAssistantChunkEventWithSource(2, "and some more streamed words, ", evt.ChunkSourceAssistant)})
 	})
 }
 
@@ -175,7 +175,7 @@ func BenchmarkContentThinkingDelta(b *testing.B) {
 func benchThinkingDelta(b *testing.B, n int) {
 	benchResetEvery(b, 100, func() *Model { return populateLongTranscript(newContentBenchModel(), n) },
 		func(m *Model, _ int) {
-			stepSync(m, runtimeEventMsg{Event: output.NewThinkingChunkEventWithSource(2, "considering the options carefully. ", output.ChunkSourceAssistant)})
+			stepSync(m, runtimeEventMsg{Event: evt.NewThinkingChunkEventWithSource(2, "considering the options carefully. ", evt.ChunkSourceAssistant)})
 		})
 }
 
@@ -184,7 +184,7 @@ func BenchmarkContentToolCallStart(b *testing.B) {
 	benchTranscriptSizes(b, func(b *testing.B, n int) {
 		benchResetEvery(b, 50, func() *Model { return populateLongTranscript(newContentBenchModel(), n) },
 			func(m *Model, i int) {
-				stepSync(m, runtimeEventMsg{Event: output.NewToolCallStartedEvent(2, "read", fmt.Sprintf("s_%d", i), map[string]any{"file_path": "/src/new.go"})})
+				stepSync(m, runtimeEventMsg{Event: evt.NewToolCallStartedEvent(2, "read", fmt.Sprintf("s_%d", i), map[string]any{"file_path": "/src/new.go"})})
 			})
 	})
 }
@@ -208,9 +208,9 @@ func benchToolCallFinish(b *testing.B, n int) {
 		}
 		b.StopTimer()
 		id := fmt.Sprintf("f_%d", i)
-		m = updateModelDirect(m, runtimeEventMsg{Event: output.NewToolCallStartedEvent(2, "read", id, map[string]any{"file_path": "/src/new.go"})})
+		m = updateModelDirect(m, runtimeEventMsg{Event: evt.NewToolCallStartedEvent(2, "read", id, map[string]any{"file_path": "/src/new.go"})})
 		b.StartTimer()
-		stepSync(m, runtimeEventMsg{Event: output.NewToolCallFinishedEvent(2, "read", id, toolOut, nil)})
+		stepSync(m, runtimeEventMsg{Event: evt.NewToolCallFinishedEvent(2, "read", id, toolOut, nil)})
 	}
 }
 
@@ -218,7 +218,7 @@ func startInflightChildren(m *Model, k int) []string {
 	ids := make([]string, k)
 	for j := 0; j < k; j++ {
 		ids[j] = fmt.Sprintf("child-%d", j)
-		m = updateModelDirect(m, runtimeEventMsg{Event: output.WithAgentScope(output.NewDelegationStartedEvent(callOcc("call_"+ids[j], ids[j]), "explore part "+ids[j], "", "explore"), ids[j])})
+		m = updateModelDirect(m, runtimeEventMsg{Event: evt.WithAgentScope(evt.NewDelegationStartedEvent(callOcc("call_"+ids[j], ids[j]), "explore part "+ids[j], "", "explore"), ids[j])})
 	}
 	return ids
 }
@@ -235,7 +235,7 @@ func BenchmarkContentDelegationChildEvent(b *testing.B) {
 			return m
 		}, func(m *Model, i int) {
 			id := ids[i%3]
-			stepSync(m, runtimeEventMsg{Event: output.WithAgentScope(output.NewAssistantChunkEventWithSource(1, "child output words. ", output.ChunkSourceAssistant), id)})
+			stepSync(m, runtimeEventMsg{Event: evt.WithAgentScope(evt.NewAssistantChunkEventWithSource(1, "child output words. ", evt.ChunkSourceAssistant), id)})
 		})
 	})
 }
@@ -252,8 +252,8 @@ func BenchmarkContentDelegationChildToolCall(b *testing.B) {
 		}, func(m *Model, i int) {
 			id := ids[i%3]
 			call := fmt.Sprintf("cc_%d", i)
-			stepSync(m, runtimeEventMsg{Event: output.WithAgentScope(output.NewToolCallStartedEvent(1, "read", call, map[string]any{"file_path": "/a.go"}), id)})
-			stepSync(m, runtimeEventMsg{Event: output.WithAgentScope(output.NewToolCallFinishedEvent(1, "read", call, "package a\n", nil), id)})
+			stepSync(m, runtimeEventMsg{Event: evt.WithAgentScope(evt.NewToolCallStartedEvent(1, "read", call, map[string]any{"file_path": "/a.go"}), id)})
+			stepSync(m, runtimeEventMsg{Event: evt.WithAgentScope(evt.NewToolCallFinishedEvent(1, "read", call, "package a\n", nil), id)})
 		})
 	})
 }

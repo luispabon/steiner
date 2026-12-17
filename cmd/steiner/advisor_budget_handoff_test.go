@@ -15,7 +15,7 @@ import (
 
 	"github.com/luispabon/steiner/internal/advisor"
 	"github.com/luispabon/steiner/internal/config"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/session"
 )
@@ -111,11 +111,11 @@ func TestCLIAdvisorBudgetResetsOnAcceptedWorkflowHandoff(t *testing.T) {
 		workDir:      workDir,
 		homeDir:      t.TempDir(),
 		sessionStore: store,
-		events: output.SinkFunc(func(event output.Event) {
+		events: evt.SinkFunc(func(event evt.Event) {
 			switch event.Type {
-			case output.EventTypeWorkflowHandoffRequested:
+			case evt.EventTypeWorkflowHandoffRequested:
 				signalOnce(requested)
-			case output.EventTypeWorkflowHandoffAccepted:
+			case evt.EventTypeWorkflowHandoffAccepted:
 				signalOnce(accepted)
 			}
 		}),

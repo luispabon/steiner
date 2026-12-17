@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 )
@@ -44,7 +44,7 @@ type summaryCalls struct {
 	// cleared reports that a call retired the main generation's backend state.
 	cleared bool
 	// attempts records every reply of the stage in order, with its classification.
-	attempts []output.CompactionSummaryAttempt
+	attempts []evt.CompactionSummaryAttempt
 }
 
 // summarizeCompactionCalls runs the summary calls of one stage. The first call
@@ -171,8 +171,8 @@ func quoteAttemptedToolCalls(calls []provider.ToolCall) []string {
 // summaryAttemptRecord records one reply as the provider sent it, with the stage's
 // classification. CompletionTokens stays nil when the provider reported no usage, so
 // a reported zero is kept apart from no report.
-func summaryAttemptRecord(attempt int, response provider.ChatResponse, reason string) output.CompactionSummaryAttempt {
-	record := output.CompactionSummaryAttempt{
+func summaryAttemptRecord(attempt int, response provider.ChatResponse, reason string) evt.CompactionSummaryAttempt {
+	record := evt.CompactionSummaryAttempt{
 		Attempt:          attempt,
 		FinishReason:     response.FinishReason,
 		ToolCalls:        len(response.Message.ToolCalls),
@@ -188,7 +188,7 @@ func summaryAttemptRecord(attempt int, response provider.ChatResponse, reason st
 
 // noteSummaryReply reports a recovered retry with each failed attempt's details, and
 // tool calls that came with the summary text. Both are notes: the stage still succeeds.
-func noteSummaryReply(sink output.EventSink, turn int, attempts []output.CompactionSummaryAttempt, response provider.ChatResponse) {
+func noteSummaryReply(sink evt.EventSink, turn int, attempts []evt.CompactionSummaryAttempt, response provider.ChatResponse) {
 	var notes []string
 	if n := len(attempts); n > 1 {
 		notes = append(notes, fmt.Sprintf("compaction summary recovered on attempt %d of %d", n, maxSummaryAttempts))
@@ -207,8 +207,8 @@ func noteSummaryReply(sink output.EventSink, turn int, attempts []output.Compact
 // emitCompactionNote reports notes while a compaction is still running. Its
 // compacting severity keeps the TUI in the compacting state, as the fallback
 // announcement does.
-func emitCompactionNote(sink output.EventSink, turn int, notes []string) {
-	emitEvent(sink, output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
+func emitCompactionNote(sink evt.EventSink, turn int, notes []string) {
+	emitEvent(sink, evt.NewContextDiagnosticsEvent(evt.ContextDiagnosticsEvent{
 		Kind:     "compaction",
 		Scope:    "conversation",
 		Turn:     turn,

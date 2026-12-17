@@ -9,15 +9,15 @@ import (
 
 	"charm.land/lipgloss/v2"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/tui/theme"
 )
 
 func TestDelegationCacheReleasedAddsNoTranscriptItem(t *testing.T) {
 	t.Parallel()
 	buffer := newTestBuffer(t)
-	buffer.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", "call_1", map[string]any{"type": "code", "task": "inspect cache"}))
-	buffer.AppendEvent(output.NewDelegationCacheWaitingEvent(callOcc("call_1", "child-1"), time.Now().Add(time.Second)))
+	buffer.AppendEvent(evt.NewToolCallStartedEvent(1, "sub_agent", "call_1", map[string]any{"type": "code", "task": "inspect cache"}))
+	buffer.AppendEvent(evt.NewDelegationCacheWaitingEvent(callOcc("call_1", "child-1"), time.Now().Add(time.Second)))
 	before := len(buffer.segments)
 
 	loc, ok := buffer.activeDelegations["child-1"]
@@ -25,7 +25,7 @@ func TestDelegationCacheReleasedAddsNoTranscriptItem(t *testing.T) {
 		t.Fatal("delegation is not cache-waiting before delegation_cache_released")
 	}
 
-	buffer.AppendEvent(output.NewDelegationCacheReleasedEvent(callOcc("call_1", "child-1"), output.DelegationCacheReleaseTimeout, 10_000))
+	buffer.AppendEvent(evt.NewDelegationCacheReleasedEvent(callOcc("call_1", "child-1"), evt.DelegationCacheReleaseTimeout, 10_000))
 
 	if got := len(buffer.segments); got != before {
 		t.Fatalf("segments after delegation_cache_released = %d, want %d (no transcript item)", got, before)
@@ -45,8 +45,8 @@ func TestDelegationCacheWaitingBindsAndClears(t *testing.T) {
 	}
 	deadline := time.Now().Add(10 * time.Second)
 
-	buffer.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", "call_1", map[string]any{"type": "code", "task": "inspect cache"}))
-	buffer.AppendEvent(output.NewDelegationCacheWaitingEvent(callOcc("call_1", "child-1"), deadline))
+	buffer.AppendEvent(evt.NewToolCallStartedEvent(1, "sub_agent", "call_1", map[string]any{"type": "code", "task": "inspect cache"}))
+	buffer.AppendEvent(evt.NewDelegationCacheWaitingEvent(callOcc("call_1", "child-1"), deadline))
 
 	loc, ok := buffer.activeDelegations["child-1"]
 	if !ok || loc.dd == nil {
@@ -59,7 +59,7 @@ func TestDelegationCacheWaitingBindsAndClears(t *testing.T) {
 		t.Fatalf("cacheWaitDeadline = %d, want %d", loc.dd.cacheWaitDeadline, deadline.UnixNano())
 	}
 
-	buffer.AppendEvent(output.NewDelegationCacheWaitingEvent(output.DelegationOccurrence{AgentID: "unknown"}, deadline))
+	buffer.AppendEvent(evt.NewDelegationCacheWaitingEvent(evt.DelegationOccurrence{AgentID: "unknown"}, deadline))
 	if _, ok := buffer.activeDelegations["unknown"]; ok {
 		t.Fatal("unknown delegation was added for empty CallID")
 	}
@@ -67,7 +67,7 @@ func TestDelegationCacheWaitingBindsAndClears(t *testing.T) {
 		t.Fatal("empty-CallID event changed existing delegation state")
 	}
 
-	buffer.AppendEvent(output.NewDelegationStartedEvent(callOcc("call_1", "child-1"), "inspect cache", "", ""))
+	buffer.AppendEvent(evt.NewDelegationStartedEvent(callOcc("call_1", "child-1"), "inspect cache", "", ""))
 	if loc.dd.cacheWaiting {
 		t.Fatal("cacheWaiting = true after DelegationStarted, want false")
 	}
@@ -76,9 +76,9 @@ func TestDelegationCacheWaitingBindsAndClears(t *testing.T) {
 func TestDelegationCacheWaitingProductionEventOrder(t *testing.T) {
 	t.Parallel()
 	buffer := newTestBuffer(t)
-	buffer.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", "call-production", map[string]any{"type": "code", "task": "wait for cache"}))
-	buffer.AppendEvent(output.NewDelegationStartedEvent(callOcc("call-production", "child-production"), "wait for cache", "", ""))
-	buffer.AppendEvent(output.NewDelegationCacheWaitingEvent(callOcc("call-production", "child-production"), time.Now().Add(time.Second)))
+	buffer.AppendEvent(evt.NewToolCallStartedEvent(1, "sub_agent", "call-production", map[string]any{"type": "code", "task": "wait for cache"}))
+	buffer.AppendEvent(evt.NewDelegationStartedEvent(callOcc("call-production", "child-production"), "wait for cache", "", ""))
+	buffer.AppendEvent(evt.NewDelegationCacheWaitingEvent(callOcc("call-production", "child-production"), time.Now().Add(time.Second)))
 
 	loc, active := buffer.activeDelegations["child-production"]
 	if !active || loc.dd == nil {
@@ -91,7 +91,7 @@ func TestDelegationCacheWaitingProductionEventOrder(t *testing.T) {
 		t.Fatalf("active rows = %#v, want child-production", rows)
 	}
 
-	buffer.AppendEvent(output.WithAgentScope(output.NewModelCallStartedEvent(1, "backend-model", 1), "child-production"))
+	buffer.AppendEvent(evt.WithAgentScope(evt.NewModelCallStartedEvent(1, "backend-model", 1), "child-production"))
 	if loc.dd.cacheWaiting {
 		t.Fatal("cacheWaiting = true after first scoped child event, want false")
 	}
@@ -103,8 +103,8 @@ func TestDelegationCacheWaitingProductionEventOrder(t *testing.T) {
 func TestCacheWaitingCancellationLeavesElapsedEmpty(t *testing.T) {
 	t.Parallel()
 	buffer := newTestBuffer(t)
-	buffer.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", "call_1", map[string]any{"type": "code", "task": "wait for cache"}))
-	buffer.AppendEvent(output.NewDelegationCacheWaitingEvent(callOcc("call_1", "child-1"), time.Now().Add(time.Second)))
+	buffer.AppendEvent(evt.NewToolCallStartedEvent(1, "sub_agent", "call_1", map[string]any{"type": "code", "task": "wait for cache"}))
+	buffer.AppendEvent(evt.NewDelegationCacheWaitingEvent(callOcc("call_1", "child-1"), time.Now().Add(time.Second)))
 
 	loc := buffer.activeDelegations["child-1"]
 	if loc.dd == nil {
@@ -113,7 +113,7 @@ func TestCacheWaitingCancellationLeavesElapsedEmpty(t *testing.T) {
 	if loc.dd.startTime != 0 {
 		t.Fatalf("cache-waiting startTime = %d, want 0", loc.dd.startTime)
 	}
-	buffer.AppendEvent(output.NewStopReasonEvent(1, "cancelled", nil))
+	buffer.AppendEvent(evt.NewStopReasonEvent(1, "cancelled", nil))
 
 	if loc.dd.status != "failed" {
 		t.Fatalf("status = %q, want failed", loc.dd.status)
@@ -132,16 +132,16 @@ func TestHandleDelegationCompleteSetsCacheHitRateFromPayload(t *testing.T) {
 		activeDelegations: make(map[string]delegationLocator),
 	}
 
-	buffer.AppendEvent(output.Event{
-		Type: output.EventTypeDelegationStarted,
-		Payload: output.DelegationStartedEvent{
+	buffer.AppendEvent(evt.Event{
+		Type: evt.EventTypeDelegationStarted,
+		Payload: evt.DelegationStartedEvent{
 			DelegationOccurrence: agentOcc("child-cache"),
 			TaskPreview:          "task",
 		},
 	})
-	buffer.AppendEvent(output.Event{
-		Type: output.EventTypeDelegationComplete,
-		Payload: output.DelegationCompleteEvent{
+	buffer.AppendEvent(evt.Event{
+		Type: evt.EventTypeDelegationComplete,
+		Payload: evt.DelegationCompleteEvent{
 			DelegationOccurrence:     agentOcc("child-cache"),
 			Status:                   "complete",
 			TurnCount:                2,
@@ -177,9 +177,9 @@ func TestHandleDelegationCompleteSetsCacheHitRateFromPayload(t *testing.T) {
 func TestDelegationCompleteOverridesLiveCacheTotals(t *testing.T) {
 	t.Parallel()
 	b := newTestBuffer(t)
-	b.AppendEvent(output.NewDelegationStartedEvent(agentOcc("child-final-cache"), "inspect", "", ""))
-	b.AppendEvent(output.WithAgentScope(output.NewModelCallFinishedEvent(output.ModelCallFinishedParams{PromptTokens: 200, CacheReadTokens: 150, CacheReportedInputTokens: 200, CompletionTokens: 4}), "child-final-cache"))
-	b.AppendEvent(output.NewDelegationCompleteEvent(output.DelegationCompleteParams{
+	b.AppendEvent(evt.NewDelegationStartedEvent(agentOcc("child-final-cache"), "inspect", "", ""))
+	b.AppendEvent(evt.WithAgentScope(evt.NewModelCallFinishedEvent(evt.ModelCallFinishedParams{PromptTokens: 200, CacheReadTokens: 150, CacheReportedInputTokens: 200, CompletionTokens: 4}), "child-final-cache"))
+	b.AppendEvent(evt.NewDelegationCompleteEvent(evt.DelegationCompleteParams{
 		DelegationOccurrence:     agentOcc("child-final-cache"),
 		Status:                   "complete",
 		InputTokens:              30,
@@ -196,9 +196,9 @@ func TestDelegationCompleteOverridesLiveCacheTotals(t *testing.T) {
 func TestDelegationLiveCacheRateSkipsCallsWithNoReportedCache(t *testing.T) {
 	t.Parallel()
 	b := newTestBuffer(t)
-	b.AppendEvent(output.NewDelegationStartedEvent(agentOcc("child-mixed-cache"), "inspect", "", ""))
-	b.AppendEvent(output.WithAgentScope(output.NewModelCallFinishedEvent(output.ModelCallFinishedParams{PromptTokens: 100, CacheReadTokens: 50, CacheReportedInputTokens: 100}), "child-mixed-cache"))
-	b.AppendEvent(output.WithAgentScope(output.NewModelCallFinishedEvent(output.ModelCallFinishedParams{PromptTokens: 900}), "child-mixed-cache"))
+	b.AppendEvent(evt.NewDelegationStartedEvent(agentOcc("child-mixed-cache"), "inspect", "", ""))
+	b.AppendEvent(evt.WithAgentScope(evt.NewModelCallFinishedEvent(evt.ModelCallFinishedParams{PromptTokens: 100, CacheReadTokens: 50, CacheReportedInputTokens: 100}), "child-mixed-cache"))
+	b.AppendEvent(evt.WithAgentScope(evt.NewModelCallFinishedEvent(evt.ModelCallFinishedParams{PromptTokens: 900}), "child-mixed-cache"))
 
 	loc := b.activeDelegations["child-mixed-cache"]
 	if !loc.dd.cacheHitOK || loc.dd.cacheHitRate != 0.5 {
@@ -210,8 +210,8 @@ func TestDelegationLiveCacheRateSkipsCallsWithNoReportedCache(t *testing.T) {
 
 	// A provider that never reports cache fields shows no cache segment at all.
 	quiet := newTestBuffer(t)
-	quiet.AppendEvent(output.NewDelegationStartedEvent(agentOcc("child-no-cache"), "inspect", "", ""))
-	quiet.AppendEvent(output.WithAgentScope(output.NewModelCallFinishedEvent(output.ModelCallFinishedParams{PromptTokens: 900}), "child-no-cache"))
+	quiet.AppendEvent(evt.NewDelegationStartedEvent(agentOcc("child-no-cache"), "inspect", "", ""))
+	quiet.AppendEvent(evt.WithAgentScope(evt.NewModelCallFinishedEvent(evt.ModelCallFinishedParams{PromptTokens: 900}), "child-no-cache"))
 	quietLoc := quiet.activeDelegations["child-no-cache"]
 	if quietLoc.dd.cacheHitOK {
 		t.Fatal("cacheHitOK = true, want false when the provider reported no cache data")
@@ -224,8 +224,8 @@ func TestDelegationLiveCacheRateSkipsCallsWithNoReportedCache(t *testing.T) {
 func TestAdvisorCompleteOmitsCacheRateWhenProviderReportedNone(t *testing.T) {
 	t.Parallel()
 	b := newTestBuffer(t)
-	b.AppendEvent(output.NewAdvisorStartedEvent("advisor-model", 1, 1, "question", nil))
-	b.AppendEvent(output.NewAdvisorCompleteEvent(output.AdvisorCompleteParams{Model: "advisor-model", UseNumber: 1, MaxUses: 1, Note: "n", InputTokens: 500}))
+	b.AppendEvent(evt.NewAdvisorStartedEvent("advisor-model", 1, 1, "question", nil))
+	b.AppendEvent(evt.NewAdvisorCompleteEvent(evt.AdvisorCompleteParams{Model: "advisor-model", UseNumber: 1, MaxUses: 1, Note: "n", InputTokens: 500}))
 
 	dd := b.segments[0].delegData
 	if dd.cacheHitOK {
@@ -239,8 +239,8 @@ func TestAdvisorCompleteOmitsCacheRateWhenProviderReportedNone(t *testing.T) {
 func TestAdvisorBoxDoesNotUseModelCallCacheEvents(t *testing.T) {
 	t.Parallel()
 	b := newTestBuffer(t)
-	b.AppendEvent(output.NewAdvisorStartedEvent("advisor-model", 1, 1, "question", nil))
-	b.AppendEvent(output.NewModelCallFinishedEvent(output.ModelCallFinishedParams{PromptTokens: 200, CacheReadTokens: 150}))
+	b.AppendEvent(evt.NewAdvisorStartedEvent("advisor-model", 1, 1, "question", nil))
+	b.AppendEvent(evt.NewModelCallFinishedEvent(evt.ModelCallFinishedParams{PromptTokens: 200, CacheReadTokens: 150}))
 
 	if len(b.segments) == 0 || b.segments[0].delegData == nil {
 		t.Fatal("advisor segment not found")
@@ -258,14 +258,14 @@ func TestScopedDelegationEvents(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
 		name        string
-		event       output.Event
+		event       evt.Event
 		wantTPS     float64
 		wantHandled bool
 		wantNoState bool
 	}{
 		{
 			name: "model call finished updates output tps",
-			event: output.WithAgentScope(output.NewModelCallFinishedEvent(output.ModelCallFinishedParams{
+			event: evt.WithAgentScope(evt.NewModelCallFinishedEvent(evt.ModelCallFinishedParams{
 				Turn:      1,
 				OutputTPS: 42.1,
 			}), "child-1"),
@@ -274,15 +274,15 @@ func TestScopedDelegationEvents(t *testing.T) {
 		},
 		{
 			name: "model call finished with wrong payload",
-			event: output.WithAgentScope(output.Event{
-				Type:    output.EventTypeModelCallFinished,
-				Payload: output.APIResponseEvent{},
+			event: evt.WithAgentScope(evt.Event{
+				Type:    evt.EventTypeModelCallFinished,
+				Payload: evt.APIResponseEvent{},
 			}, "child-1"),
 			wantHandled: true,
 		},
 		{
 			name:        "api response is swallowed",
-			event:       output.WithAgentScope(output.NewAPIResponseEvent(nil, nil, "stop", nil), "child-1"),
+			event:       evt.WithAgentScope(evt.NewAPIResponseEvent(nil, nil, "stop", nil), "child-1"),
 			wantHandled: true,
 			wantNoState: true,
 		},
@@ -296,7 +296,7 @@ func TestScopedDelegationEvents(t *testing.T) {
 				styles:            testStyles(theme.AccentAmber),
 				activeDelegations: make(map[string]delegationLocator),
 			}
-			buffer.AppendEvent(output.NewDelegationStartedEvent(agentOcc("child-1"), "inspect docs", "", ""))
+			buffer.AppendEvent(evt.NewDelegationStartedEvent(agentOcc("child-1"), "inspect docs", "", ""))
 
 			loc, ok := buffer.activeDelegations["child-1"]
 			if !ok || loc.dd == nil {
@@ -324,15 +324,15 @@ func TestParentCancellationFinalizesAllActiveDelegations(t *testing.T) {
 	defer func() { nanoNow = originalNanoNow }()
 
 	buffer := newTestBuffer(t)
-	buffer.AppendEvent(output.NewDelegationStartedEvent(agentOcc("child-1"), "first task", "", ""))
-	buffer.AppendEvent(output.NewDelegationStartedEvent(agentOcc("child-2"), "second task", "", ""))
+	buffer.AppendEvent(evt.NewDelegationStartedEvent(agentOcc("child-1"), "first task", "", ""))
+	buffer.AppendEvent(evt.NewDelegationStartedEvent(agentOcc("child-2"), "second task", "", ""))
 	buffer.String(80)
 	if buffer.segments[0].renderDirty {
 		t.Fatal("delegation group remains dirty after initial render")
 	}
 
 	now = 13_200_000_000
-	buffer.AppendEvent(output.NewStopReasonEvent(1, "cancelled", nil))
+	buffer.AppendEvent(evt.NewStopReasonEvent(1, "cancelled", nil))
 
 	if buffer.HasActiveDelegations() {
 		t.Fatal("HasActiveDelegations = true after parent cancellation, want false")
@@ -366,7 +366,7 @@ func TestParentCancellationFinalizesAllActiveDelegations(t *testing.T) {
 			t.Fatalf("delegation %q elapsed changed after cancellation: %q", agentID, loc.dd.elapsed)
 		}
 	}
-	buffer.AppendEvent(output.NewStopReasonEvent(2, "cancelled", nil))
+	buffer.AppendEvent(evt.NewStopReasonEvent(2, "cancelled", nil))
 	for _, agentID := range []string{"child-1", "child-2"} {
 		loc, found := buffer.findDelegation(agentID)
 		if !found || loc.dd == nil || loc.dd.elapsed != "3s" {
@@ -382,11 +382,11 @@ func TestScopedCancellationFinalizesOnlyTargetDelegation(t *testing.T) {
 	defer func() { nanoNow = originalNanoNow }()
 
 	buffer := newTestBuffer(t)
-	buffer.AppendEvent(output.NewDelegationStartedEvent(agentOcc("child-1"), "first task", "", ""))
-	buffer.AppendEvent(output.NewDelegationStartedEvent(agentOcc("child-2"), "second task", "", ""))
+	buffer.AppendEvent(evt.NewDelegationStartedEvent(agentOcc("child-1"), "first task", "", ""))
+	buffer.AppendEvent(evt.NewDelegationStartedEvent(agentOcc("child-2"), "second task", "", ""))
 
 	now = 24_500_000_000
-	cancel := output.WithAgentScope(output.NewStopReasonEvent(1, "cancelled", nil), "child-1")
+	cancel := evt.WithAgentScope(evt.NewStopReasonEvent(1, "cancelled", nil), "child-1")
 	buffer.AppendEvent(cancel)
 
 	if _, active := buffer.activeDelegations["child-1"]; active {
@@ -424,11 +424,11 @@ func TestScopedCancellationFinalizesOnlyTargetDelegation(t *testing.T) {
 	}
 
 	segmentsBeforeLateEvents := len(buffer.segments)
-	buffer.AppendEvent(output.NewDelegationCompleteEvent(output.DelegationCompleteParams{
+	buffer.AppendEvent(evt.NewDelegationCompleteEvent(evt.DelegationCompleteParams{
 		DelegationOccurrence: agentOcc("child-1"),
 		Status:               "complete",
 	}))
-	buffer.AppendEvent(output.NewDelegationFailedEvent(output.DelegationFailedParams{DelegationOccurrence: agentOcc("child-1"), TaskPreview: "first task", Error: "late failure"}))
+	buffer.AppendEvent(evt.NewDelegationFailedEvent(evt.DelegationFailedParams{DelegationOccurrence: agentOcc("child-1"), TaskPreview: "first task", Error: "late failure"}))
 	if len(buffer.segments) != segmentsBeforeLateEvents {
 		t.Fatalf("segments after unscoped late terminal events = %d, want %d", len(buffer.segments), segmentsBeforeLateEvents)
 	}
@@ -443,9 +443,9 @@ func TestScopedCancellationFinalizesOnlyTargetDelegation(t *testing.T) {
 func TestDelegationFailedCallIDBindsPendingParent(t *testing.T) {
 	t.Parallel()
 	buffer := newTestBuffer(t)
-	buffer.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", "call-1", map[string]any{"type": "code", "objective": "one"}))
-	buffer.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", "call-2", map[string]any{"type": "code", "objective": "two"}))
-	buffer.AppendEvent(output.WithAgentTypeScope(output.NewDelegationFailedEvent(output.DelegationFailedParams{DelegationOccurrence: callOcc("call-2", "child-2"), Error: "setup"}), "code"))
+	buffer.AppendEvent(evt.NewToolCallStartedEvent(1, "sub_agent", "call-1", map[string]any{"type": "code", "objective": "one"}))
+	buffer.AppendEvent(evt.NewToolCallStartedEvent(1, "sub_agent", "call-2", map[string]any{"type": "code", "objective": "two"}))
+	buffer.AppendEvent(evt.WithAgentTypeScope(evt.NewDelegationFailedEvent(evt.DelegationFailedParams{DelegationOccurrence: callOcc("call-2", "child-2"), Error: "setup"}), "code"))
 
 	if len(buffer.segments) != 1 || buffer.segments[0].delegGroupData == nil || len(buffer.segments[0].delegGroupData.entries) != 2 {
 		t.Fatalf("segments = %v, want one unnamed frame of two cards", segmentKinds(buffer.segments))
@@ -462,11 +462,11 @@ func TestDelegationFailedCallIDBindsPendingParent(t *testing.T) {
 func TestDelegationFailedBeforeToolStartBindsLater(t *testing.T) {
 	t.Parallel()
 	buffer := newTestBuffer(t)
-	buffer.AppendEvent(output.NewDelegationFailedEvent(output.DelegationFailedParams{DelegationOccurrence: callOcc("call-1", "child-1"), Error: "setup"}))
+	buffer.AppendEvent(evt.NewDelegationFailedEvent(evt.DelegationFailedParams{DelegationOccurrence: callOcc("call-1", "child-1"), Error: "setup"}))
 	if len(buffer.segments) != 1 || len(buffer.openDelegations) != 0 || len(buffer.pendingDelegationStarts) != 1 {
 		t.Fatalf("segments=%d open=%d start-pending=%d, want one segment and one failed start entry", len(buffer.segments), len(buffer.openDelegations), len(buffer.pendingDelegationStarts))
 	}
-	buffer.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", "call-1", map[string]any{"type": "code", "objective": "one"}))
+	buffer.AppendEvent(evt.NewToolCallStartedEvent(1, "sub_agent", "call-1", map[string]any{"type": "code", "objective": "one"}))
 
 	if len(buffer.segments) != 1 || len(buffer.openDelegations) != 0 || len(buffer.pendingDelegationStarts) != 0 {
 		t.Fatalf("segments=%d open=%d start-pending=%d, want one segment and no pending entries after binding", len(buffer.segments), len(buffer.openDelegations), len(buffer.pendingDelegationStarts))
@@ -480,8 +480,8 @@ func TestDelegationFailedBeforeToolStartBindsLater(t *testing.T) {
 func TestDelegationFailedUnmatchedCallIDDoesNotQueueParentFallback(t *testing.T) {
 	t.Parallel()
 	buffer := newTestBuffer(t)
-	buffer.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", "call-existing", map[string]any{"type": "code", "objective": "existing"}))
-	buffer.AppendEvent(output.NewDelegationFailedEvent(output.DelegationFailedParams{DelegationOccurrence: callOcc("call-unknown", "child-unknown"), Error: "setup"}))
+	buffer.AppendEvent(evt.NewToolCallStartedEvent(1, "sub_agent", "call-existing", map[string]any{"type": "code", "objective": "existing"}))
+	buffer.AppendEvent(evt.NewDelegationFailedEvent(evt.DelegationFailedParams{DelegationOccurrence: callOcc("call-unknown", "child-unknown"), Error: "setup"}))
 
 	states := delegationStates(buffer)
 	if len(states) != 2 {
@@ -497,7 +497,7 @@ func TestDelegationFailedUnmatchedCallIDDoesNotQueueParentFallback(t *testing.T)
 		t.Fatalf("pending start entries = %#v, want only failed fallback", buffer.pendingDelegationStarts)
 	}
 
-	buffer.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", "call-unknown", map[string]any{"type": "code", "objective": "unknown"}))
+	buffer.AppendEvent(evt.NewToolCallStartedEvent(1, "sub_agent", "call-unknown", map[string]any{"type": "code", "objective": "unknown"}))
 	if len(delegationStates(buffer)) != 2 || len(buffer.pendingDelegationStarts) != 0 {
 		t.Fatalf("states=%d start-pending=%d, want two states and no pending failed fallback after binding", len(delegationStates(buffer)), len(buffer.pendingDelegationStarts))
 	}
@@ -506,11 +506,11 @@ func TestDelegationFailedUnmatchedCallIDDoesNotQueueParentFallback(t *testing.T)
 func TestUnknownDelegationTerminalEventsUseFallbackDisplay(t *testing.T) {
 	t.Parallel()
 	buffer := newTestBuffer(t)
-	buffer.AppendEvent(output.NewDelegationCompleteEvent(output.DelegationCompleteParams{
+	buffer.AppendEvent(evt.NewDelegationCompleteEvent(evt.DelegationCompleteParams{
 		DelegationOccurrence: agentOcc("unknown-complete"),
 		Status:               "complete",
 	}))
-	buffer.AppendEvent(output.NewDelegationFailedEvent(output.DelegationFailedParams{DelegationOccurrence: agentOcc("unknown-failed"), TaskPreview: "unknown task", Error: "error"}))
+	buffer.AppendEvent(evt.NewDelegationFailedEvent(evt.DelegationFailedParams{DelegationOccurrence: agentOcc("unknown-failed"), TaskPreview: "unknown task", Error: "error"}))
 
 	states := delegationStates(buffer)
 	if len(states) != 2 {
@@ -527,10 +527,10 @@ func TestUnknownDelegationTerminalEventsUseFallbackDisplay(t *testing.T) {
 func TestDelegationModelCallUsageKeepsLatestPromptContextFill(t *testing.T) {
 	t.Parallel()
 	b := newTestBuffer(t)
-	b.AppendEvent(output.NewDelegationStartedEvent(agentOcc("child-live-cache"), "inspect", "", ""))
-	b.AppendEvent(output.WithAgentScope(output.NewContextTokenBudgetEvent("conversation", 1, 100, 250, 1000, 10, 80, 0, 100, "ok", false), "child-live-cache"))
-	b.AppendEvent(output.WithAgentScope(output.NewModelCallFinishedEvent(output.ModelCallFinishedParams{PromptTokens: 120, CacheReadTokens: 70, CacheReportedInputTokens: 120, CompletionTokens: 8}), "child-live-cache"))
-	b.AppendEvent(output.WithAgentScope(output.NewModelCallFinishedEvent(output.ModelCallFinishedParams{PromptTokens: 100, CacheReadTokens: 25, CacheReportedInputTokens: 100, CompletionTokens: 3}), "child-live-cache"))
+	b.AppendEvent(evt.NewDelegationStartedEvent(agentOcc("child-live-cache"), "inspect", "", ""))
+	b.AppendEvent(evt.WithAgentScope(evt.NewContextTokenBudgetEvent("conversation", 1, 100, 250, 1000, 10, 80, 0, 100, "ok", false), "child-live-cache"))
+	b.AppendEvent(evt.WithAgentScope(evt.NewModelCallFinishedEvent(evt.ModelCallFinishedParams{PromptTokens: 120, CacheReadTokens: 70, CacheReportedInputTokens: 120, CompletionTokens: 8}), "child-live-cache"))
+	b.AppendEvent(evt.WithAgentScope(evt.NewModelCallFinishedEvent(evt.ModelCallFinishedParams{PromptTokens: 100, CacheReadTokens: 25, CacheReportedInputTokens: 100, CompletionTokens: 3}), "child-live-cache"))
 	loc := b.activeDelegations["child-live-cache"]
 	if loc.dd.cacheReadTokens != 95 || loc.dd.inputTokens != 125 {
 		t.Fatalf("live cache totals = read %d input %d, want read 95 input 125", loc.dd.cacheReadTokens, loc.dd.inputTokens)
@@ -555,9 +555,9 @@ func TestDelegationModelCallUsageKeepsLatestPromptContextFill(t *testing.T) {
 func TestDelegationContextUsesRawPromptTokensForFill(t *testing.T) {
 	t.Parallel()
 	b := newTestBuffer(t)
-	b.AppendEvent(output.NewDelegationStartedEvent(agentOcc("child-raw"), "inspect docs", "", ""))
+	b.AppendEvent(evt.NewDelegationStartedEvent(agentOcc("child-raw"), "inspect docs", "", ""))
 
-	b.AppendEvent(output.WithAgentScope(output.NewContextTokenBudgetEvent(
+	b.AppendEvent(evt.WithAgentScope(evt.NewContextTokenBudgetEvent(
 		"conversation", 1, 100, 250, 1000, 10, 80, 0, 100, "ok", false,
 	), "child-raw"))
 
@@ -584,14 +584,14 @@ func TestScopedDelegationCompactionStaysInsideDelegationSegment(t *testing.T) {
 		styles:        testStyles(theme.AccentAmber),
 	}
 
-	buffer.AppendEvent(output.NewDelegationStartedEvent(agentOcc("child-1"), "inspect docs", "", ""))
-	buffer.AppendEvent(output.WithAgentScope(output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
+	buffer.AppendEvent(evt.NewDelegationStartedEvent(agentOcc("child-1"), "inspect docs", "", ""))
+	buffer.AppendEvent(evt.WithAgentScope(evt.NewContextDiagnosticsEvent(evt.ContextDiagnosticsEvent{
 		Kind:               "compaction",
 		Severity:           "compacting",
 		CompactionCount:    1,
 		BeforePromptTokens: 2000,
 	}), "child-1"))
-	buffer.AppendEvent(output.WithAgentScope(output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
+	buffer.AppendEvent(evt.WithAgentScope(evt.NewContextDiagnosticsEvent(evt.ContextDiagnosticsEvent{
 		Kind:            "compaction",
 		Severity:        "info",
 		CompactionCount: 1,
@@ -632,13 +632,13 @@ func newCompactedChildBuffer(t *testing.T) *contentBuffer {
 		collapseState: make(map[int]bool),
 		styles:        testStyles(theme.AccentAmber),
 	}
-	buffer.AppendEvent(output.NewDelegationStartedEvent(agentOcc("child-1"), "inspect docs", "", ""))
-	buffer.AppendEvent(output.WithAgentScope(output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
+	buffer.AppendEvent(evt.NewDelegationStartedEvent(agentOcc("child-1"), "inspect docs", "", ""))
+	buffer.AppendEvent(evt.WithAgentScope(evt.NewContextDiagnosticsEvent(evt.ContextDiagnosticsEvent{
 		Kind:            "compaction",
 		Severity:        "info",
 		CompactionCount: 2,
 	}), "child-1"))
-	buffer.AppendEvent(output.NewDelegationCompleteEvent(output.DelegationCompleteParams{
+	buffer.AppendEvent(evt.NewDelegationCompleteEvent(evt.DelegationCompleteParams{
 		DelegationOccurrence: agentOcc("child-1"),
 		Status:               "complete",
 		TurnCount:            5,
@@ -656,9 +656,9 @@ func TestScopedDelegationCompactionCountTracksFinalEvent(t *testing.T) {
 		collapseState: make(map[int]bool),
 		styles:        testStyles(theme.AccentAmber),
 	}
-	buffer.AppendEvent(output.NewDelegationStartedEvent(agentOcc("child-1"), "inspect docs", "", ""))
+	buffer.AppendEvent(evt.NewDelegationStartedEvent(agentOcc("child-1"), "inspect docs", "", ""))
 	appendChildCompaction := func(severity string, count int) {
-		buffer.AppendEvent(output.WithAgentScope(output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
+		buffer.AppendEvent(evt.WithAgentScope(evt.NewContextDiagnosticsEvent(evt.ContextDiagnosticsEvent{
 			Kind:            "compaction",
 			Severity:        severity,
 			CompactionCount: count,
@@ -719,8 +719,8 @@ func TestDelegationStatsShowCompactionCountWhileActive(t *testing.T) {
 		collapseState: make(map[int]bool),
 		styles:        testStyles(theme.AccentAmber),
 	}
-	buffer.AppendEvent(output.NewDelegationStartedEvent(agentOcc("child-1"), "inspect docs", "", ""))
-	buffer.AppendEvent(output.WithAgentScope(output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
+	buffer.AppendEvent(evt.NewDelegationStartedEvent(agentOcc("child-1"), "inspect docs", "", ""))
+	buffer.AppendEvent(evt.WithAgentScope(evt.NewContextDiagnosticsEvent(evt.ContextDiagnosticsEvent{
 		Kind:            "compaction",
 		Severity:        "info",
 		CompactionCount: 2,
@@ -739,7 +739,7 @@ func TestDelegationStatsShowCompactionCountWhileActive(t *testing.T) {
 func TestAdvisorCompactionDoesNotUpdateCount(t *testing.T) {
 	t.Parallel()
 	buffer := newTestBuffer(t)
-	event := output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
+	event := evt.NewContextDiagnosticsEvent(evt.ContextDiagnosticsEvent{
 		Kind:            "compaction",
 		Severity:        "info",
 		CompactionCount: 2,
@@ -782,7 +782,7 @@ func TestFollowUpStartResetsCompactionCount(t *testing.T) {
 
 	// Queue the original card so the follow-up start reuses it instead of creating a new card.
 	buffer.queuedDelegations = map[string]delegationLocator{"follow-call": {seg: 0, dd: original}}
-	buffer.AppendEvent(output.NewToolCallStartedEvent(1, "follow_up", "follow-call", map[string]any{
+	buffer.AppendEvent(evt.NewToolCallStartedEvent(1, "follow_up", "follow-call", map[string]any{
 		"agent_id": "child-1",
 		"message":  "now also add tests",
 	}))
@@ -804,8 +804,8 @@ func TestRenderDelegationSegmentKeepsBoxWidthBounded(t *testing.T) {
 		styles:        testStyles(theme.AccentAmber),
 	}
 
-	buffer.AppendEvent(output.NewDelegationStartedEvent(agentOcc("child-1"), "inspect docs", "", ""))
-	buffer.AppendEvent(output.NewDelegationCompleteEvent(output.DelegationCompleteParams{
+	buffer.AppendEvent(evt.NewDelegationStartedEvent(agentOcc("child-1"), "inspect docs", "", ""))
+	buffer.AppendEvent(evt.NewDelegationCompleteEvent(evt.DelegationCompleteParams{
 		DelegationOccurrence: agentOcc("child-1"),
 		Status:               "complete",
 		TurnCount:            1,
@@ -869,7 +869,7 @@ func TestDelegationToolCallFinished_DrainsQueue(t *testing.T) {
 		styles:            testStyles(theme.AccentAmber),
 	}
 	// Simulate a delegate tool call that will fail before spawning
-	buffer.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", "call_1", map[string]any{"type": "code", "task": "do stuff"}))
+	buffer.AppendEvent(evt.NewToolCallStartedEvent(1, "sub_agent", "call_1", map[string]any{"type": "code", "task": "do stuff"}))
 
 	if len(buffer.openDelegations) != 1 {
 		t.Fatalf("open parents len = %d, want 1 after ToolCallStarted", len(buffer.openDelegations))
@@ -886,7 +886,7 @@ func TestDelegationToolCallFinished_DrainsQueue(t *testing.T) {
 	}
 
 	// Fire ToolCallFinished with an error — should drain queue and mark failed
-	buffer.AppendEvent(output.NewToolCallFinishedEvent(1, "code", "call_1", "", errors.New("plan mode rejected")))
+	buffer.AppendEvent(evt.NewToolCallFinishedEvent(1, "code", "call_1", "", errors.New("plan mode rejected")))
 
 	if len(buffer.openDelegations) != 0 {
 		t.Fatalf("open parents len = %d, want 0 after failed ToolCallFinished", len(buffer.openDelegations))
@@ -908,11 +908,11 @@ func TestDelegationToolCallFinished_IgnoresSpawned(t *testing.T) {
 		styles:            testStyles(theme.AccentAmber),
 	}
 	// Start the delegate tool
-	buffer.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", "call_1", map[string]any{"type": "code", "task": "do stuff"}))
+	buffer.AppendEvent(evt.NewToolCallStartedEvent(1, "sub_agent", "call_1", map[string]any{"type": "code", "task": "do stuff"}))
 	// Delegation spawns
-	buffer.AppendEvent(output.NewDelegationStartedEvent(callOcc("call_1", "child-1"), "do stuff", "", ""))
+	buffer.AppendEvent(evt.NewDelegationStartedEvent(callOcc("call_1", "child-1"), "do stuff", "", ""))
 	// Tool finishes (could be with or without error — either way, should not touch the segment)
-	buffer.AppendEvent(output.NewToolCallFinishedEvent(1, "code", "call_1", "some result", nil))
+	buffer.AppendEvent(evt.NewToolCallFinishedEvent(1, "code", "call_1", "some result", nil))
 
 	if len(buffer.segments) != 1 {
 		t.Fatalf("segments len = %d, want 1", len(buffer.segments))
@@ -944,7 +944,7 @@ func TestDelegationToolCallFinished_FollowUp_DrainsQueue(t *testing.T) {
 		styles:            testStyles(theme.AccentAmber),
 	}
 	// Simulate a follow_up tool call that will fail before spawning
-	buffer.AppendEvent(output.NewToolCallStartedEvent(1, "follow_up", "call_fu_1", map[string]any{"agent_id": "child-1", "message": "continue work"}))
+	buffer.AppendEvent(evt.NewToolCallStartedEvent(1, "follow_up", "call_fu_1", map[string]any{"agent_id": "child-1", "message": "continue work"}))
 
 	if len(buffer.openDelegations) != 1 {
 		t.Fatalf("open parents len = %d, want 1 after ToolCallStarted", len(buffer.openDelegations))
@@ -961,7 +961,7 @@ func TestDelegationToolCallFinished_FollowUp_DrainsQueue(t *testing.T) {
 	}
 
 	// Fire ToolCallFinished with an error — should drain queue and mark failed
-	buffer.AppendEvent(output.NewToolCallFinishedEvent(1, "follow_up", "call_fu_1", "", errors.New("plan mode rejected")))
+	buffer.AppendEvent(evt.NewToolCallFinishedEvent(1, "follow_up", "call_fu_1", "", errors.New("plan mode rejected")))
 
 	if len(buffer.openDelegations) != 0 {
 		t.Fatalf("open parents len = %d, want 0 after failed ToolCallFinished", len(buffer.openDelegations))
@@ -989,14 +989,14 @@ func TestDelegationStarted_ConcurrentFollowUps_BindByOccurrence(t *testing.T) {
 	}
 
 	// Two follow_up calls are in flight together: child-3 first, then child-5.
-	buffer.AppendEvent(output.NewToolCallStartedEvent(1, "follow_up", "call_fu_3", map[string]any{"agent_id": "child-3", "message": "continue child-3"}))
-	buffer.AppendEvent(output.NewToolCallStartedEvent(1, "follow_up", "call_fu_5", map[string]any{"agent_id": "child-5", "message": "continue child-5"}))
+	buffer.AppendEvent(evt.NewToolCallStartedEvent(1, "follow_up", "call_fu_3", map[string]any{"agent_id": "child-3", "message": "continue child-3"}))
+	buffer.AppendEvent(evt.NewToolCallStartedEvent(1, "follow_up", "call_fu_5", map[string]any{"agent_id": "child-5", "message": "continue child-5"}))
 	if len(buffer.openDelegations) != 2 {
 		t.Fatalf("open parents len = %d, want 2", len(buffer.openDelegations))
 	}
 
-	started := output.NewDelegationStartedEvent(output.DelegationOccurrence{CallID: "call_fu_5", BatchID: "batch", AgentID: "child-5"}, "continue child-5", "", "")
-	started = output.WithAgentScope(started, "child-5")
+	started := evt.NewDelegationStartedEvent(evt.DelegationOccurrence{CallID: "call_fu_5", BatchID: "batch", AgentID: "child-5"}, "continue child-5", "", "")
+	started = evt.WithAgentScope(started, "child-5")
 	buffer.AppendEvent(started)
 
 	if len(buffer.openDelegations) != 1 {
@@ -1020,7 +1020,7 @@ func TestDelegationStarted_ConcurrentFollowUps_BindByOccurrence(t *testing.T) {
 
 	// A scoped assistant chunk for child-5 must land in child-5's box, not
 	// child-3's — this is the observable symptom from the issue.
-	buffer.AppendEvent(output.WithAgentScope(output.NewAssistantChunkEventWithSource(1, "child-5 output", output.ChunkSourceAssistant), "child-5"))
+	buffer.AppendEvent(evt.WithAgentScope(evt.NewAssistantChunkEventWithSource(1, "child-5 output", evt.ChunkSourceAssistant), "child-5"))
 	if child5Box.lastEntry() == nil || !strings.Contains(child5Box.lastEntry().body, "child-5 output") {
 		t.Fatalf("child-5 box did not receive its scoped chunk: %#v", child5Box.entries)
 	}
@@ -1038,14 +1038,14 @@ func TestAdvisorThinkingChunkRoutingBySource(t *testing.T) {
 	}
 
 	// Start advisor call.
-	buffer.AppendEvent(output.NewAdvisorStartedEvent("advisor-model", 1, 1, "", nil))
+	buffer.AppendEvent(evt.NewAdvisorStartedEvent("advisor-model", 1, 1, "", nil))
 	if len(buffer.segments) != 1 {
 		t.Fatalf("segments after start = %d, want 1", len(buffer.segments))
 	}
 
 	// Emit assistant-sourced thinking chunk while advisor box is active.
 	// This should NOT route to the advisor box but to a normal thinking segment.
-	buffer.AppendEvent(output.NewThinkingChunkEventWithSource(0, "assistant thinking", output.ChunkSourceAssistant))
+	buffer.AppendEvent(evt.NewThinkingChunkEventWithSource(0, "assistant thinking", evt.ChunkSourceAssistant))
 
 	// Verify advisor box has no entries (hasn't received the assistant thinking).
 	advisorSeg := buffer.segments[0]
@@ -1062,7 +1062,7 @@ func TestAdvisorThinkingChunkRoutingBySource(t *testing.T) {
 	}
 
 	// Now emit advisor-sourced thinking chunk.
-	buffer.AppendEvent(output.NewThinkingChunkEventWithSource(0, "advisor thinking", output.ChunkSourceAdvisor))
+	buffer.AppendEvent(evt.NewThinkingChunkEventWithSource(0, "advisor thinking", evt.ChunkSourceAdvisor))
 
 	// Verify advisor box now has the thinking entry.
 	if len(advisorSeg.delegData.entries) != 1 {
@@ -1084,9 +1084,9 @@ func TestAdvisorThinkingChunkStripsMarkersAndMerges(t *testing.T) {
 		showThinking:  true,
 	}
 
-	buffer.AppendEvent(output.NewAdvisorStartedEvent("advisor-model", 1, 1, "", nil))
-	buffer.AppendEvent(output.NewThinkingChunkEventWithSource(1, "**step one**", output.ChunkSourceAdvisor))
-	buffer.AppendEvent(output.NewThinkingChunkEventWithSource(1, "\n**step two**", output.ChunkSourceAdvisor))
+	buffer.AppendEvent(evt.NewAdvisorStartedEvent("advisor-model", 1, 1, "", nil))
+	buffer.AppendEvent(evt.NewThinkingChunkEventWithSource(1, "**step one**", evt.ChunkSourceAdvisor))
+	buffer.AppendEvent(evt.NewThinkingChunkEventWithSource(1, "\n**step two**", evt.ChunkSourceAdvisor))
 
 	dd := buffer.segments[0].delegData
 	if dd == nil {
@@ -1144,12 +1144,12 @@ func TestConsecutiveSpecialistDelegateCallsMergeIntoGroup(t *testing.T) {
 	}
 
 	// First specialist tool call
-	buffer.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", "call_1", map[string]any{"type": "code", "task": "do stuff"}))
-	buffer.AppendEvent(output.NewDelegationAcceptedEvent(output.DelegationOccurrence{CallID: "call_1", BatchID: "batch", AgentID: ""}, "group"))
+	buffer.AppendEvent(evt.NewToolCallStartedEvent(1, "sub_agent", "call_1", map[string]any{"type": "code", "task": "do stuff"}))
+	buffer.AppendEvent(evt.NewDelegationAcceptedEvent(evt.DelegationOccurrence{CallID: "call_1", BatchID: "batch", AgentID: ""}, "group"))
 	// First delegation starts
-	buffer.AppendEvent(output.NewDelegationStartedEvent(callOcc("call_1", "child-1"), "do stuff", "", ""))
+	buffer.AppendEvent(evt.NewDelegationStartedEvent(callOcc("call_1", "child-1"), "do stuff", "", ""))
 	// First delegation completes
-	buffer.AppendEvent(output.NewDelegationCompleteEvent(output.DelegationCompleteParams{
+	buffer.AppendEvent(evt.NewDelegationCompleteEvent(evt.DelegationCompleteParams{
 		DelegationOccurrence: callOcc("call_1", "child-1"),
 		Status:               "complete",
 		TurnCount:            1,
@@ -1159,10 +1159,10 @@ func TestConsecutiveSpecialistDelegateCallsMergeIntoGroup(t *testing.T) {
 	}))
 
 	// Second specialist tool call
-	buffer.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", "call_2", map[string]any{"type": "code", "task": "do more stuff"}))
-	buffer.AppendEvent(output.NewDelegationAcceptedEvent(output.DelegationOccurrence{CallID: "call_2", BatchID: "batch", AgentID: ""}, "group"))
+	buffer.AppendEvent(evt.NewToolCallStartedEvent(1, "sub_agent", "call_2", map[string]any{"type": "code", "task": "do more stuff"}))
+	buffer.AppendEvent(evt.NewDelegationAcceptedEvent(evt.DelegationOccurrence{CallID: "call_2", BatchID: "batch", AgentID: ""}, "group"))
 	// Second delegation starts
-	buffer.AppendEvent(output.NewDelegationStartedEvent(callOcc("call_2", "child-2"), "do more stuff", "", ""))
+	buffer.AppendEvent(evt.NewDelegationStartedEvent(callOcc("call_2", "child-2"), "do more stuff", "", ""))
 
 	// Should have exactly one segment of kind segmentDelegationGroup
 	if len(buffer.segments) != 1 {
@@ -1194,10 +1194,10 @@ func TestThreeConsecutiveDelegateCallsWithActiveMiddleMergeIntoGroup(t *testing.
 	}
 
 	// Three accepted consecutive specialist delegations regardless of middle status
-	buffer.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", "call_1", map[string]any{"type": "code", "task": "first"}))
-	buffer.AppendEvent(output.NewDelegationAcceptedEvent(output.DelegationOccurrence{CallID: "call_1", BatchID: "batch", AgentID: ""}, "group"))
-	buffer.AppendEvent(output.NewDelegationStartedEvent(callOcc("call_1", "child-1"), "first", "", ""))
-	buffer.AppendEvent(output.NewDelegationCompleteEvent(output.DelegationCompleteParams{
+	buffer.AppendEvent(evt.NewToolCallStartedEvent(1, "sub_agent", "call_1", map[string]any{"type": "code", "task": "first"}))
+	buffer.AppendEvent(evt.NewDelegationAcceptedEvent(evt.DelegationOccurrence{CallID: "call_1", BatchID: "batch", AgentID: ""}, "group"))
+	buffer.AppendEvent(evt.NewDelegationStartedEvent(callOcc("call_1", "child-1"), "first", "", ""))
+	buffer.AppendEvent(evt.NewDelegationCompleteEvent(evt.DelegationCompleteParams{
 		DelegationOccurrence: callOcc("call_1", "child-1"),
 		Status:               "complete",
 		TurnCount:            1,
@@ -1206,14 +1206,14 @@ func TestThreeConsecutiveDelegateCallsWithActiveMiddleMergeIntoGroup(t *testing.
 		Output:               "done",
 	}))
 
-	buffer.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", "call_2", map[string]any{"type": "code", "task": "second"}))
-	buffer.AppendEvent(output.NewDelegationAcceptedEvent(output.DelegationOccurrence{CallID: "call_2", BatchID: "batch", AgentID: ""}, "group"))
-	buffer.AppendEvent(output.NewDelegationStartedEvent(callOcc("call_2", "child-2"), "second", "", ""))
+	buffer.AppendEvent(evt.NewToolCallStartedEvent(1, "sub_agent", "call_2", map[string]any{"type": "code", "task": "second"}))
+	buffer.AppendEvent(evt.NewDelegationAcceptedEvent(evt.DelegationOccurrence{CallID: "call_2", BatchID: "batch", AgentID: ""}, "group"))
+	buffer.AppendEvent(evt.NewDelegationStartedEvent(callOcc("call_2", "child-2"), "second", "", ""))
 	// Leave child-2 active (do not send Complete)
 
-	buffer.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", "call_3", map[string]any{"type": "code", "task": "third"}))
-	buffer.AppendEvent(output.NewDelegationAcceptedEvent(output.DelegationOccurrence{CallID: "call_3", BatchID: "batch", AgentID: ""}, "group"))
-	buffer.AppendEvent(output.NewDelegationStartedEvent(callOcc("call_3", "child-3"), "third", "", ""))
+	buffer.AppendEvent(evt.NewToolCallStartedEvent(1, "sub_agent", "call_3", map[string]any{"type": "code", "task": "third"}))
+	buffer.AppendEvent(evt.NewDelegationAcceptedEvent(evt.DelegationOccurrence{CallID: "call_3", BatchID: "batch", AgentID: ""}, "group"))
+	buffer.AppendEvent(evt.NewDelegationStartedEvent(callOcc("call_3", "child-3"), "third", "", ""))
 
 	// All three should be in one group
 	if len(buffer.segments) != 1 {
@@ -1242,15 +1242,15 @@ func TestSpecialistAdvisorSpecialistProducesThreeSeparateSegments(t *testing.T) 
 	}
 
 	// First specialist
-	buffer.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", "call_1", map[string]any{"type": "code", "task": "first"}))
-	buffer.AppendEvent(output.NewDelegationStartedEvent(callOcc("call_1", "child-1"), "first", "", ""))
+	buffer.AppendEvent(evt.NewToolCallStartedEvent(1, "sub_agent", "call_1", map[string]any{"type": "code", "task": "first"}))
+	buffer.AppendEvent(evt.NewDelegationStartedEvent(callOcc("call_1", "child-1"), "first", "", ""))
 
 	// Advisor
-	buffer.AppendEvent(output.NewAdvisorStartedEvent("advisor-model", 1, 1, "", nil))
+	buffer.AppendEvent(evt.NewAdvisorStartedEvent("advisor-model", 1, 1, "", nil))
 
 	// Second specialist
-	buffer.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", "call_2", map[string]any{"type": "code", "task": "second"}))
-	buffer.AppendEvent(output.NewDelegationStartedEvent(callOcc("call_2", "child-2"), "second", "", ""))
+	buffer.AppendEvent(evt.NewToolCallStartedEvent(1, "sub_agent", "call_2", map[string]any{"type": "code", "task": "second"}))
+	buffer.AppendEvent(evt.NewDelegationStartedEvent(callOcc("call_2", "child-2"), "second", "", ""))
 
 	// Should have exactly 3 segments: specialist, advisor, specialist
 	if len(buffer.segments) != 3 {
@@ -1285,11 +1285,11 @@ func TestTwoConsecutiveAdvisorCallsStayAsSeparateSegments(t *testing.T) {
 	}
 
 	// First advisor
-	buffer.AppendEvent(output.NewAdvisorStartedEvent("advisor-1", 1, 1, "", nil))
-	buffer.AppendEvent(output.NewAdvisorCompleteEvent(output.AdvisorCompleteParams{Model: "advisor-1", UseNumber: 1, MaxUses: 1}))
+	buffer.AppendEvent(evt.NewAdvisorStartedEvent("advisor-1", 1, 1, "", nil))
+	buffer.AppendEvent(evt.NewAdvisorCompleteEvent(evt.AdvisorCompleteParams{Model: "advisor-1", UseNumber: 1, MaxUses: 1}))
 
 	// Second advisor
-	buffer.AppendEvent(output.NewAdvisorStartedEvent("advisor-2", 1, 1, "", nil))
+	buffer.AppendEvent(evt.NewAdvisorStartedEvent("advisor-2", 1, 1, "", nil))
 
 	// Find delegation segments (ignore other types)
 	var delegSegs []contentSegment
@@ -1321,16 +1321,16 @@ func TestSpecialistBashSpecialistProducesThreeSegments(t *testing.T) {
 	}
 
 	// First specialist
-	buffer.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", "call_1", map[string]any{"type": "code", "task": "first"}))
-	buffer.AppendEvent(output.NewDelegationStartedEvent(callOcc("call_1", "child-1"), "first", "", ""))
+	buffer.AppendEvent(evt.NewToolCallStartedEvent(1, "sub_agent", "call_1", map[string]any{"type": "code", "task": "first"}))
+	buffer.AppendEvent(evt.NewDelegationStartedEvent(callOcc("call_1", "child-1"), "first", "", ""))
 
 	// Regular bash tool call (not a delegate)
-	buffer.AppendEvent(output.NewToolCallStartedEvent(1, "bash", "bash_1", map[string]any{"command": "echo hi"}))
-	buffer.AppendEvent(output.NewToolCallFinishedEvent(1, "bash", "bash_1", "hi\n", nil))
+	buffer.AppendEvent(evt.NewToolCallStartedEvent(1, "bash", "bash_1", map[string]any{"command": "echo hi"}))
+	buffer.AppendEvent(evt.NewToolCallFinishedEvent(1, "bash", "bash_1", "hi\n", nil))
 
 	// Second specialist
-	buffer.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", "call_2", map[string]any{"type": "code", "task": "second"}))
-	buffer.AppendEvent(output.NewDelegationStartedEvent(callOcc("call_2", "child-2"), "second", "", ""))
+	buffer.AppendEvent(evt.NewToolCallStartedEvent(1, "sub_agent", "call_2", map[string]any{"type": "code", "task": "second"}))
+	buffer.AppendEvent(evt.NewDelegationStartedEvent(callOcc("call_2", "child-2"), "second", "", ""))
 
 	// Should have 3 segments: delegation, tool call, delegation
 	if len(buffer.segments) != 3 {
@@ -1357,12 +1357,12 @@ func TestSameLabelGroupRendersLabelBorderColor(t *testing.T) {
 	}
 
 	// Create a group with same toolLabel
-	buffer.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", "call_1", map[string]any{"type": "explore", "task": "explore"}))
-	buffer.AppendEvent(output.NewDelegationAcceptedEvent(output.DelegationOccurrence{CallID: "call_1", BatchID: "batch", AgentID: ""}, "explore"))
-	buffer.AppendEvent(output.NewDelegationStartedEvent(callOcc("call_1", "child-1"), "explore first", "", ""))
-	buffer.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", "call_2", map[string]any{"type": "explore", "task": "explore more"}))
-	buffer.AppendEvent(output.NewDelegationAcceptedEvent(output.DelegationOccurrence{CallID: "call_2", BatchID: "batch", AgentID: ""}, "explore"))
-	buffer.AppendEvent(output.NewDelegationStartedEvent(callOcc("call_2", "child-2"), "explore second", "", ""))
+	buffer.AppendEvent(evt.NewToolCallStartedEvent(1, "sub_agent", "call_1", map[string]any{"type": "explore", "task": "explore"}))
+	buffer.AppendEvent(evt.NewDelegationAcceptedEvent(evt.DelegationOccurrence{CallID: "call_1", BatchID: "batch", AgentID: ""}, "explore"))
+	buffer.AppendEvent(evt.NewDelegationStartedEvent(callOcc("call_1", "child-1"), "explore first", "", ""))
+	buffer.AppendEvent(evt.NewToolCallStartedEvent(1, "sub_agent", "call_2", map[string]any{"type": "explore", "task": "explore more"}))
+	buffer.AppendEvent(evt.NewDelegationAcceptedEvent(evt.DelegationOccurrence{CallID: "call_2", BatchID: "batch", AgentID: ""}, "explore"))
+	buffer.AppendEvent(evt.NewDelegationStartedEvent(callOcc("call_2", "child-2"), "explore second", "", ""))
 
 	if len(buffer.segments) != 1 || buffer.segments[0].kind != segmentDelegationGroup {
 		t.Fatalf("expected one delegationGroup segment")
@@ -1443,14 +1443,14 @@ func TestTwoDelegationStartedEventsBeforeParentToolCallsBindCorrectly(t *testing
 	}
 
 	// Start both tool calls before delegations
-	buffer.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", "call_1", map[string]any{"type": "code", "task": "task1"}))
-	buffer.AppendEvent(output.NewDelegationAcceptedEvent(output.DelegationOccurrence{CallID: "call_1", BatchID: "batch", AgentID: ""}, "group"))
-	buffer.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", "call_2", map[string]any{"type": "code", "task": "task2"}))
-	buffer.AppendEvent(output.NewDelegationAcceptedEvent(output.DelegationOccurrence{CallID: "call_2", BatchID: "batch", AgentID: ""}, "group"))
+	buffer.AppendEvent(evt.NewToolCallStartedEvent(1, "sub_agent", "call_1", map[string]any{"type": "code", "task": "task1"}))
+	buffer.AppendEvent(evt.NewDelegationAcceptedEvent(evt.DelegationOccurrence{CallID: "call_1", BatchID: "batch", AgentID: ""}, "group"))
+	buffer.AppendEvent(evt.NewToolCallStartedEvent(1, "sub_agent", "call_2", map[string]any{"type": "code", "task": "task2"}))
+	buffer.AppendEvent(evt.NewDelegationAcceptedEvent(evt.DelegationOccurrence{CallID: "call_2", BatchID: "batch", AgentID: ""}, "group"))
 
 	// Both delegations arrive
-	buffer.AppendEvent(output.NewDelegationStartedEvent(callOcc("call_1", "child-1"), "task1", "", ""))
-	buffer.AppendEvent(output.NewDelegationStartedEvent(callOcc("call_2", "child-2"), "task2", "", ""))
+	buffer.AppendEvent(evt.NewDelegationStartedEvent(callOcc("call_1", "child-1"), "task1", "", ""))
+	buffer.AppendEvent(evt.NewDelegationStartedEvent(callOcc("call_2", "child-2"), "task2", "", ""))
 
 	// Should have one group with 2 entries
 	if len(buffer.segments) != 1 || buffer.segments[0].kind != segmentDelegationGroup {
@@ -1487,16 +1487,16 @@ func TestToolCallFinishedWithErrorMarksonlyGroupEntryFailed(t *testing.T) {
 	}
 
 	// Create a group: both start as active, first one gets bound to a tool
-	buffer.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", "call_1", map[string]any{"type": "code", "task": "first"}))
-	buffer.AppendEvent(output.NewDelegationAcceptedEvent(output.DelegationOccurrence{CallID: "call_1", BatchID: "batch", AgentID: ""}, "group"))
-	buffer.AppendEvent(output.NewDelegationStartedEvent(callOcc("call_1", "child-1"), "first", "", ""))
+	buffer.AppendEvent(evt.NewToolCallStartedEvent(1, "sub_agent", "call_1", map[string]any{"type": "code", "task": "first"}))
+	buffer.AppendEvent(evt.NewDelegationAcceptedEvent(evt.DelegationOccurrence{CallID: "call_1", BatchID: "batch", AgentID: ""}, "group"))
+	buffer.AppendEvent(evt.NewDelegationStartedEvent(callOcc("call_1", "child-1"), "first", "", ""))
 	// Don't complete, let it stay active
-	buffer.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", "call_2", map[string]any{"type": "code", "task": "second"}))
-	buffer.AppendEvent(output.NewDelegationAcceptedEvent(output.DelegationOccurrence{CallID: "call_2", BatchID: "batch", AgentID: ""}, "group"))
-	buffer.AppendEvent(output.NewDelegationStartedEvent(callOcc("call_2", "child-2"), "second", "", ""))
+	buffer.AppendEvent(evt.NewToolCallStartedEvent(1, "sub_agent", "call_2", map[string]any{"type": "code", "task": "second"}))
+	buffer.AppendEvent(evt.NewDelegationAcceptedEvent(evt.DelegationOccurrence{CallID: "call_2", BatchID: "batch", AgentID: ""}, "group"))
+	buffer.AppendEvent(evt.NewDelegationStartedEvent(callOcc("call_2", "child-2"), "second", "", ""))
 
 	// Finish call_1 with error
-	buffer.AppendEvent(output.NewToolCallFinishedEvent(1, "code", "call_1", "", errors.New("error1")))
+	buffer.AppendEvent(evt.NewToolCallFinishedEvent(1, "code", "call_1", "", errors.New("error1")))
 
 	group := buffer.segments[0].delegGroupData
 	// Entry 0 should still be active (it was already started, so the error is just dropped)
@@ -1519,12 +1519,12 @@ func TestDelegationGroupClickMathOnEntry1Header(t *testing.T) {
 	}
 
 	// Create an accepted two-entry group
-	buffer.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", "call_1", map[string]any{"type": "code", "task": "first"}))
-	buffer.AppendEvent(output.NewDelegationAcceptedEvent(output.DelegationOccurrence{CallID: "call_1", BatchID: "batch", AgentID: ""}, "group"))
-	buffer.AppendEvent(output.NewDelegationStartedEvent(callOcc("call_1", "child-1"), "first", "", ""))
-	buffer.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", "call_2", map[string]any{"type": "code", "task": "second"}))
-	buffer.AppendEvent(output.NewDelegationAcceptedEvent(output.DelegationOccurrence{CallID: "call_2", BatchID: "batch", AgentID: ""}, "group"))
-	buffer.AppendEvent(output.NewDelegationStartedEvent(callOcc("call_2", "child-2"), "second", "", ""))
+	buffer.AppendEvent(evt.NewToolCallStartedEvent(1, "sub_agent", "call_1", map[string]any{"type": "code", "task": "first"}))
+	buffer.AppendEvent(evt.NewDelegationAcceptedEvent(evt.DelegationOccurrence{CallID: "call_1", BatchID: "batch", AgentID: ""}, "group"))
+	buffer.AppendEvent(evt.NewDelegationStartedEvent(callOcc("call_1", "child-1"), "first", "", ""))
+	buffer.AppendEvent(evt.NewToolCallStartedEvent(1, "sub_agent", "call_2", map[string]any{"type": "code", "task": "second"}))
+	buffer.AppendEvent(evt.NewDelegationAcceptedEvent(evt.DelegationOccurrence{CallID: "call_2", BatchID: "batch", AgentID: ""}, "group"))
+	buffer.AppendEvent(evt.NewDelegationStartedEvent(callOcc("call_2", "child-2"), "second", "", ""))
 
 	if len(buffer.segments) != 1 || buffer.segments[0].kind != segmentDelegationGroup {
 		t.Fatalf("expected one delegationGroup")
@@ -1587,13 +1587,13 @@ func TestCheckBufferDirtyWithActiveEntryInGroup(t *testing.T) {
 	}
 
 	// Create a group with one active and one complete
-	buffer.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", "call_1", map[string]any{"type": "code", "task": "first"}))
-	buffer.AppendEvent(output.NewDelegationAcceptedEvent(output.DelegationOccurrence{CallID: "call_1", BatchID: "batch", AgentID: ""}, "group"))
-	buffer.AppendEvent(output.NewDelegationStartedEvent(callOcc("call_1", "child-1"), "first", "", ""))
-	buffer.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", "call_2", map[string]any{"type": "code", "task": "second"}))
-	buffer.AppendEvent(output.NewDelegationAcceptedEvent(output.DelegationOccurrence{CallID: "call_2", BatchID: "batch", AgentID: ""}, "group"))
-	buffer.AppendEvent(output.NewDelegationStartedEvent(callOcc("call_2", "child-2"), "second", "", ""))
-	buffer.AppendEvent(output.NewDelegationCompleteEvent(output.DelegationCompleteParams{
+	buffer.AppendEvent(evt.NewToolCallStartedEvent(1, "sub_agent", "call_1", map[string]any{"type": "code", "task": "first"}))
+	buffer.AppendEvent(evt.NewDelegationAcceptedEvent(evt.DelegationOccurrence{CallID: "call_1", BatchID: "batch", AgentID: ""}, "group"))
+	buffer.AppendEvent(evt.NewDelegationStartedEvent(callOcc("call_1", "child-1"), "first", "", ""))
+	buffer.AppendEvent(evt.NewToolCallStartedEvent(1, "sub_agent", "call_2", map[string]any{"type": "code", "task": "second"}))
+	buffer.AppendEvent(evt.NewDelegationAcceptedEvent(evt.DelegationOccurrence{CallID: "call_2", BatchID: "batch", AgentID: ""}, "group"))
+	buffer.AppendEvent(evt.NewDelegationStartedEvent(callOcc("call_2", "child-2"), "second", "", ""))
+	buffer.AppendEvent(evt.NewDelegationCompleteEvent(evt.DelegationCompleteParams{
 		DelegationOccurrence: callOcc("call_2", "child-2"),
 		Status:               "complete",
 		TurnCount:            1,
@@ -1627,12 +1627,12 @@ func TestDelegationStartedBindsPendingBoxByCallID(t *testing.T) {
 		styles:            testStyles(theme.AccentAmber),
 	}
 
-	buffer.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", "call_1", map[string]any{"type": "code", "task": "first"}))
-	buffer.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", "call_2", map[string]any{"type": "code", "task": "second"}))
-	buffer.AppendEvent(output.NewDelegationAcceptedEvent(output.DelegationOccurrence{CallID: "call_2", BatchID: "batch", AgentID: ""}, "group"))
-	buffer.AppendEvent(output.NewDelegationAcceptedEvent(output.DelegationOccurrence{CallID: "call_1", BatchID: "batch", AgentID: ""}, "group"))
-	buffer.AppendEvent(output.NewDelegationStartedEvent(output.DelegationOccurrence{CallID: "call_2", BatchID: "batch", AgentID: "child-2"}, "second preview", "", ""))
-	buffer.AppendEvent(output.NewDelegationStartedEvent(output.DelegationOccurrence{CallID: "call_1", BatchID: "batch", AgentID: "child-1"}, "first preview", "", ""))
+	buffer.AppendEvent(evt.NewToolCallStartedEvent(1, "sub_agent", "call_1", map[string]any{"type": "code", "task": "first"}))
+	buffer.AppendEvent(evt.NewToolCallStartedEvent(1, "sub_agent", "call_2", map[string]any{"type": "code", "task": "second"}))
+	buffer.AppendEvent(evt.NewDelegationAcceptedEvent(evt.DelegationOccurrence{CallID: "call_2", BatchID: "batch", AgentID: ""}, "group"))
+	buffer.AppendEvent(evt.NewDelegationAcceptedEvent(evt.DelegationOccurrence{CallID: "call_1", BatchID: "batch", AgentID: ""}, "group"))
+	buffer.AppendEvent(evt.NewDelegationStartedEvent(evt.DelegationOccurrence{CallID: "call_2", BatchID: "batch", AgentID: "child-2"}, "second preview", "", ""))
+	buffer.AppendEvent(evt.NewDelegationStartedEvent(evt.DelegationOccurrence{CallID: "call_1", BatchID: "batch", AgentID: "child-1"}, "first preview", "", ""))
 
 	if len(buffer.segments) != 1 || buffer.segments[0].delegGroupData == nil {
 		t.Fatalf("segments = %#v, want one delegation group", buffer.segments)
@@ -1651,19 +1651,19 @@ func TestDelegationStartedBindsPendingBoxByCallID(t *testing.T) {
 
 func TestDelegationLifecycleWithoutCallIDIsIgnored(t *testing.T) {
 	t.Parallel()
-	bare := output.DelegationOccurrence{AgentID: "child-1"}
-	events := map[string]output.Event{
-		"queued":        output.NewDelegationQueuedEvent(bare, "code", "first preview"),
-		"started":       output.NewDelegationStartedEvent(bare, "first preview", "", "code"),
-		"cache waiting": output.NewDelegationCacheWaitingEvent(bare, time.Now().Add(time.Second)),
-		"complete":      output.NewDelegationCompleteEvent(output.DelegationCompleteParams{DelegationOccurrence: bare, Status: "complete", Output: "done"}),
-		"failed":        output.NewDelegationFailedEvent(output.DelegationFailedParams{DelegationOccurrence: bare, Error: "boom"}),
+	bare := evt.DelegationOccurrence{AgentID: "child-1"}
+	events := map[string]evt.Event{
+		"queued":        evt.NewDelegationQueuedEvent(bare, "code", "first preview"),
+		"started":       evt.NewDelegationStartedEvent(bare, "first preview", "", "code"),
+		"cache waiting": evt.NewDelegationCacheWaitingEvent(bare, time.Now().Add(time.Second)),
+		"complete":      evt.NewDelegationCompleteEvent(evt.DelegationCompleteParams{DelegationOccurrence: bare, Status: "complete", Output: "done"}),
+		"failed":        evt.NewDelegationFailedEvent(evt.DelegationFailedParams{DelegationOccurrence: bare, Error: "boom"}),
 	}
 	for name, event := range events {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			buffer := newTestBuffer(t)
-			buffer.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", "call_1", map[string]any{"type": "code", "task": "first"}))
+			buffer.AppendEvent(evt.NewToolCallStartedEvent(1, "sub_agent", "call_1", map[string]any{"type": "code", "task": "first"}))
 			card := buffer.segments[0].delegData
 			before := *card
 
@@ -1685,10 +1685,10 @@ func TestDelegationLifecycleWithoutCallIDIsIgnored(t *testing.T) {
 func TestActiveDelegateRowsUseTranscriptOrderAndLifecycleType(t *testing.T) {
 	t.Parallel()
 	buffer := newTestBuffer(t)
-	buffer.AppendEvent(output.WithAgentScope(output.NewDelegationStartedEvent(agentOcc("child-2"), "second task", "", "review"), "child-2"))
-	buffer.AppendEvent(output.WithAgentScope(output.NewDelegationStartedEvent(agentOcc("child-1"), "first task", "", "explore"), "child-1"))
-	buffer.AppendEvent(output.WithAgentScope(output.NewDelegationStartedEvent(agentOcc("child-3"), "third task", "", "code"), "child-3"))
-	buffer.AppendEvent(output.WithAgentScope(output.NewDelegationStartedEvent(agentOcc("child-4"), "fourth task", "", "documentor"), "child-4"))
+	buffer.AppendEvent(evt.WithAgentScope(evt.NewDelegationStartedEvent(agentOcc("child-2"), "second task", "", "review"), "child-2"))
+	buffer.AppendEvent(evt.WithAgentScope(evt.NewDelegationStartedEvent(agentOcc("child-1"), "first task", "", "explore"), "child-1"))
+	buffer.AppendEvent(evt.WithAgentScope(evt.NewDelegationStartedEvent(agentOcc("child-3"), "third task", "", "code"), "child-3"))
+	buffer.AppendEvent(evt.WithAgentScope(evt.NewDelegationStartedEvent(agentOcc("child-4"), "fourth task", "", "documentor"), "child-4"))
 
 	rows := buffer.ActiveDelegateRows()
 	if len(rows) != 4 {
@@ -1730,11 +1730,11 @@ func TestDelegateUsesWorktree(t *testing.T) {
 func TestActiveDelegateRowsExcludeCompletedAndFailed(t *testing.T) {
 	t.Parallel()
 	buffer := newTestBuffer(t)
-	buffer.AppendEvent(output.NewDelegationStartedEvent(agentOcc("complete"), "done task", "", "code"))
-	buffer.AppendEvent(output.NewDelegationStartedEvent(agentOcc("failed"), "failed task", "", "review"))
-	buffer.AppendEvent(output.NewDelegationStartedEvent(agentOcc("active"), "live task", "", "explore"))
-	buffer.AppendEvent(output.NewDelegationCompleteEvent(output.DelegationCompleteParams{DelegationOccurrence: agentOcc("complete"), Status: "complete"}))
-	buffer.AppendEvent(output.NewDelegationFailedEvent(output.DelegationFailedParams{DelegationOccurrence: agentOcc("failed"), TaskPreview: "failed task", Error: "error"}))
+	buffer.AppendEvent(evt.NewDelegationStartedEvent(agentOcc("complete"), "done task", "", "code"))
+	buffer.AppendEvent(evt.NewDelegationStartedEvent(agentOcc("failed"), "failed task", "", "review"))
+	buffer.AppendEvent(evt.NewDelegationStartedEvent(agentOcc("active"), "live task", "", "explore"))
+	buffer.AppendEvent(evt.NewDelegationCompleteEvent(evt.DelegationCompleteParams{DelegationOccurrence: agentOcc("complete"), Status: "complete"}))
+	buffer.AppendEvent(evt.NewDelegationFailedEvent(evt.DelegationFailedParams{DelegationOccurrence: agentOcc("failed"), TaskPreview: "failed task", Error: "error"}))
 
 	rows := buffer.ActiveDelegateRows()
 	if len(rows) != 1 {
@@ -1748,16 +1748,16 @@ func TestActiveDelegateRowsExcludeCompletedAndFailed(t *testing.T) {
 func TestActiveDelegateRowsIncludeCacheWaitingAndExcludeCancellation(t *testing.T) {
 	t.Parallel()
 	buffer := newTestBuffer(t)
-	buffer.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", "call-cache", map[string]any{"type": "code", "task": "cache task"}))
-	buffer.AppendEvent(output.NewDelegationCacheWaitingEvent(callOcc("call-cache", "cache-child"), time.Now().Add(time.Second)))
-	buffer.AppendEvent(output.NewDelegationStartedEvent(callOcc("call-cache", "cache-child"), "cache task", "", "code"))
+	buffer.AppendEvent(evt.NewToolCallStartedEvent(1, "sub_agent", "call-cache", map[string]any{"type": "code", "task": "cache task"}))
+	buffer.AppendEvent(evt.NewDelegationCacheWaitingEvent(callOcc("call-cache", "cache-child"), time.Now().Add(time.Second)))
+	buffer.AppendEvent(evt.NewDelegationStartedEvent(callOcc("call-cache", "cache-child"), "cache task", "", "code"))
 
 	rows := buffer.ActiveDelegateRows()
 	if len(rows) != 1 || rows[0].agentID != "cache-child" || rows[0].agentType != "code" || !rows[0].usesWorktree {
 		t.Fatalf("cache-waiting rows = %#v, want active code row", rows)
 	}
 
-	buffer.AppendEvent(output.WithAgentScope(output.NewStopReasonEvent(1, "cancelled", nil), "cache-child"))
+	buffer.AppendEvent(evt.WithAgentScope(evt.NewStopReasonEvent(1, "cancelled", nil), "cache-child"))
 	if rows := buffer.ActiveDelegateRows(); len(rows) != 0 {
 		t.Fatalf("rows after cancellation = %#v, want none", rows)
 	}
@@ -1766,10 +1766,10 @@ func TestActiveDelegateRowsIncludeCacheWaitingAndExcludeCancellation(t *testing.
 func TestActiveDelegateRowsLegacyTypeFallsBackToToolLabel(t *testing.T) {
 	t.Parallel()
 	buffer := newTestBuffer(t)
-	buffer.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", "call-code", map[string]any{"type": "code", "task": "code task"}))
-	buffer.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", "call-explore", map[string]any{"type": "explore", "task": "explore task"}))
-	buffer.AppendEvent(output.NewDelegationStartedEvent(callOcc("call-code", "code-child"), "code task", "", ""))
-	buffer.AppendEvent(output.NewDelegationStartedEvent(callOcc("call-explore", "explore-child"), "explore task", "", ""))
+	buffer.AppendEvent(evt.NewToolCallStartedEvent(1, "sub_agent", "call-code", map[string]any{"type": "code", "task": "code task"}))
+	buffer.AppendEvent(evt.NewToolCallStartedEvent(1, "sub_agent", "call-explore", map[string]any{"type": "explore", "task": "explore task"}))
+	buffer.AppendEvent(evt.NewDelegationStartedEvent(callOcc("call-code", "code-child"), "code task", "", ""))
+	buffer.AppendEvent(evt.NewDelegationStartedEvent(callOcc("call-explore", "explore-child"), "explore task", "", ""))
 
 	rows := buffer.ActiveDelegateRows()
 	if len(rows) != 2 {
@@ -1786,8 +1786,8 @@ func TestActiveDelegateRowsLegacyTypeFallsBackToToolLabel(t *testing.T) {
 func TestActiveDelegateRowsExcludeAdvisorsAndEmptyIDs(t *testing.T) {
 	t.Parallel()
 	buffer := newTestBuffer(t)
-	buffer.AppendEvent(output.NewAdvisorStartedEvent("advisor-model", 1, 2, "", nil))
-	buffer.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", "pending-call", map[string]any{"type": "code", "task": "pending task"}))
+	buffer.AppendEvent(evt.NewAdvisorStartedEvent("advisor-model", 1, 2, "", nil))
+	buffer.AppendEvent(evt.NewToolCallStartedEvent(1, "sub_agent", "pending-call", map[string]any{"type": "code", "task": "pending task"}))
 
 	if rows := buffer.ActiveDelegateRows(); len(rows) != 0 {
 		t.Fatalf("rows with advisor and pending delegate = %#v, want none", rows)
@@ -1797,12 +1797,12 @@ func TestActiveDelegateRowsExcludeAdvisorsAndEmptyIDs(t *testing.T) {
 func TestActiveDelegateRowsPreserveGroupEntryOrder(t *testing.T) {
 	t.Parallel()
 	buffer := newTestBuffer(t)
-	buffer.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", "call-1", subAgentArgs("")))
-	buffer.AppendEvent(output.NewDelegationAcceptedEvent(output.DelegationOccurrence{CallID: "call-1", BatchID: "batch", AgentID: ""}, "group"))
-	buffer.AppendEvent(output.NewDelegationStartedEvent(output.DelegationOccurrence{CallID: "call-1", BatchID: "batch", AgentID: "child-1"}, "first task", "", "explore"))
-	buffer.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", "call-2", subAgentArgs("")))
-	buffer.AppendEvent(output.NewDelegationAcceptedEvent(output.DelegationOccurrence{CallID: "call-2", BatchID: "batch", AgentID: ""}, "group"))
-	buffer.AppendEvent(output.NewDelegationStartedEvent(output.DelegationOccurrence{CallID: "call-2", BatchID: "batch", AgentID: "child-2"}, "second task", "", "code"))
+	buffer.AppendEvent(evt.NewToolCallStartedEvent(1, "sub_agent", "call-1", subAgentArgs("")))
+	buffer.AppendEvent(evt.NewDelegationAcceptedEvent(evt.DelegationOccurrence{CallID: "call-1", BatchID: "batch", AgentID: ""}, "group"))
+	buffer.AppendEvent(evt.NewDelegationStartedEvent(evt.DelegationOccurrence{CallID: "call-1", BatchID: "batch", AgentID: "child-1"}, "first task", "", "explore"))
+	buffer.AppendEvent(evt.NewToolCallStartedEvent(1, "sub_agent", "call-2", subAgentArgs("")))
+	buffer.AppendEvent(evt.NewDelegationAcceptedEvent(evt.DelegationOccurrence{CallID: "call-2", BatchID: "batch", AgentID: ""}, "group"))
+	buffer.AppendEvent(evt.NewDelegationStartedEvent(evt.DelegationOccurrence{CallID: "call-2", BatchID: "batch", AgentID: "child-2"}, "second task", "", "code"))
 
 	if len(buffer.segments) != 1 || buffer.segments[0].kind != segmentDelegationGroup {
 		t.Fatalf("segments = %#v, want one delegation group", buffer.segments)
@@ -1819,11 +1819,11 @@ func TestActiveDelegateRowsPreserveGroupEntryOrder(t *testing.T) {
 func TestAdvisorEventRoutingToActiveChild(t *testing.T) {
 	t.Parallel()
 	buffer := newTestBuffer(t)
-	buffer.AppendEvent(output.NewDelegationStartedEvent(agentOcc("child-id"), "test task", "", "explore"))
+	buffer.AppendEvent(evt.NewDelegationStartedEvent(agentOcc("child-id"), "test task", "", "explore"))
 	initialSegments := len(buffer.segments)
 
-	event := output.NewAdvisorStartedEvent("advisor-model", 1, 1, "question", nil)
-	event = output.WithAgentScope(event, "child-id")
+	event := evt.NewAdvisorStartedEvent("advisor-model", 1, 1, "question", nil)
+	event = evt.WithAgentScope(event, "child-id")
 	buffer.AppendEvent(event)
 
 	if len(buffer.segments) != initialSegments {
@@ -1846,10 +1846,10 @@ func TestAdvisorEventRoutingToActiveChild(t *testing.T) {
 func TestAdvisorEventRoutingParentUnscoped(t *testing.T) {
 	t.Parallel()
 	buffer := newTestBuffer(t)
-	buffer.AppendEvent(output.NewDelegationStartedEvent(agentOcc("child-id"), "test task", "", "explore"))
+	buffer.AppendEvent(evt.NewDelegationStartedEvent(agentOcc("child-id"), "test task", "", "explore"))
 	initialSegments := len(buffer.segments)
 
-	event := output.NewAdvisorStartedEvent("advisor-model", 1, 1, "question", nil)
+	event := evt.NewAdvisorStartedEvent("advisor-model", 1, 1, "question", nil)
 	buffer.AppendEvent(event)
 
 	if len(buffer.segments) != initialSegments+1 {
@@ -1864,11 +1864,11 @@ func TestAdvisorEventRoutingParentUnscoped(t *testing.T) {
 func TestAdvisorBudgetExhaustedRoutingToActiveChild(t *testing.T) {
 	t.Parallel()
 	buffer := newTestBuffer(t)
-	buffer.AppendEvent(output.NewDelegationStartedEvent(agentOcc("child-id"), "test task", "", "explore"))
+	buffer.AppendEvent(evt.NewDelegationStartedEvent(agentOcc("child-id"), "test task", "", "explore"))
 	initialSegments := len(buffer.segments)
 
-	event := output.NewAdvisorBudgetExhaustedEvent("advisor-model", 1, 1, "budget full", "question", nil)
-	event = output.WithAgentScope(event, "child-id")
+	event := evt.NewAdvisorBudgetExhaustedEvent("advisor-model", 1, 1, "budget full", "question", nil)
+	event = evt.WithAgentScope(event, "child-id")
 	buffer.AppendEvent(event)
 
 	if len(buffer.segments) != initialSegments {
@@ -1888,10 +1888,10 @@ func TestAdvisorBudgetExhaustedRoutingToActiveChild(t *testing.T) {
 func TestAdvisorBudgetExhaustedParentUnscoped(t *testing.T) {
 	t.Parallel()
 	buffer := newTestBuffer(t)
-	buffer.AppendEvent(output.NewDelegationStartedEvent(agentOcc("child-id"), "test task", "", "explore"))
+	buffer.AppendEvent(evt.NewDelegationStartedEvent(agentOcc("child-id"), "test task", "", "explore"))
 	initialSegments := len(buffer.segments)
 
-	event := output.NewAdvisorBudgetExhaustedEvent("advisor-model", 1, 1, "budget full", "question", nil)
+	event := evt.NewAdvisorBudgetExhaustedEvent("advisor-model", 1, 1, "budget full", "question", nil)
 	buffer.AppendEvent(event)
 
 	if len(buffer.segments) != initialSegments+1 {
@@ -1916,11 +1916,11 @@ func TestAdvisorThinkingChunkScopedToActiveChildMutatesChildState(t *testing.T) 
 	t.Parallel()
 	buffer := newTestBuffer(t)
 	buffer.showThinking = true
-	buffer.AppendEvent(output.NewDelegationStartedEvent(agentOcc("child-id"), "test task", "", "review"))
+	buffer.AppendEvent(evt.NewDelegationStartedEvent(agentOcc("child-id"), "test task", "", "review"))
 	initialSegments := len(buffer.segments)
 
-	event := output.NewThinkingChunkEventWithSource(0, "advisor reasoning text", output.ChunkSourceAdvisor)
-	event = output.WithAgentScope(event, "child-id")
+	event := evt.NewThinkingChunkEventWithSource(0, "advisor reasoning text", evt.ChunkSourceAdvisor)
+	event = evt.WithAgentScope(event, "child-id")
 	buffer.AppendEvent(event)
 
 	if len(buffer.segments) != initialSegments {
@@ -1936,8 +1936,8 @@ func TestAdvisorThinkingChunkScopedToActiveChildMutatesChildState(t *testing.T) 
 		t.Fatalf("child entries = %d, want 1", len(dd.entries))
 	}
 	entry := dd.entries[0]
-	if entry.source != output.ChunkSourceAdvisor {
-		t.Errorf("entry source = %q, want %q", entry.source, output.ChunkSourceAdvisor)
+	if entry.source != evt.ChunkSourceAdvisor {
+		t.Errorf("entry source = %q, want %q", entry.source, evt.ChunkSourceAdvisor)
 	}
 	if entry.body != "advisor reasoning text" {
 		t.Errorf("entry body = %q, want %q", entry.body, "advisor reasoning text")
@@ -1954,13 +1954,13 @@ func TestAdvisorThinkingChunkUnscopedUsesActiveAdvisorSegment(t *testing.T) {
 	t.Parallel()
 	buffer := newTestBuffer(t)
 	buffer.showThinking = true
-	buffer.AppendEvent(output.NewAdvisorStartedEvent("advisor-model", 1, 1, "question", nil))
+	buffer.AppendEvent(evt.NewAdvisorStartedEvent("advisor-model", 1, 1, "question", nil))
 	if buffer.activeAdvisorSegment == 0 {
 		t.Fatal("activeAdvisorSegment not set after unscoped advisor started")
 	}
 	initialSegments := len(buffer.segments)
 
-	event := output.NewThinkingChunkEventWithSource(0, "unscoped advisor reasoning", output.ChunkSourceAdvisor)
+	event := evt.NewThinkingChunkEventWithSource(0, "unscoped advisor reasoning", evt.ChunkSourceAdvisor)
 	buffer.AppendEvent(event)
 
 	if len(buffer.segments) != initialSegments {
@@ -1984,9 +1984,9 @@ func TestAdvisorThinkingChunkUnscopedUsesActiveAdvisorSegment(t *testing.T) {
 func TestHandleDelegationFailedCarriesAdvisorCountersForActiveChild(t *testing.T) {
 	t.Parallel()
 	buffer := newTestBuffer(t)
-	buffer.AppendEvent(output.NewDelegationStartedEvent(agentOcc("child-id"), "test task", "", "review"))
+	buffer.AppendEvent(evt.NewDelegationStartedEvent(agentOcc("child-id"), "test task", "", "review"))
 
-	event := output.NewDelegationFailedEvent(output.DelegationFailedParams{
+	event := evt.NewDelegationFailedEvent(evt.DelegationFailedParams{
 		DelegationOccurrence: agentOcc("child-id"),
 		TaskPreview:          "test task",
 		Error:                "boom",
@@ -1994,7 +1994,7 @@ func TestHandleDelegationFailedCarriesAdvisorCountersForActiveChild(t *testing.T
 		AdvisorUses:          2,
 		AdvisorDenied:        1,
 	})
-	event = output.WithAgentScope(event, "child-id")
+	event = evt.WithAgentScope(event, "child-id")
 	buffer.AppendEvent(event)
 
 	loc, ok := buffer.findDelegation("child-id")
@@ -2019,9 +2019,9 @@ func TestSubAgentWithTypeArgumentRendersByType(t *testing.T) {
 	for _, agentType := range types {
 		t.Run(agentType, func(t *testing.T) {
 			buffer := newTestBuffer(t)
-			buffer.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", "call_1",
+			buffer.AppendEvent(evt.NewToolCallStartedEvent(1, "sub_agent", "call_1",
 				map[string]any{"type": agentType, "task": "test task"}))
-			buffer.AppendEvent(output.NewDelegationStartedEvent(callOcc("call_1", "child-1"), "preview", "", ""))
+			buffer.AppendEvent(evt.NewDelegationStartedEvent(callOcc("call_1", "child-1"), "preview", "", ""))
 
 			loc, found := buffer.activeDelegations["child-1"]
 			if !found || loc.dd == nil {
@@ -2040,14 +2040,14 @@ func TestSubAgentWithTypeArgumentRendersByType(t *testing.T) {
 func TestSubAgentTypesConsecutiveGroupsByType(t *testing.T) {
 	t.Parallel()
 	buffer := newTestBuffer(t)
-	buffer.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", "call_1",
+	buffer.AppendEvent(evt.NewToolCallStartedEvent(1, "sub_agent", "call_1",
 		map[string]any{"type": "code", "task": "task 1"}))
-	buffer.AppendEvent(output.NewDelegationAcceptedEvent(output.DelegationOccurrence{CallID: "call_1", BatchID: "batch", AgentID: ""}, "code"))
-	buffer.AppendEvent(output.NewDelegationStartedEvent(callOcc("call_1", "child-1"), "first", "", ""))
-	buffer.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", "call_2",
+	buffer.AppendEvent(evt.NewDelegationAcceptedEvent(evt.DelegationOccurrence{CallID: "call_1", BatchID: "batch", AgentID: ""}, "code"))
+	buffer.AppendEvent(evt.NewDelegationStartedEvent(callOcc("call_1", "child-1"), "first", "", ""))
+	buffer.AppendEvent(evt.NewToolCallStartedEvent(1, "sub_agent", "call_2",
 		map[string]any{"type": "code", "task": "task 2"}))
-	buffer.AppendEvent(output.NewDelegationAcceptedEvent(output.DelegationOccurrence{CallID: "call_2", BatchID: "batch", AgentID: ""}, "code"))
-	buffer.AppendEvent(output.NewDelegationStartedEvent(callOcc("call_2", "child-2"), "second", "", ""))
+	buffer.AppendEvent(evt.NewDelegationAcceptedEvent(evt.DelegationOccurrence{CallID: "call_2", BatchID: "batch", AgentID: ""}, "code"))
+	buffer.AppendEvent(evt.NewDelegationStartedEvent(callOcc("call_2", "child-2"), "second", "", ""))
 
 	if len(buffer.segments) != 1 || buffer.segments[0].kind != segmentDelegationGroup {
 		t.Fatalf("expected one delegationGroup segment")
@@ -2065,14 +2065,14 @@ func TestSubAgentTypesConsecutiveGroupsByType(t *testing.T) {
 func TestSubAgentTypesMixedGroupsWithDefaultBorder(t *testing.T) {
 	t.Parallel()
 	buffer := newTestBuffer(t)
-	buffer.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", "call_1",
+	buffer.AppendEvent(evt.NewToolCallStartedEvent(1, "sub_agent", "call_1",
 		map[string]any{"type": "explore", "task": "task 1"}))
-	buffer.AppendEvent(output.NewDelegationAcceptedEvent(output.DelegationOccurrence{CallID: "call_1", BatchID: "batch", AgentID: ""}, "explore"))
-	buffer.AppendEvent(output.NewDelegationStartedEvent(callOcc("call_1", "child-1"), "first", "", ""))
-	buffer.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", "call_2",
+	buffer.AppendEvent(evt.NewDelegationAcceptedEvent(evt.DelegationOccurrence{CallID: "call_1", BatchID: "batch", AgentID: ""}, "explore"))
+	buffer.AppendEvent(evt.NewDelegationStartedEvent(callOcc("call_1", "child-1"), "first", "", ""))
+	buffer.AppendEvent(evt.NewToolCallStartedEvent(1, "sub_agent", "call_2",
 		map[string]any{"type": "code", "task": "task 2"}))
-	buffer.AppendEvent(output.NewDelegationAcceptedEvent(output.DelegationOccurrence{CallID: "call_2", BatchID: "batch", AgentID: ""}, "code"))
-	buffer.AppendEvent(output.NewDelegationStartedEvent(callOcc("call_2", "child-2"), "second", "", ""))
+	buffer.AppendEvent(evt.NewDelegationAcceptedEvent(evt.DelegationOccurrence{CallID: "call_2", BatchID: "batch", AgentID: ""}, "code"))
+	buffer.AppendEvent(evt.NewDelegationStartedEvent(callOcc("call_2", "child-2"), "second", "", ""))
 
 	if len(buffer.segments) != 2 || buffer.segments[0].kind != segmentDelegationGroup || buffer.segments[1].kind != segmentDelegationGroup {
 		t.Fatalf("different accepted groups should remain separate singleton cards, got kinds %v", segmentKinds(buffer.segments))
@@ -2100,12 +2100,12 @@ func TestFollowUpToUnfindableDelegationFallsBackToAgentType(t *testing.T) {
 	// The original spawn is NOT replayed as a specialized delegate tool call
 	// (simulating a pre-consolidation session), so it renders as a plain
 	// tool call and never becomes a findable delegation record.
-	buffer.AppendEvent(output.NewToolCallStartedEvent(0, "review", "call_1",
+	buffer.AppendEvent(evt.NewToolCallStartedEvent(0, "review", "call_1",
 		map[string]any{"task": "review the diff"}))
 
-	buffer.AppendEvent(output.NewToolCallStartedEvent(0, "follow_up", "call_2",
+	buffer.AppendEvent(evt.NewToolCallStartedEvent(0, "follow_up", "call_2",
 		map[string]any{"agent_id": "child-1", "message": "check again"}))
-	buffer.AppendEvent(output.NewDelegationStartedEvent(callOcc("call_2", "child-1"), "preview", "", "review"))
+	buffer.AppendEvent(evt.NewDelegationStartedEvent(callOcc("call_2", "child-1"), "preview", "", "review"))
 	loc, found := buffer.findDelegation("child-1")
 	if !found || loc.dd == nil {
 		t.Fatal("delegation not found immediately after start")
@@ -2113,7 +2113,7 @@ func TestFollowUpToUnfindableDelegationFallsBackToAgentType(t *testing.T) {
 	if got := loc.dd.effectiveTypeLabel(); got != "review" {
 		t.Fatalf("started effectiveTypeLabel() = %q, want review", got)
 	}
-	buffer.AppendEvent(output.NewDelegationCompleteEvent(output.DelegationCompleteParams{
+	buffer.AppendEvent(evt.NewDelegationCompleteEvent(evt.DelegationCompleteParams{
 		DelegationOccurrence: callOcc("call_2", "child-1"),
 		Status:               "complete",
 	}))
@@ -2142,12 +2142,12 @@ func TestDelegationCompleteElapsedGuardedByStartTime(t *testing.T) {
 	}
 
 	// Add tool call event first to establish context
-	buffer.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", "call_1", map[string]any{"type": "code"}))
+	buffer.AppendEvent(evt.NewToolCallStartedEvent(1, "sub_agent", "call_1", map[string]any{"type": "code"}))
 
 	// Simulate a DelegationCacheWaiting event that creates a delegation display
 	// with startTime == 0 (no wall-clock timing available yet)
 	deadline := time.Now().Add(10 * time.Second)
-	buffer.AppendEvent(output.NewDelegationCacheWaitingEvent(callOcc("call_1", "child-1"), deadline))
+	buffer.AppendEvent(evt.NewDelegationCacheWaitingEvent(callOcc("call_1", "child-1"), deadline))
 
 	// Verify the delegation has startTime == 0
 	loc, ok := buffer.activeDelegations["child-1"]
@@ -2159,7 +2159,7 @@ func TestDelegationCompleteElapsedGuardedByStartTime(t *testing.T) {
 	}
 
 	// Now send a completion event
-	buffer.AppendEvent(output.NewDelegationCompleteEvent(output.DelegationCompleteParams{
+	buffer.AppendEvent(evt.NewDelegationCompleteEvent(evt.DelegationCompleteParams{
 		DelegationOccurrence: callOcc("call_1", "child-1"),
 		Status:               "success",
 		TurnCount:            1,
@@ -2199,11 +2199,11 @@ func TestDelegationFailedElapsedGuardedByStartTime(t *testing.T) {
 	}
 
 	// Add tool call event first to establish context
-	buffer.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", "call_1", map[string]any{"type": "code"}))
+	buffer.AppendEvent(evt.NewToolCallStartedEvent(1, "sub_agent", "call_1", map[string]any{"type": "code"}))
 
 	// Simulate a DelegationCacheWaiting event
 	deadline := time.Now().Add(10 * time.Second)
-	buffer.AppendEvent(output.NewDelegationCacheWaitingEvent(callOcc("call_1", "child-1"), deadline))
+	buffer.AppendEvent(evt.NewDelegationCacheWaitingEvent(callOcc("call_1", "child-1"), deadline))
 
 	loc, ok := buffer.activeDelegations["child-1"]
 	if !ok || loc.dd == nil {
@@ -2214,7 +2214,7 @@ func TestDelegationFailedElapsedGuardedByStartTime(t *testing.T) {
 	}
 
 	// Send a failed event
-	buffer.AppendEvent(output.NewDelegationFailedEvent(output.DelegationFailedParams{
+	buffer.AppendEvent(evt.NewDelegationFailedEvent(evt.DelegationFailedParams{
 		DelegationOccurrence: callOcc("call_1", "child-1"),
 		Error:                "test error",
 	}))
@@ -2251,13 +2251,13 @@ func TestAppendEventDropsScopedChildEventsForUnknownAgent(t *testing.T) {
 	}
 
 	// Create a scoped AssistantChunk event for an agent not in activeDelegations
-	event := output.Event{
-		Type: output.EventTypeAssistantChunk,
-		Scope: output.EventScope{
+	event := evt.Event{
+		Type: evt.EventTypeAssistantChunk,
+		Scope: evt.EventScope{
 			AgentID:   "unknown-agent",
 			AgentType: "code",
 		},
-		Payload: output.AssistantChunkEvent{
+		Payload: evt.AssistantChunkEvent{
 			Content: "This should be dropped, not in transcript",
 		},
 	}
@@ -2283,7 +2283,7 @@ func TestAppendEventAllowsDelegationLifecycleEventsToFallThrough(t *testing.T) {
 
 	// A scoped DelegationStarted event should still create an active delegation
 	// even though the agent isn't in activeDelegations yet (first event).
-	event := output.NewDelegationStartedEvent(agentOcc("new-agent"), "task preview", "", "")
+	event := evt.NewDelegationStartedEvent(agentOcc("new-agent"), "task preview", "", "")
 	buffer.AppendEvent(event)
 
 	// Verify that the delegation was created (via appendDelegationEvent path)

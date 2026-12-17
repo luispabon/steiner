@@ -6,38 +6,38 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/tui/theme"
 )
 
 func TestBuildDeliveredRows(t *testing.T) {
 	t.Parallel()
-	grp := func(_ output.DeliveredSubAgent) deliveredLookup {
+	grp := func(_ evt.DeliveredSubAgent) deliveredLookup {
 		return deliveredLookup{group: "final-review", groupSize: 3}
 	}
-	failed := func(_ output.DeliveredSubAgent) deliveredLookup {
+	failed := func(_ evt.DeliveredSubAgent) deliveredLookup {
 		return deliveredLookup{reason: "make check: 2 failing packages\nmore detail"}
 	}
-	item := func(id, typ, status string, ms int64) output.DeliveredSubAgent {
-		return output.DeliveredSubAgent{AgentID: id, AgentType: typ, Status: status, DurationMs: ms}
+	item := func(id, typ, status string, ms int64) evt.DeliveredSubAgent {
+		return evt.DeliveredSubAgent{AgentID: id, AgentType: typ, Status: status, DurationMs: ms}
 	}
 	tests := []struct {
 		name       string
-		items      []output.DeliveredSubAgent
-		lookup     func(output.DeliveredSubAgent) deliveredLookup
+		items      []evt.DeliveredSubAgent
+		lookup     func(evt.DeliveredSubAgent) deliveredLookup
 		wantTag    string
 		wantHeader string
 		wantMember []string // substrings expected in member i
 	}{
-		{"single", []output.DeliveredSubAgent{item("child-6", "explore", "complete", 218000)}, nil,
+		{"single", []evt.DeliveredSubAgent{item("child-6", "explore", "complete", 218000)}, nil,
 			"sub-agent finished", "", []string{"explore child-6", "complete", "3m38s", "✓"}},
-		{"several ungrouped", []output.DeliveredSubAgent{item("c1", "code", "complete", 38000), item("c2", "code", "complete", 5000)}, nil,
+		{"several ungrouped", []evt.DeliveredSubAgent{item("c1", "code", "complete", 38000), item("c2", "code", "complete", 5000)}, nil,
 			"sub-agents finished", "2 of 2", []string{"code c1", "38s"}},
-		{"grouped", []output.DeliveredSubAgent{item("c4", "review", "complete", 1000), item("c5", "review", "complete", 2000)}, grp,
+		{"grouped", []evt.DeliveredSubAgent{item("c4", "review", "complete", 1000), item("c5", "review", "complete", 2000)}, grp,
 			"sub-agents finished", "group final-review (2 of 3)", []string{"review c4"}},
-		{"failed with reason", []output.DeliveredSubAgent{item("c4", "sanity_check", "failed", 252000)}, failed,
+		{"failed with reason", []evt.DeliveredSubAgent{item("c4", "sanity_check", "failed", 252000)}, failed,
 			"sub-agent finished", "", []string{"failed", "✗", "4m12s", "make check: 2 failing packages"}},
-		{"lost", []output.DeliveredSubAgent{item("c9", "explore", "lost", 0)}, nil,
+		{"lost", []evt.DeliveredSubAgent{item("c9", "explore", "lost", 0)}, nil,
 			"sub-agent finished", "", []string{"lost (session restarted)", "?"}},
 	}
 	for _, tt := range tests {
@@ -77,14 +77,14 @@ func TestRenderDeliveredMemberGlyphLast(t *testing.T) {
 	b := newDeliveryBuffer()
 	tests := []struct {
 		name string
-		item output.DeliveredSubAgent
+		item evt.DeliveredSubAgent
 		want string
 	}{
-		{"complete with duration", output.DeliveredSubAgent{AgentID: "child-6", AgentType: "explore", Status: "complete", DurationMs: 218000}, "explore child-6 complete · 3m38s ✓"},
-		{"failed with duration", output.DeliveredSubAgent{AgentID: "c4", AgentType: "code", Status: "failed", DurationMs: 38000}, "code c4 failed · 38s ✗"},
-		{"lost with duration", output.DeliveredSubAgent{AgentID: "c9", AgentType: "code", Status: "lost", DurationMs: 1000}, "code c9 lost (session restarted) · 1s ?"},
-		{"complete without duration", output.DeliveredSubAgent{AgentID: "c1", AgentType: "code", Status: "complete"}, "code c1 complete ✓"},
-		{"failed without duration", output.DeliveredSubAgent{AgentID: "c2", AgentType: "code", Status: "failed"}, "code c2 failed ✗"},
+		{"complete with duration", evt.DeliveredSubAgent{AgentID: "child-6", AgentType: "explore", Status: "complete", DurationMs: 218000}, "explore child-6 complete · 3m38s ✓"},
+		{"failed with duration", evt.DeliveredSubAgent{AgentID: "c4", AgentType: "code", Status: "failed", DurationMs: 38000}, "code c4 failed · 38s ✗"},
+		{"lost with duration", evt.DeliveredSubAgent{AgentID: "c9", AgentType: "code", Status: "lost", DurationMs: 1000}, "code c9 lost (session restarted) · 1s ?"},
+		{"complete without duration", evt.DeliveredSubAgent{AgentID: "c1", AgentType: "code", Status: "complete"}, "code c1 complete ✓"},
+		{"failed without duration", evt.DeliveredSubAgent{AgentID: "c2", AgentType: "code", Status: "failed"}, "code c2 failed ✗"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -102,17 +102,17 @@ func TestLostDeliverySettlesActiveReplayCard(t *testing.T) {
 	t.Parallel()
 	b := newDeliveryBuffer()
 	args := map[string]any{"type": "explore", "task": "find files", "group": "review"}
-	b.AppendEvent(output.NewToolCallQueuedEvent(1, "sub_agent", "replay-call", args))
-	b.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", "replay-call", args))
-	b.AppendEvent(output.NewDelegationAcceptedEvent(output.DelegationOccurrence{CallID: "replay-call", BatchID: "replay-batch", AgentID: "child-lost"}, "review"))
-	b.AppendEvent(output.NewDelegationStartedEvent(output.DelegationOccurrence{CallID: "replay-call", BatchID: "replay-batch", AgentID: "child-lost"}, "find files", "", "explore"))
+	b.AppendEvent(evt.NewToolCallQueuedEvent(1, "sub_agent", "replay-call", args))
+	b.AppendEvent(evt.NewToolCallStartedEvent(1, "sub_agent", "replay-call", args))
+	b.AppendEvent(evt.NewDelegationAcceptedEvent(evt.DelegationOccurrence{CallID: "replay-call", BatchID: "replay-batch", AgentID: "child-lost"}, "review"))
+	b.AppendEvent(evt.NewDelegationStartedEvent(evt.DelegationOccurrence{CallID: "replay-call", BatchID: "replay-batch", AgentID: "child-lost"}, "find files", "", "explore"))
 
 	loc, ok := b.activeDelegations["child-lost"]
 	if !ok || loc.dd == nil {
 		t.Fatal("replay card is not active")
 	}
 	card := loc.dd
-	b.AppendEvent(output.Event{Type: output.EventTypeSubAgentsDelivered, Payload: output.SubAgentsDeliveredEvent{Items: []output.DeliveredSubAgent{{
+	b.AppendEvent(evt.Event{Type: evt.EventTypeSubAgentsDelivered, Payload: evt.SubAgentsDeliveredEvent{Items: []evt.DeliveredSubAgent{{
 		AgentID: "child-lost", AgentType: "explore", Status: "lost", ParentCallID: "replay-call", BatchID: "replay-batch",
 	}}}})
 
@@ -135,19 +135,19 @@ func TestLostDeliveryDoesNotSettleNewerFollowUp(t *testing.T) {
 	t.Parallel()
 	b := newDeliveryBuffer()
 	originalArgs := map[string]any{"type": "explore", "task": "original task", "group": "old-group"}
-	b.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", "old-call", originalArgs))
-	b.AppendEvent(output.NewDelegationAcceptedEvent(output.DelegationOccurrence{CallID: "old-call", BatchID: "old-batch", AgentID: "child"}, "old-group"))
-	b.AppendEvent(output.NewDelegationStartedEvent(output.DelegationOccurrence{CallID: "old-call", BatchID: "old-batch", AgentID: "child"}, "original task", "", "explore"))
+	b.AppendEvent(evt.NewToolCallStartedEvent(1, "sub_agent", "old-call", originalArgs))
+	b.AppendEvent(evt.NewDelegationAcceptedEvent(evt.DelegationOccurrence{CallID: "old-call", BatchID: "old-batch", AgentID: "child"}, "old-group"))
+	b.AppendEvent(evt.NewDelegationStartedEvent(evt.DelegationOccurrence{CallID: "old-call", BatchID: "old-batch", AgentID: "child"}, "original task", "", "explore"))
 	old := b.activeDelegations["child"].dd
-	b.AppendEvent(output.NewDelegationCompleteEvent(output.DelegationCompleteParams{DelegationOccurrence: output.DelegationOccurrence{CallID: "old-call", BatchID: "old-batch", AgentID: "child"}, Status: "complete"}))
+	b.AppendEvent(evt.NewDelegationCompleteEvent(evt.DelegationCompleteParams{DelegationOccurrence: evt.DelegationOccurrence{CallID: "old-call", BatchID: "old-batch", AgentID: "child"}, Status: "complete"}))
 
 	followUpArgs := map[string]any{"agent_id": "child", "message": "fresh work"}
-	b.AppendEvent(output.NewToolCallStartedEvent(1, "follow_up", "new-call", followUpArgs))
-	b.AppendEvent(output.NewDelegationAcceptedEvent(output.DelegationOccurrence{CallID: "new-call", BatchID: "new-batch", AgentID: "child"}, "new-group"))
-	b.AppendEvent(output.NewDelegationStartedEvent(output.DelegationOccurrence{CallID: "new-call", BatchID: "new-batch", AgentID: "child"}, "fresh work", "", "explore"))
+	b.AppendEvent(evt.NewToolCallStartedEvent(1, "follow_up", "new-call", followUpArgs))
+	b.AppendEvent(evt.NewDelegationAcceptedEvent(evt.DelegationOccurrence{CallID: "new-call", BatchID: "new-batch", AgentID: "child"}, "new-group"))
+	b.AppendEvent(evt.NewDelegationStartedEvent(evt.DelegationOccurrence{CallID: "new-call", BatchID: "new-batch", AgentID: "child"}, "fresh work", "", "explore"))
 	fresh := b.activeDelegations["child"].dd
 
-	b.AppendEvent(output.Event{Type: output.EventTypeSubAgentsDelivered, Payload: output.SubAgentsDeliveredEvent{Items: []output.DeliveredSubAgent{{
+	b.AppendEvent(evt.Event{Type: evt.EventTypeSubAgentsDelivered, Payload: evt.SubAgentsDeliveredEvent{Items: []evt.DeliveredSubAgent{{
 		AgentID: "child", AgentType: "explore", Status: "lost", ParentCallID: "old-call", BatchID: "old-batch",
 	}}}})
 
@@ -170,7 +170,7 @@ func TestDeliveredEventRendersRowWithGroupAndReason(t *testing.T) {
 	for _, callID := range []string{"call-4", "call-5", "call-6"} {
 		acceptDelegationCard(b, callID, "batch", "g")
 	}
-	b.AppendEvent(output.Event{Type: output.EventTypeSubAgentsDelivered, Payload: output.SubAgentsDeliveredEvent{Items: []output.DeliveredSubAgent{
+	b.AppendEvent(evt.Event{Type: evt.EventTypeSubAgentsDelivered, Payload: evt.SubAgentsDeliveredEvent{Items: []evt.DeliveredSubAgent{
 		{AgentID: "c4", AgentType: "review", Status: "failed", ParentCallID: "call-4", BatchID: "batch", DurationMs: 4000},
 		{AgentID: "c5", AgentType: "review", Status: "complete", ParentCallID: "call-5", BatchID: "batch", DurationMs: 2000},
 	}}})
@@ -194,7 +194,7 @@ func TestDeliveredLookupGroupSizeIsScopedToBatch(t *testing.T) {
 	b := newDeliveryBuffer()
 	for i, callID := range []string{"old-1", "old-2", "new-1", "new-2"} {
 		if i == 2 {
-			b.AppendEvent(output.NewAssistantMessageEvent(1, "assistant", "next batch"))
+			b.AppendEvent(evt.NewAssistantMessageEvent(1, "assistant", "next batch"))
 		}
 		id := "c" + string(rune('1'+i))
 		batchID := "old-batch"
@@ -206,7 +206,7 @@ func TestDeliveredLookupGroupSizeIsScopedToBatch(t *testing.T) {
 		}})
 		acceptDelegationCard(b, callID, batchID, "reused")
 	}
-	items := []output.DeliveredSubAgent{
+	items := []evt.DeliveredSubAgent{
 		{AgentID: "c3", AgentType: "review", Status: "complete", ParentCallID: "new-1", BatchID: "new-batch"},
 		{AgentID: "c4", AgentType: "review", Status: "complete", ParentCallID: "new-2", BatchID: "new-batch"},
 	}
@@ -225,13 +225,13 @@ func TestTerminalEventFillsTypeAndDuration(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name     string
-		event    output.Event
+		event    evt.Event
 		wantType string
 		wantEl   string
 	}{
-		{"complete replay", output.NewDelegationCompleteEvent(output.DelegationCompleteParams{DelegationOccurrence: agentOcc("a"), Status: "complete", AgentType: "explore", DurationMs: 65000}), "explore", "1m5s"},
-		{"failed replay", output.NewDelegationFailedEvent(output.DelegationFailedParams{DelegationOccurrence: agentOcc("a"), Error: "x", AgentType: "code", DurationMs: 2500}), "code", "2s"},
-		{"live no duration", output.NewDelegationCompleteEvent(output.DelegationCompleteParams{DelegationOccurrence: agentOcc("a"), Status: "complete"}), "", ""},
+		{"complete replay", evt.NewDelegationCompleteEvent(evt.DelegationCompleteParams{DelegationOccurrence: agentOcc("a"), Status: "complete", AgentType: "explore", DurationMs: 65000}), "explore", "1m5s"},
+		{"failed replay", evt.NewDelegationFailedEvent(evt.DelegationFailedParams{DelegationOccurrence: agentOcc("a"), Error: "x", AgentType: "code", DurationMs: 2500}), "code", "2s"},
+		{"live no duration", evt.NewDelegationCompleteEvent(evt.DelegationCompleteParams{DelegationOccurrence: agentOcc("a"), Status: "complete"}), "", ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -253,7 +253,7 @@ func TestSessionLoadedClearsStaleActivity(t *testing.T) {
 	t.Parallel()
 	m := newActivityTestModel(t)
 	m.activity = m.activity.waiting("running tool", "read")
-	m.applyEvent(output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{Kind: "session_loaded", ContextWindow: 4096}))
+	m.applyEvent(evt.NewContextDiagnosticsEvent(evt.ContextDiagnosticsEvent{Kind: "session_loaded", ContextWindow: 4096}))
 	if m.activity.label != "" || m.activity.busy() {
 		t.Fatalf("activity = %+v, want cleared", m.activity)
 	}
@@ -296,7 +296,7 @@ func TestStrandedBody(t *testing.T) {
 func TestStrandedRowRenders(t *testing.T) {
 	t.Parallel()
 	b := newDeliveryBuffer()
-	b.AppendEvent(output.Event{Type: output.EventTypeSubAgentResultsUnanswered, Payload: output.SubAgentResultsUnansweredEvent{AgentIDs: []string{"a"}, Reason: "limit"}})
+	b.AppendEvent(evt.Event{Type: evt.EventTypeSubAgentResultsUnanswered, Payload: evt.SubAgentResultsUnansweredEvent{AgentIDs: []string{"a"}, Reason: "limit"}})
 	out := stripANSI(b.renderStrandedResultsSegment(b.segments[len(b.segments)-1], 100))
 	for _, w := range []string{"⚠", "not acted on", "limit", "1 sub-agent result is waiting"} {
 		if !strings.Contains(out, w) {
@@ -308,7 +308,7 @@ func TestStrandedRowRenders(t *testing.T) {
 func TestStrandedWarningOverridesConversationWaitButNotActiveSpinner(t *testing.T) {
 	t.Parallel()
 	m := newActivityTestModel(t)
-	unanswered := output.Event{Type: output.EventTypeSubAgentResultsUnanswered, Payload: output.SubAgentResultsUnansweredEvent{AgentIDs: []string{"a"}}}
+	unanswered := evt.Event{Type: evt.EventTypeSubAgentResultsUnanswered, Payload: evt.SubAgentResultsUnansweredEvent{AgentIDs: []string{"a"}}}
 	m.applyEvent(unanswered)
 	applyConversationStateUnstampedEvent(t, m, conversationStateWaiting, false, 1, false)
 
@@ -324,7 +324,7 @@ func TestStrandedWarningOverridesConversationWaitButNotActiveSpinner(t *testing.
 
 func TestStrandedActivityWarningSetsAndClears(t *testing.T) {
 	t.Parallel()
-	unanswered := output.Event{Type: output.EventTypeSubAgentResultsUnanswered, Payload: output.SubAgentResultsUnansweredEvent{AgentIDs: []string{"a", "b"}}}
+	unanswered := evt.Event{Type: evt.EventTypeSubAgentResultsUnanswered, Payload: evt.SubAgentResultsUnansweredEvent{AgentIDs: []string{"a", "b"}}}
 	activityText := func(m *Model) string { return stripANSI(m.renderActivityRow(m.contentWidth())) }
 
 	t.Run("cleared by generating", func(t *testing.T) {
@@ -334,7 +334,7 @@ func TestStrandedActivityWarningSetsAndClears(t *testing.T) {
 		if got := activityText(m); !strings.Contains(got, "2 sub-agent results not acted on") {
 			t.Fatalf("activity row = %q, want stranded warning", got)
 		}
-		m.applyConversationState(output.ConversationStateEvent{State: conversationStateGenerating})
+		m.applyConversationState(evt.ConversationStateEvent{State: conversationStateGenerating})
 		if m.strandedResults != 0 {
 			t.Fatalf("strandedResults = %d, want 0", m.strandedResults)
 		}

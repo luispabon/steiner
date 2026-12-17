@@ -7,7 +7,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/toolpreview"
 )
 
@@ -17,12 +17,12 @@ import (
 func TestErrorSurfacingScenario(t *testing.T) {
 	t.Parallel()
 	m := updateModel(t, newModel(Config{}, nil), tea.WindowSizeMsg{Width: 160, Height: 40})
-	feed := func(ev output.Event) {
+	feed := func(ev evt.Event) {
 		m = updateModel(t, m, runtimeEventMsg{Event: ev})
 	}
 
-	feed(output.NewProviderDiagnosticEvent(output.ProviderDiagnosticEvent{
-		Kind:        output.DiagnosticKindRetry,
+	feed(evt.NewProviderDiagnosticEvent(evt.ProviderDiagnosticEvent{
+		Kind:        evt.DiagnosticKindRetry,
 		Severity:    "warning",
 		Message:     "provider returned transient error, retrying turn in 5s",
 		Attempt:     1,
@@ -35,17 +35,17 @@ func TestErrorSurfacingScenario(t *testing.T) {
 		t.Fatalf("notices after retry = %+v, want none in the transcript", notices)
 	}
 
-	feed(output.NewProviderDiagnosticEvent(output.ProviderDiagnosticEvent{
-		Kind:     output.DiagnosticKindToolPanic,
+	feed(evt.NewProviderDiagnosticEvent(evt.ProviderDiagnosticEvent{
+		Kind:     evt.DiagnosticKindToolPanic,
 		Severity: "error",
 		Message:  "tool \"bash\" panicked: boom\ngoroutine 1 [running]:\nmain.run()",
 	}))
 	for range 6 {
-		feed(output.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "call-sub", "", errors.New("quota exceeded"), toolpreview.Preview{}, &output.DelegationAdmission{Status: "rejected", AgentID: "agent-1"}))
+		feed(evt.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "call-sub", "", errors.New("quota exceeded"), toolpreview.Preview{}, &evt.DelegationAdmission{Status: "rejected", AgentID: "agent-1"}))
 	}
-	feed(output.NewStopReasonEvent(1, "error", errors.New("provider failed")))
+	feed(evt.NewStopReasonEvent(1, "error", errors.New("provider failed")))
 	// A failed run after a stop reason error is suppressed: the stop error is the notice.
-	feed(output.NewConversationWarningEvent(output.ConversationWarningKindRun, "run failed"))
+	feed(evt.NewConversationWarningEvent(evt.ConversationWarningKindRun, "run failed"))
 
 	want := []struct {
 		text  string

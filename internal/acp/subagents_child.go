@@ -6,14 +6,14 @@ import (
 
 	sdk "github.com/caelis-labs/acp-go-sdk"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 // handleScoped routes one child-scoped transcript event. Updates are tagged
 // with the child's session id; an unknown child, or a client without the
 // subagents capability, drops the event because no session on the wire could
 // carry it.
-func (t *delegationTracker) handleScoped(event output.Event) []subagentUpdate {
+func (t *delegationTracker) handleScoped(event evt.Event) []subagentUpdate {
 	if !t.subagents {
 		return nil
 	}
@@ -51,13 +51,13 @@ func (t *delegationTracker) childTarget(agentID string) (string, bool) {
 // state change they cause: the first pending approval puts the child into
 // requires_action, and the last decision returns it to running. An approval
 // decision for a request no pending set holds changes no state.
-func (t *delegationTracker) approvalStateUpdates(event output.Event, childID string) ([]subagentUpdate, bool) {
+func (t *delegationTracker) approvalStateUpdates(event evt.Event, childID string) ([]subagentUpdate, bool) {
 	switch event.Type {
-	case output.EventTypeApprovalRequested, output.EventTypeApprovalAccepted, output.EventTypeApprovalDenied:
+	case evt.EventTypeApprovalRequested, evt.EventTypeApprovalAccepted, evt.EventTypeApprovalDenied:
 	default:
 		return nil, false
 	}
-	approval, ok := event.Payload.(output.ApprovalEvent)
+	approval, ok := event.Payload.(evt.ApprovalEvent)
 	if !ok {
 		return nil, true
 	}
@@ -71,13 +71,13 @@ func (t *delegationTracker) approvalStateUpdates(event output.Event, childID str
 	pending := t.pending[agentID]
 	before := len(pending)
 	switch event.Type {
-	case output.EventTypeApprovalRequested:
+	case evt.EventTypeApprovalRequested:
 		if pending == nil {
 			pending = make(map[string]struct{})
 			t.pending[agentID] = pending
 		}
 		pending[key] = struct{}{}
-	case output.EventTypeApprovalAccepted, output.EventTypeApprovalDenied:
+	case evt.EventTypeApprovalAccepted, evt.EventTypeApprovalDenied:
 		if len(pending) == 0 {
 			return nil, true
 		}
@@ -101,7 +101,7 @@ func (t *delegationTracker) approvalStateUpdates(event output.Event, childID str
 
 // approvalRequestKey identifies one approval request by its request id, falling
 // back to the call id and turn of requests that carry no request id.
-func approvalRequestKey(approval output.ApprovalEvent) string {
+func approvalRequestKey(approval evt.ApprovalEvent) string {
 	if id := strings.TrimSpace(approval.RequestID); id != "" {
 		return id
 	}
@@ -115,13 +115,13 @@ func approvalRequestKey(approval output.ApprovalEvent) string {
 // translateScopedChildEvent converts a child-scoped transcript event into the
 // ACP updates it projects onto the child session. Tool call events reuse the
 // parent translator so a child's tool call looks the same in its own session.
-func translateScopedChildEvent(event output.Event) ([]sdk.SessionUpdate, bool) {
+func translateScopedChildEvent(event evt.Event) ([]sdk.SessionUpdate, bool) {
 	switch event.Type {
-	case output.EventTypeAssistantChunk:
+	case evt.EventTypeAssistantChunk:
 		return translateAssistantChunk(event.Payload), true
-	case output.EventTypeThinkingChunk:
+	case evt.EventTypeThinkingChunk:
 		return translateThinkingChunk(event.Payload), true
-	case output.EventTypeToolCallStarted, output.EventTypeToolCallFinished:
+	case evt.EventTypeToolCallStarted, evt.EventTypeToolCallFinished:
 		update, ok := translateToolEvent(event)
 		if !ok {
 			return nil, false

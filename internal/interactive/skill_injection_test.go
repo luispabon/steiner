@@ -10,7 +10,7 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/skill"
@@ -216,13 +216,13 @@ func TestSetSkillEnabledWarnsOnceWhenTruncated(t *testing.T) {
 	t.Parallel()
 	content := strings.Repeat("x", prompt.SkillContentCapBytes+5)
 	loader := &fakeSkillLoader{skills: map[string]skill.Skill{"review": {Name: "review", Content: content}}}
-	var events []output.Event
+	var events []evt.Event
 	s := testNewSession(t, Dependencies{
 		Runner:      &recordingRunner{},
 		SkillNames:  []string{"review"},
 		SkillLoader: loader,
 		Config:      guardTestConfig(),
-		BaseEvents:  output.SinkFunc(func(event output.Event) { events = append(events, event) }),
+		BaseEvents:  evt.SinkFunc(func(event evt.Event) { events = append(events, event) }),
 	})
 
 	if err := s.Handle(context.Background(), SetSkillEnabled{Name: "review", Enabled: true}); err != nil {
@@ -234,11 +234,11 @@ func TestSetSkillEnabledWarnsOnceWhenTruncated(t *testing.T) {
 
 	truncated := 0
 	for _, event := range events {
-		if event.Type != output.EventTypeSkillTruncated {
+		if event.Type != evt.EventTypeSkillTruncated {
 			continue
 		}
 		truncated++
-		payload := mustEventPayload[output.SkillTruncatedEvent](t, event)
+		payload := mustEventPayload[evt.SkillTruncatedEvent](t, event)
 		if payload.Name != "review" || payload.SizeBytes != len(content) || payload.CapBytes != prompt.SkillContentCapBytes {
 			t.Fatalf("truncated payload = %+v", payload)
 		}

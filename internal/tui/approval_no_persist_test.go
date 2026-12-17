@@ -6,7 +6,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 // pendingBashApproval drives the model into a pending bash approval. A retry
@@ -14,8 +14,8 @@ import (
 func pendingBashApproval(t *testing.T, m *Model, noPersist bool) *Model {
 	t.Helper()
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 12})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewToolCallStartedEvent(1, "bash", "call-bash", nil)})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewApprovalRequestedEvent(output.ApprovalEventParams{
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewToolCallStartedEvent(1, "bash", "call-bash", nil)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewApprovalRequestedEvent(evt.ApprovalEventParams{
 		Turn:      1,
 		Tool:      "bash",
 		CallID:    "call-bash",
@@ -127,7 +127,7 @@ func TestModelApprovalSelectionWrapsBothDirections(t *testing.T) {
 func TestModelApprovalNoPersistPillHidesSessionGrant(t *testing.T) {
 	t.Parallel()
 	buffer := &contentBuffer{collapseState: make(map[int]bool), styles: testStyles("#e8814b")}
-	buffer.appendApprovalRequestedEvent(output.NewApprovalRequestedEvent(output.ApprovalEventParams{
+	buffer.appendApprovalRequestedEvent(evt.NewApprovalRequestedEvent(evt.ApprovalEventParams{
 		Tool:      "bash",
 		RequestID: "req-pill",
 		Mode:      "command blocked by sandbox",

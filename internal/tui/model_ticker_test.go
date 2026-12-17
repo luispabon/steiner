@@ -7,7 +7,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 
 	"github.com/luispabon/steiner/internal/tui/theme"
 )
@@ -93,7 +93,7 @@ func TestConversationWaitingTickerLifecycleThroughEvents(t *testing.T) {
 	m := newActivityTestModel(t)
 	m.ticking = false
 
-	updated, cmd := m.Update(runtimeEventMsg{Event: output.NewConversationStateEvent(conversationStateWaiting, false, 1, false)})
+	updated, cmd := m.Update(runtimeEventMsg{Event: evt.NewConversationStateEvent(conversationStateWaiting, false, 1, false)})
 	m = updated.(*Model)
 	if cmd == nil || !m.ticking {
 		t.Fatal("waiting event did not start ticker")
@@ -113,7 +113,7 @@ func TestConversationWaitingTickerLifecycleThroughEvents(t *testing.T) {
 		t.Fatalf("conversation spinner frame = %q after event-driven tick, want it to advance", after)
 	}
 
-	updated, _ = m.Update(runtimeEventMsg{Event: output.NewConversationStateEvent(conversationStateIdle, false, 0, false)})
+	updated, _ = m.Update(runtimeEventMsg{Event: evt.NewConversationStateEvent(conversationStateIdle, false, 0, false)})
 	m = updated.(*Model)
 	updated, cmd = m.Update(tickMsg{})
 	m = updated.(*Model)
@@ -132,7 +132,7 @@ func TestConversationWaitingTickerLifecycleThroughEvents(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			m := newActivityTestModel(t)
 			m.ticking = false
-			updated, _ := m.Update(runtimeEventMsg{Event: output.NewConversationStateEvent(conversationStateWaiting, tt.held, 1, tt.budget)})
+			updated, _ := m.Update(runtimeEventMsg{Event: evt.NewConversationStateEvent(conversationStateWaiting, tt.held, 1, tt.budget)})
 			m = updated.(*Model)
 			updated, cmd := m.Update(tickMsg{})
 			m = updated.(*Model)
@@ -159,7 +159,7 @@ func TestHandleTickMsgAdvancesRegularToolSpinnerAndStopsAfterFinish(t *testing.T
 		content: contentBuffer{styles: styles},
 		sidebar: sidebarState{styles: styles},
 	}
-	m.content.AppendEvent(output.NewToolCallStartedEvent(1, "read", "call-1", map[string]any{"path": "main.go"}))
+	m.content.AppendEvent(evt.NewToolCallStartedEvent(1, "read", "call-1", map[string]any{"path": "main.go"}))
 	loc := m.content.activeToolCalls["call-1"]
 	if loc.td == nil {
 		t.Fatal("active regular tool call missing")
@@ -174,7 +174,7 @@ func TestHandleTickMsgAdvancesRegularToolSpinnerAndStopsAfterFinish(t *testing.T
 	}
 
 	now += 100_000_000
-	m.content.AppendEvent(output.NewToolCallFinishedEvent(1, "read", "call-1", "done", nil))
+	m.content.AppendEvent(evt.NewToolCallFinishedEvent(1, "read", "call-1", "done", nil))
 	m.handleTickMsg(tickMsg{})
 	if m.needsTicking() {
 		t.Fatal("needsTicking() = true after final regular tool call finished")
@@ -210,13 +210,13 @@ func TestNeedsTickingStopsAfterParentDelegationCancellation(t *testing.T) {
 	t.Parallel()
 	styles := testStyles(theme.AccentAmber)
 	m := &Model{content: contentBuffer{styles: styles}}
-	m.content.AppendEvent(output.NewDelegationStartedEvent(agentOcc("child-1"), "first task", "", ""))
-	m.content.AppendEvent(output.NewDelegationStartedEvent(agentOcc("child-2"), "second task", "", ""))
+	m.content.AppendEvent(evt.NewDelegationStartedEvent(agentOcc("child-1"), "first task", "", ""))
+	m.content.AppendEvent(evt.NewDelegationStartedEvent(agentOcc("child-2"), "second task", "", ""))
 
 	if !m.needsTicking() {
 		t.Fatal("needsTicking() = false while delegations are active")
 	}
-	m.content.AppendEvent(output.NewStopReasonEvent(1, "cancelled", nil))
+	m.content.AppendEvent(evt.NewStopReasonEvent(1, "cancelled", nil))
 	if m.needsTicking() {
 		t.Fatal("needsTicking() = true after parent delegation cancellation")
 	}

@@ -5,7 +5,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 )
@@ -129,7 +129,7 @@ func TestApplyPromptSuffixUsedForTurnChatRequest(t *testing.T) {
 			Conversation: []provider.Message{{Role: provider.MessageRoleUser, Content: "hello"}},
 		},
 		Limits: Limits{MaxTurns: 1},
-		Events: output.NoopSink{},
+		Events: evt.NoopSink{},
 	}
 
 	runner := NewRunner()

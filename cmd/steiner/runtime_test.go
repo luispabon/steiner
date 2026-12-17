@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/interactive"
-	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/tool"
 )
@@ -44,7 +44,7 @@ func TestCloseRuntimeTerminatesMCPServers(t *testing.T) {
 
 	rt := cliRuntime{
 		mcpManager: mgr,
-		events:     output.NoopSink{},
+		events:     evt.NoopSink{},
 	}
 	closeRuntime(&rt)
 
@@ -64,8 +64,8 @@ func TestCloseRuntimeTerminatesMCPServers(t *testing.T) {
 // TestCloseRuntimeWithoutMCPIsSafe ensures teardown tolerates a nil manager and
 // stays silent: with nothing to close, no close warning may be emitted.
 func TestCloseRuntimeWithoutMCPIsSafe(t *testing.T) {
-	var events []output.Event
-	rt := cliRuntime{events: output.SinkFunc(func(event output.Event) {
+	var events []evt.Event
+	rt := cliRuntime{events: evt.SinkFunc(func(event evt.Event) {
 		events = append(events, event)
 	})}
 
@@ -78,7 +78,7 @@ func TestCloseRuntimeWithoutMCPIsSafe(t *testing.T) {
 
 func TestCloseRuntimeClosesClaudeSubscriptionPool(t *testing.T) {
 	pool := provider.NewClaudeSubscriptionPool(provider.ClaudeSubscriptionPoolOptions{})
-	rt := cliRuntime{claudeSubPool: pool, events: output.NoopSink{}}
+	rt := cliRuntime{claudeSubPool: pool, events: evt.NoopSink{}}
 
 	closeRuntime(&rt)
 
@@ -106,7 +106,7 @@ func TestBuildInteractiveRuntimeWiresMCPApprover(t *testing.T) {
 	rt := cliRuntime{
 		cfg:        registryTestConfig(),
 		workDir:    t.TempDir(),
-		events:     output.NoopSink{},
+		events:     evt.NoopSink{},
 		mcpManager: mcpFixtureManager(t),
 	}
 

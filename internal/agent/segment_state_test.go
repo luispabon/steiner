@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 )
 
@@ -288,7 +288,7 @@ func TestSegmentBodyKeepsTrailerShapedText(t *testing.T) {
 // while the segmented display text omits it.
 func TestBuildCompactionStageStateNoteOnlySummary(t *testing.T) {
 	const note = "[steiner:history] archived to sessions/only.jsonl"
-	req := RunRequest{HistoryArchive: &fakeHistoryArchive{note: note}, Events: output.NoopSink{}}
+	req := RunRequest{HistoryArchive: &fakeHistoryArchive{note: note}, Events: evt.NoopSink{}}
 	noted, gotNote, _ := stageHistoryNote(req, note, []Message{{Role: MessageRoleUser, Content: "request"}})
 	if gotNote != note {
 		t.Fatalf("note = %q, want %q", gotNote, note)

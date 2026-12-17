@@ -7,7 +7,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/provider"
 )
 
@@ -188,8 +188,8 @@ func TestCompactWithFallbackMainRetryKeepsSignaledRetirement(t *testing.T) {
 	if got := len(targetProv.requests); got != 1 {
 		t.Errorf("target summary requests = %d, want 1", got)
 	}
-	if outcome.FallbackStatus != output.CompactionFallbackSkipped {
-		t.Errorf("FallbackStatus = %q, want %q", outcome.FallbackStatus, output.CompactionFallbackSkipped)
+	if outcome.FallbackStatus != evt.CompactionFallbackSkipped {
+		t.Errorf("FallbackStatus = %q, want %q", outcome.FallbackStatus, evt.CompactionFallbackSkipped)
 	}
 	if got := outcome.State.Lineage.latestBackendState(); got != nil {
 		t.Errorf("latest generation kept backend state %s, want it cleared", got)
@@ -251,8 +251,8 @@ func TestCompactWithFallbackDropsTargetClearFlag(t *testing.T) {
 	if outcome.BackendStateCleared {
 		t.Error("outcome.BackendStateCleared = true, want a fallback target clear dropped")
 	}
-	if outcome.FallbackStatus != output.CompactionFallbackUsed {
-		t.Errorf("FallbackStatus = %q, want %q", outcome.FallbackStatus, output.CompactionFallbackUsed)
+	if outcome.FallbackStatus != evt.CompactionFallbackUsed {
+		t.Errorf("FallbackStatus = %q, want %q", outcome.FallbackStatus, evt.CompactionFallbackUsed)
 	}
 }
 

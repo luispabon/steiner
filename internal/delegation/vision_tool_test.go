@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/luispabon/steiner/internal/agent"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/tool"
 )
 
@@ -43,8 +43,8 @@ func TestVisionHandler_DeferredGateReleaseUnblocksFollower(t *testing.T) {
 	}})
 	deps.ImageStore = store
 	deps.CacheKeyStore = cache
-	deps.Events = output.SinkFunc(func(event output.Event) {
-		if event.Type == output.EventTypeDelegationCacheWaiting {
+	deps.Events = evt.SinkFunc(func(event evt.Event) {
+		if event.Type == evt.EventTypeDelegationCacheWaiting {
 			waitingOnce.Do(func() { close(followerWaiting) })
 		}
 	})
@@ -107,7 +107,7 @@ func TestVisionHandler_DispatchGateLeaderWrapsEvents(t *testing.T) {
 			if _, ok := req.Events.(*dispatchReleaseSink); !ok {
 				t.Errorf("req.Events=%T, want *dispatchReleaseSink", req.Events)
 			}
-			req.Events.Emit(output.NewAPIResponseEvent(nil, nil, "stop", nil))
+			req.Events.Emit(evt.NewAPIResponseEvent(nil, nil, "stop", nil))
 		}
 		return agent.RunState{}, nil
 	}})
@@ -138,7 +138,7 @@ func TestVisionHandler_DispatchGateLeaderWrapsEvents(t *testing.T) {
 	if len(started) != 1 {
 		t.Fatalf("started events = %d, want 1", len(started))
 	}
-	payload, ok := started[0].Payload.(output.DelegationStartedEvent)
+	payload, ok := started[0].Payload.(evt.DelegationStartedEvent)
 	if !ok {
 		t.Fatalf("started payload = %T, want DelegationStartedEvent", started[0].Payload)
 	}
@@ -169,8 +169,8 @@ func TestVisionHandler_CancelledBeforeDispatchCleansTraceWriter(t *testing.T) {
 	deps.ActiveController = controller
 	sup := NewSupervisor(SupervisorOptions{MaxParallel: 1, Controller: controller})
 	deps.Supervisor = sup
-	deps.Events = output.SinkFunc(func(event output.Event) {
-		if event.Type == output.EventTypeDelegationStarted {
+	deps.Events = evt.SinkFunc(func(event evt.Event) {
+		if event.Type == evt.EventTypeDelegationStarted {
 			startedAgentID = event.Scope.AgentID
 			controller.CancelAgent(startedAgentID)
 		}

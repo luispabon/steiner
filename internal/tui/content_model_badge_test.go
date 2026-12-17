@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/tui/theme"
 )
 
@@ -48,9 +48,9 @@ func TestDelegationModelBadgeResolution(t *testing.T) {
 		},
 	}
 
-	buffer.AppendEvent(output.NewToolCallStartedEvent(1, "explore", "call-1", map[string]any{"task": "inspect"}))
-	buffer.AppendEvent(output.NewDelegationStartedEvent(callOcc("call-1", "agent-1"), "inspect", "deepseek-v4-flash", ""))
-	buffer.AppendEvent(output.WithAgentScope(output.NewModelCallStartedEvent(1, " backend-model ", 1), "agent-1"))
+	buffer.AppendEvent(evt.NewToolCallStartedEvent(1, "explore", "call-1", map[string]any{"task": "inspect"}))
+	buffer.AppendEvent(evt.NewDelegationStartedEvent(callOcc("call-1", "agent-1"), "inspect", "deepseek-v4-flash", ""))
+	buffer.AppendEvent(evt.WithAgentScope(evt.NewModelCallStartedEvent(1, " backend-model ", 1), "agent-1"))
 
 	loc, ok := buffer.activeDelegations["agent-1"]
 	if !ok || loc.dd == nil {
@@ -69,7 +69,7 @@ func TestDelegationModelBadgeFallback(t *testing.T) {
 	t.Parallel()
 	buffer := &contentBuffer{}
 	dd := &delegationDisplayState{}
-	buffer.applyDelegationModelCallStarted(dd, output.NewModelCallStartedEvent(1, " backend-model ", 1))
+	buffer.applyDelegationModelCallStarted(dd, evt.NewModelCallStartedEvent(1, " backend-model ", 1))
 	if dd.modelName != "backend-model" || dd.reasoning != "" {
 		t.Fatalf("fallback model = (%q, %q), want (%q, %q)", dd.modelName, dd.reasoning, "backend-model", "")
 	}

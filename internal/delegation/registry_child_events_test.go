@@ -7,25 +7,25 @@ import (
 	"testing"
 
 	"github.com/luispabon/steiner/internal/config"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/tool"
 )
 
 type lockedSink struct {
 	mu     sync.Mutex
-	events []output.Event
+	events []evt.Event
 }
 
-func (s *lockedSink) Emit(e output.Event) {
+func (s *lockedSink) Emit(e evt.Event) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.events = append(s.events, e)
 }
 
-func (s *lockedSink) delegationEvents() []output.Event {
+func (s *lockedSink) delegationEvents() []evt.Event {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var out []output.Event
+	var out []evt.Event
 	for _, e := range s.events {
 		if strings.HasPrefix(e.Type, "delegation") {
 			out = append(out, e)
@@ -39,11 +39,11 @@ func TestBuildDelegateRegistryEmitsDelegationEventsOnChildEvents(t *testing.T) {
 
 	tests := []struct {
 		name        string
-		childEvents func(perRun, runtime *lockedSink) output.EventSink
+		childEvents func(perRun, runtime *lockedSink) evt.EventSink
 		wantRuntime bool
 	}{
-		{name: "separate child sink", childEvents: func(_, runtime *lockedSink) output.EventSink { return runtime }, wantRuntime: true},
-		{name: "defaults to events", childEvents: func(_, _ *lockedSink) output.EventSink { return nil }, wantRuntime: false},
+		{name: "separate child sink", childEvents: func(_, runtime *lockedSink) evt.EventSink { return runtime }, wantRuntime: true},
+		{name: "defaults to events", childEvents: func(_, _ *lockedSink) evt.EventSink { return nil }, wantRuntime: false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -80,17 +80,17 @@ func TestBuildDelegateRegistryEmitsDelegationEventsOnChildEvents(t *testing.T) {
 					t.Fatalf("child delegation events = %+v, want accepted, started, complete", runtimeEvents)
 				}
 				gotTypes := []string{runtimeEvents[0].Type, runtimeEvents[1].Type, runtimeEvents[2].Type}
-				wantTypes := []string{output.EventTypeDelegationAccepted, output.EventTypeDelegationStarted, output.EventTypeDelegationComplete}
+				wantTypes := []string{evt.EventTypeDelegationAccepted, evt.EventTypeDelegationStarted, evt.EventTypeDelegationComplete}
 				for i := range wantTypes {
 					if gotTypes[i] != wantTypes[i] {
 						t.Fatalf("child delegation event order = %v, want %v", gotTypes, wantTypes)
 					}
 				}
-				accepted, ok := runtimeEvents[0].Payload.(output.DelegationAcceptedEvent)
+				accepted, ok := runtimeEvents[0].Payload.(evt.DelegationAcceptedEvent)
 				if !ok || accepted.CallID != "call-0" || accepted.AgentID == "" {
 					t.Fatalf("accepted event identity = %+v, want call-0 and non-empty agent ID", runtimeEvents[0])
 				}
-				started, ok := runtimeEvents[1].Payload.(output.DelegationStartedEvent)
+				started, ok := runtimeEvents[1].Payload.(evt.DelegationStartedEvent)
 				if !ok || started.AgentID != accepted.AgentID || started.CallID != accepted.CallID {
 					t.Fatalf("child started event = %+v, want accepted identity %+v", runtimeEvents[1], accepted)
 				}

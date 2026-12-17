@@ -3,7 +3,7 @@ package tui
 import (
 	"sort"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 // MCPServerStatus is the TUI's display-only view of one configured MCP server.
@@ -41,7 +41,7 @@ type MCPToolOrigin struct {
 // mcpServersFromStatusEvent converts an MCPStatusEvent server map into the
 // display slice, sorted by server name so the sidebar and /mcp overlay keep a
 // stable ordering across refreshes.
-func mcpServersFromStatusEvent(states map[string]output.MCPServerState) []MCPServerStatus {
+func mcpServersFromStatusEvent(states map[string]evt.MCPServerState) []MCPServerStatus {
 	names := make([]string, 0, len(states))
 	for name := range states {
 		names = append(names, name)
@@ -68,7 +68,7 @@ func mcpServersFromStatusEvent(states map[string]output.MCPServerState) []MCPSer
 
 // mcpToolOriginsFromStatusEvent converts an MCPStatusEvent origin map into the
 // TUI's display type.
-func mcpToolOriginsFromStatusEvent(origins map[string]output.MCPToolOrigin) map[string]MCPToolOrigin {
+func mcpToolOriginsFromStatusEvent(origins map[string]evt.MCPToolOrigin) map[string]MCPToolOrigin {
 	if len(origins) == 0 {
 		return nil
 	}

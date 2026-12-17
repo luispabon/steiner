@@ -8,6 +8,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/alecthomas/chroma/v2"
 
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/tui/theme"
 )
@@ -15,7 +16,7 @@ import (
 type delegationTranscriptEntry struct {
 	kind     delegationTranscriptEntryKind
 	body     string
-	source   output.ChunkSource
+	source   evt.ChunkSource
 	tool     string
 	args     string
 	callID   string
@@ -52,8 +53,8 @@ type delegationDisplayState struct {
 	promptPreview           string
 	parentCallID            string
 	parentArgs              string
-	admission               *output.DelegationAdmission // nil until the occurrence is accepted
-	startTime               int64                       // unix nano, set on DelegationStarted
+	admission               *evt.DelegationAdmission // nil until the occurrence is accepted
+	startTime               int64                    // unix nano, set on DelegationStarted
 	cacheWaiting            bool
 	queuedForSlot           bool
 	cacheWaitDeadline       int64  // unix nano, valid only when cacheWaiting
@@ -203,7 +204,7 @@ type contentBuffer struct {
 	streamAttempt     uint64          // root model call attempt; one identity per model call
 	modelCallActive   bool            // a root model call is open and may be discarded
 	streamingPhase    string          // "thinking" | "tool" | "answer" | ""
-	streamingSource   output.ChunkSource
+	streamingSource   evt.ChunkSource
 	tickCount         int   // incremented by 500ms tick, used for cursor blink
 	lastRenderErr     error // captures the last render error for logging
 	// delegation tracking
@@ -285,89 +286,89 @@ func (b *contentBuffer) resolveAliasBadge(alias string) (string, string) {
 	return alias, ""
 }
 
-type contentEventHandler func(*contentBuffer, output.Event)
+type contentEventHandler func(*contentBuffer, evt.Event)
 
-var contentEventHandlers = map[string]contentEventHandler{
-	output.EventTypeThinkingChunk:                (*contentBuffer).appendThinkingChunkEvent,
-	output.EventTypeAssistantChunk:               (*contentBuffer).appendAssistantChunkEvent,
-	output.EventTypeApprovalRequested:            (*contentBuffer).appendApprovalRequestedEvent,
-	output.EventTypeApprovalAccepted:             (*contentBuffer).appendApprovalDecisionEvent,
-	output.EventTypeApprovalDenied:               (*contentBuffer).appendApprovalDecisionEvent,
-	output.EventTypeDelegationAccepted:           (*contentBuffer).appendDelegationAcceptedEvent,
-	output.EventTypeDelegationStarted:            (*contentBuffer).appendDelegationEvent,
-	output.EventTypeDelegationComplete:           (*contentBuffer).appendDelegationEvent,
-	output.EventTypeDelegationQueued:             (*contentBuffer).appendDelegationEvent,
-	output.EventTypeDelegationCacheWaiting:       (*contentBuffer).appendDelegationEvent,
-	output.EventTypeDelegationFailed:             (*contentBuffer).appendDelegationEvent,
-	output.EventTypeSubAgentsDelivered:           (*contentBuffer).appendSubAgentsDeliveredEvent,
-	output.EventTypeSubAgentResultsUnanswered:    (*contentBuffer).appendSubAgentResultsUnansweredEvent,
-	output.EventTypeAdvisorStarted:               (*contentBuffer).appendAdvisorEvent,
-	output.EventTypeAdvisorComplete:              (*contentBuffer).appendAdvisorEvent,
-	output.EventTypeAdvisorBudgetExhausted:       (*contentBuffer).appendAdvisorEvent,
-	output.EventTypeAdvisorPendingInvestigations: (*contentBuffer).appendAdvisorEvent,
-	output.EventTypeProviderDiagnostic:           (*contentBuffer).appendProviderDiagnosticEvent,
-	output.EventTypeToolCallStarted:              (*contentBuffer).appendToolCallStartedEvent,
-	output.EventTypeToolCallQueued:               (*contentBuffer).appendToolCallQueuedEvent,
-	output.EventTypeToolCallFinished:             (*contentBuffer).appendToolCallFinishedEvent,
-	output.EventTypeStopReason:                   (*contentBuffer).appendStopReasonEvent,
-	output.EventTypeAssistantMessage:             (*contentBuffer).appendAssistantMessageEvent,
-	output.EventTypeContextReport:                (*contentBuffer).appendContextReportEvent,
-	output.EventTypeModelCallStarted:             (*contentBuffer).appendModelCallStartedEvent,
-	output.EventTypeModelCallFinished:            (*contentBuffer).appendModelCallDiagnosticsEvent,
-	output.EventTypeContextDiagnostics:           (*contentBuffer).appendModelCallDiagnosticsEvent,
-	output.EventTypeUserInput:                    (*contentBuffer).appendUserInputEvent,
-	output.EventTypePhaseTransition:              (*contentBuffer).appendPhaseTransitionEvent,
-	output.EventTypeRunStarted:                   func(*contentBuffer, output.Event) {},
-	output.EventTypeRunFinished:                  func(*contentBuffer, output.Event) {},
+var contentEventHandlers = map[string]contentEventHandler{evt.
+	EventTypeThinkingChunk: (*contentBuffer).appendThinkingChunkEvent, evt.
+	EventTypeAssistantChunk: (*contentBuffer).appendAssistantChunkEvent, evt.
+	EventTypeApprovalRequested: (*contentBuffer).appendApprovalRequestedEvent, evt.
+	EventTypeApprovalAccepted: (*contentBuffer).appendApprovalDecisionEvent, evt.
+	EventTypeApprovalDenied: (*contentBuffer).appendApprovalDecisionEvent, evt.
+	EventTypeDelegationAccepted: (*contentBuffer).appendDelegationAcceptedEvent, evt.
+	EventTypeDelegationStarted: (*contentBuffer).appendDelegationEvent, evt.
+	EventTypeDelegationComplete: (*contentBuffer).appendDelegationEvent, evt.
+	EventTypeDelegationQueued: (*contentBuffer).appendDelegationEvent, evt.
+	EventTypeDelegationCacheWaiting: (*contentBuffer).appendDelegationEvent, evt.
+	EventTypeDelegationFailed: (*contentBuffer).appendDelegationEvent, evt.
+	EventTypeSubAgentsDelivered: (*contentBuffer).appendSubAgentsDeliveredEvent, evt.
+	EventTypeSubAgentResultsUnanswered: (*contentBuffer).appendSubAgentResultsUnansweredEvent, evt.
+	EventTypeAdvisorStarted: (*contentBuffer).appendAdvisorEvent, evt.
+	EventTypeAdvisorComplete: (*contentBuffer).appendAdvisorEvent, evt.
+	EventTypeAdvisorBudgetExhausted: (*contentBuffer).appendAdvisorEvent, evt.
+	EventTypeAdvisorPendingInvestigations: (*contentBuffer).appendAdvisorEvent, evt.
+	EventTypeProviderDiagnostic: (*contentBuffer).appendProviderDiagnosticEvent, evt.
+	EventTypeToolCallStarted: (*contentBuffer).appendToolCallStartedEvent, evt.
+	EventTypeToolCallQueued: (*contentBuffer).appendToolCallQueuedEvent, evt.
+	EventTypeToolCallFinished: (*contentBuffer).appendToolCallFinishedEvent, evt.
+	EventTypeStopReason: (*contentBuffer).appendStopReasonEvent, evt.
+	EventTypeAssistantMessage: (*contentBuffer).appendAssistantMessageEvent, evt.
+	EventTypeContextReport: (*contentBuffer).appendContextReportEvent, evt.
+	EventTypeModelCallStarted: (*contentBuffer).appendModelCallStartedEvent, evt.
+	EventTypeModelCallFinished: (*contentBuffer).appendModelCallDiagnosticsEvent, evt.
+	EventTypeContextDiagnostics: (*contentBuffer).appendModelCallDiagnosticsEvent, evt.
+	EventTypeUserInput: (*contentBuffer).appendUserInputEvent, evt.
+	EventTypePhaseTransition: (*contentBuffer).appendPhaseTransitionEvent, evt.
+	EventTypeRunStarted: func(*contentBuffer, evt.Event) {}, evt.
+	EventTypeRunFinished: func(*contentBuffer, evt.Event) {}, evt.
 	// ModeChanged transcript lines are appended explicitly by model_events.go
 	// so the "mode → x" wording matches other status-line conventions.
-	output.EventTypeModeChanged: func(*contentBuffer, output.Event) {},
+	EventTypeModeChanged: func(*contentBuffer, evt.Event) {}, evt.
 	// OrchestrationLevelChanged transcript lines are appended elsewhere; this
 	// registers the event type so it doesn't fall through as unhandled.
-	output.EventTypeOrchestrationLevelChanged: func(*contentBuffer, output.Event) {},
+	EventTypeOrchestrationLevelChanged: func(*contentBuffer, evt.Event) {}, evt.
 	// ConfigWarning transcript lines are appended explicitly by model_events.go
 	// (warning styling) so the event never mutates sandbox state.
-	output.EventTypeConfigWarning: func(*contentBuffer, output.Event) {},
+	EventTypeConfigWarning: func(*contentBuffer, evt.Event) {}, evt.
 	// SkillTruncated transcript lines are appended explicitly by model_events.go
 	// (warning styling); the event carries no transcript state of its own.
-	output.EventTypeSkillTruncated: func(*contentBuffer, output.Event) {},
+	EventTypeSkillTruncated: func(*contentBuffer, evt.Event) {}, evt.
 	// SkillState transcript lines are appended explicitly by model_events.go; the
 	// event carries no transcript state of its own.
-	output.EventTypeSkillState:  func(*contentBuffer, output.Event) {},
-	output.EventTypeAPIRequest:  func(*contentBuffer, output.Event) {},
-	output.EventTypeAPIResponse: (*contentBuffer).appendAPIResponseEvent,
+	EventTypeSkillState: func(*contentBuffer, evt.Event) {}, evt.
+	EventTypeAPIRequest: func(*contentBuffer, evt.Event) {}, evt.
+	EventTypeAPIResponse: (*contentBuffer).appendAPIResponseEvent, evt.
 	// SteerReceived is handled by model_events.go (AppendUser); no content
 	// line is emitted here.
-	output.EventTypeSteerReceived: func(*contentBuffer, output.Event) {},
+	EventTypeSteerReceived: func(*contentBuffer, evt.Event) {}, evt.
 	// MCPStatus is display-only state handled by model_events.go; no transcript
 	// line is emitted here.
-	output.EventTypeMCPStatus: func(*contentBuffer, output.Event) {},
+	EventTypeMCPStatus: func(*contentBuffer, evt.Event) {}, evt.
 	// ConversationReset clears the transcript from model_events.go, after this
 	// no-op registration; the event carries no transcript line of its own.
-	output.EventTypeConversationReset: func(*contentBuffer, output.Event) {},
+	EventTypeConversationReset: func(*contentBuffer, evt.Event) {}, evt.
 	// Replay boundaries are display-only; replayed transcript lines come from
 	// their own events.
-	output.EventTypeReplayStarted:  func(*contentBuffer, output.Event) {},
-	output.EventTypeReplayFinished: func(*contentBuffer, output.Event) {},
+	EventTypeReplayStarted: func(*contentBuffer, evt.Event) {}, evt.
+	EventTypeReplayFinished: func(*contentBuffer, evt.Event) {}, evt.
 	// ConversationWarning notices are appended by model_events.go, which picks
 	// the severity from the warning kind. No transcript line is emitted here.
-	output.EventTypeConversationWarning: func(*contentBuffer, output.Event) {},
+	EventTypeConversationWarning: func(*contentBuffer, evt.Event) {}, evt.
 	// BashArtifactTruncated only reaches the Alt+E dev log. The artifact
 	// status already tells the model that the saved output is partial.
-	output.EventTypeBashArtifactTruncated: func(*contentBuffer, output.Event) {},
+	EventTypeBashArtifactTruncated: func(*contentBuffer, evt.Event) {}, evt.
 	// DelegationCacheReleased clears the card's cache-warm-up state without
 	// producing a transcript line; the delegation card owns that state.
-	output.EventTypeDelegationCacheReleased: (*contentBuffer).appendDelegationEvent,
+	EventTypeDelegationCacheReleased: (*contentBuffer).appendDelegationEvent,
 }
 
-func (b *contentBuffer) AppendEvent(event output.Event) {
+func (b *contentBuffer) AppendEvent(event evt.Event) {
 	if event.Scope.AgentID != "" && b.appendScopedDelegationEvent(event) {
 		return
 	}
 	// Redirect thinking chunks to active advisor segment if present and sourced from advisor.
-	if event.Type == output.EventTypeThinkingChunk &&
+	if event.Type == evt.EventTypeThinkingChunk &&
 		b.activeAdvisorSegment > 0 &&
-		thinkingChunkSource(event) == output.ChunkSourceAdvisor {
+		thinkingChunkSource(event) == evt.ChunkSourceAdvisor {
 		b.appendAdvisorEvent(event)
 		return
 	}
@@ -390,8 +391,8 @@ func (b *contentBuffer) AppendEvent(event output.Event) {
 	b.appendLine(line)
 }
 
-func thinkingChunkSource(event output.Event) output.ChunkSource {
-	if payload, ok := event.Payload.(output.ThinkingChunkEvent); ok {
+func thinkingChunkSource(event evt.Event) evt.ChunkSource {
+	if payload, ok := event.Payload.(evt.ThinkingChunkEvent); ok {
 		return payload.Source
 	}
 	return ""
@@ -418,7 +419,7 @@ func (b *contentBuffer) appendLabeledBlock(label string, body string) {
 	})
 }
 
-func (b *contentBuffer) appendPhaseTransitionEvent(event output.Event) {
+func (b *contentBuffer) appendPhaseTransitionEvent(event evt.Event) {
 	b.finishStreaming()
 	b.appendStyled(strings.TrimSpace(output.FormatEvent(event)), segmentStatus)
 }

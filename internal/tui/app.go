@@ -10,6 +10,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/luispabon/steiner/internal/agent"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/interactive"
 	"github.com/luispabon/steiner/internal/notify"
 	"github.com/luispabon/steiner/internal/oneshot"
@@ -284,7 +285,7 @@ func (a *App) Subscriber() output.Subscriber {
 }
 
 // EventSink returns the event sink used by the runtime and TUI bridge.
-func (a *App) EventSink() output.EventSink {
+func (a *App) EventSink() evt.EventSink {
 	return a.bridge
 }
 
@@ -321,11 +322,11 @@ func (a *App) Cleanup() {
 }
 
 type runtimeEventMsg struct {
-	Event output.Event
+	Event evt.Event
 }
 
 type bridgeClosedMsg struct{}
 
 type noopSubscriber struct{}
 
-func (noopSubscriber) OnEvent(output.Event) {}
+func (noopSubscriber) OnEvent(evt.Event) {}

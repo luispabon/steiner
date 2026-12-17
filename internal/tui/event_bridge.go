@@ -5,7 +5,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 // eventBridge carries runtime events into the Bubble Tea message loop.
@@ -35,7 +35,7 @@ func newEventBridge(buffer int) *eventBridge {
 // event. Once done is closed (after the program has exited) events are dropped
 // in every state, before or after start, so nothing queues in pending forever
 // and no emitting goroutine hangs on a channel nobody drains anymore.
-func (b *eventBridge) Emit(event output.Event) {
+func (b *eventBridge) Emit(event evt.Event) {
 	if b == nil {
 		return
 	}
@@ -116,6 +116,6 @@ func (b *eventBridge) Messages() <-chan tea.Msg {
 	return b.ch
 }
 
-func (b *eventBridge) OnEvent(event output.Event) {
+func (b *eventBridge) OnEvent(event evt.Event) {
 	b.Emit(event)
 }

@@ -13,7 +13,7 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/session"
@@ -514,9 +514,9 @@ func TestIdleRotateDoesNotDrainSteerQueue(t *testing.T) {
 func TestSubmitPromptSubmissionIDAcknowledgedOnConsumption(t *testing.T) {
 	t.Parallel()
 	var mu sync.Mutex
-	var inputs []output.UserInputEvent
-	s := testNewSession(t, Dependencies{BaseEvents: output.SinkFunc(func(event output.Event) {
-		payload, ok := event.Payload.(output.UserInputEvent)
+	var inputs []evt.UserInputEvent
+	s := testNewSession(t, Dependencies{BaseEvents: evt.SinkFunc(func(event evt.Event) {
+		payload, ok := event.Payload.(evt.UserInputEvent)
 		if !ok {
 			return
 		}
@@ -524,7 +524,7 @@ func TestSubmitPromptSubmissionIDAcknowledgedOnConsumption(t *testing.T) {
 		inputs = append(inputs, payload)
 		mu.Unlock()
 	})})
-	acks := func() []output.UserInputEvent {
+	acks := func() []evt.UserInputEvent {
 		mu.Lock()
 		defer mu.Unlock()
 		return slices.Clone(inputs)
@@ -575,8 +575,8 @@ func TestSubmitPromptWithoutSubmissionIDAcknowledgesNothing(t *testing.T) {
 	t.Parallel()
 	var mu sync.Mutex
 	inputs := 0
-	s := testNewSession(t, Dependencies{BaseEvents: output.SinkFunc(func(event output.Event) {
-		if _, ok := event.Payload.(output.UserInputEvent); !ok {
+	s := testNewSession(t, Dependencies{BaseEvents: evt.SinkFunc(func(event evt.Event) {
+		if _, ok := event.Payload.(evt.UserInputEvent); !ok {
 			return
 		}
 		mu.Lock()

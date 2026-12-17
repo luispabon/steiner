@@ -6,7 +6,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 )
 
@@ -151,7 +151,7 @@ func withoutPendingImageDeliveries(messages []Message) []Message {
 func latestRequestBlock(sourceMessages []Message, contextWindow int) (request, status string) {
 	limit := requestBlockCapBytes(contextWindow)
 	if limit <= 0 {
-		return "", output.RequestBlockDropped
+		return "", evt.RequestBlockDropped
 	}
 	for i := len(sourceMessages) - 1; i >= 0; i-- {
 		message := sourceMessages[i]
@@ -162,7 +162,7 @@ func latestRequestBlock(sourceMessages []Message, contextWindow int) (request, s
 			continue
 		}
 		if text := requestMessageText(message); text != "" {
-			return capRequestBlock(text, limit), output.RequestBlockNew
+			return capRequestBlock(text, limit), evt.RequestBlockNew
 		}
 	}
 	for i := len(sourceMessages) - 1; i >= 0; i-- {
@@ -171,10 +171,10 @@ func latestRequestBlock(sourceMessages []Message, contextWindow int) (request, s
 			continue
 		}
 		if _, request, ok := SplitRequestBlock(message.Content); ok {
-			return capRequestBlock(request, limit), output.RequestBlockCarried
+			return capRequestBlock(request, limit), evt.RequestBlockCarried
 		}
 	}
-	return "", output.RequestBlockNone
+	return "", evt.RequestBlockNone
 }
 
 // requestMessageText returns the user's own words from a real user message:

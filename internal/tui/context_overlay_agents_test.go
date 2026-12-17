@@ -8,7 +8,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/tui/theme"
 )
 
@@ -62,12 +62,12 @@ func agentIDs(agents []contextOverlayAgent) []string {
 func TestContextAgentsFollowUpSharesOneRow(t *testing.T) {
 	t.Parallel()
 	var r subAgentRoster
-	occ := func(callID string) output.DelegationOccurrence {
-		return output.DelegationOccurrence{CallID: callID, BatchID: "batch", AgentID: "child"}
+	occ := func(callID string) evt.DelegationOccurrence {
+		return evt.DelegationOccurrence{CallID: callID, BatchID: "batch", AgentID: "child"}
 	}
-	r.observe(ev(output.DelegationStartedEvent{DelegationOccurrence: occ("call-1"), AgentType: "review"}), 1)
-	r.observe(ev(output.DelegationCompleteEvent{DelegationOccurrence: occ("call-1"), AgentType: "review", Status: "completed", DurationMs: 10}), 2)
-	r.observe(ev(output.DelegationStartedEvent{DelegationOccurrence: occ("call-2"), AgentType: "review"}), 3)
+	r.observe(ev(evt.DelegationStartedEvent{DelegationOccurrence: occ("call-1"), AgentType: "review"}), 1)
+	r.observe(ev(evt.DelegationCompleteEvent{DelegationOccurrence: occ("call-1"), AgentType: "review", Status: "completed", DurationMs: 10}), 2)
+	r.observe(ev(evt.DelegationStartedEvent{DelegationOccurrence: occ("call-2"), AgentType: "review"}), 3)
 
 	agents := contextAgentsFromRoster(r.snapshot())
 	if len(agents) != 2 {
@@ -138,7 +138,7 @@ func TestContextReportRoutesToSelectedAgent(t *testing.T) {
 	})
 
 	// A report for a non-selected agent is cached without touching the pane.
-	m = updateModel(t, m, runtimeEventMsg{Event: output.WithContextReportAgent(output.NewOverlayReportEvent("Context Report", "agent two report"), "agent-2")})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.WithContextReportAgent(evt.NewOverlayReportEvent("Context Report", "agent two report"), "agent-2")})
 	if !strings.Contains(m.contextOverlay.content, contextOverlayPlaceholder) {
 		t.Fatalf("content = %q, want the placeholder while the orchestrator report is missing", m.contextOverlay.content)
 	}
@@ -147,7 +147,7 @@ func TestContextReportRoutesToSelectedAgent(t *testing.T) {
 	}
 
 	// The orchestrator's own report fills the selected pane.
-	m = updateModel(t, m, runtimeEventMsg{Event: output.WithContextReportAgent(output.NewOverlayReportEvent("Context Report", "orchestrator report"), "")})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.WithContextReportAgent(evt.NewOverlayReportEvent("Context Report", "orchestrator report"), "")})
 	if !strings.Contains(m.contextOverlay.content, "orchestrator report") {
 		t.Fatalf("content = %q, want the orchestrator report", m.contextOverlay.content)
 	}
@@ -162,7 +162,7 @@ func TestContextReportRoutesToSelectedAgent(t *testing.T) {
 	}
 
 	// A late report for another agent stays cached while agent-2 is selected.
-	m = updateModel(t, m, runtimeEventMsg{Event: output.WithContextReportAgent(output.NewOverlayReportEvent("Context Report", "agent one report"), "agent-1")})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.WithContextReportAgent(evt.NewOverlayReportEvent("Context Report", "agent one report"), "agent-1")})
 	if !strings.Contains(m.contextOverlay.content, "agent two report") {
 		t.Fatalf("content = %q, want agent-2 still shown", m.contextOverlay.content)
 	}
@@ -207,8 +207,8 @@ func TestContextOverlayDropsReportForUnknownAgent(t *testing.T) {
 	m.contextOverlay = m.contextOverlay.withReport("", longAgentReport())
 	reports, content := len(m.contextOverlay.reports), m.contextOverlay.content
 
-	m = updateModel(t, m, runtimeEventMsg{Event: output.WithContextReportAgent(
-		output.NewOverlayReportEvent("Context Report", "ghost report"), "ghost-agent")})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.WithContextReportAgent(evt.
+		NewOverlayReportEvent("Context Report", "ghost report"), "ghost-agent")})
 
 	if _, ok := m.contextOverlay.reports["ghost-agent"]; ok {
 		t.Fatalf("reports = %v, want no key for the agent that has no sidebar row", m.contextOverlay.reports)
@@ -235,7 +235,7 @@ func TestContextOverlayRefreshesOnConversationReset(t *testing.T) {
 		t.Fatalf("selected agent before the reset = %q, want agent-2", got)
 	}
 
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewConversationResetEvent("build", nil)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewConversationResetEvent("build", nil)})
 
 	if !m.contextOverlay.IsOpen() {
 		t.Fatal("context overlay closed on conversation reset, want it kept open")

@@ -3,7 +3,7 @@ package agent
 import (
 	"fmt"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/tool"
 	"github.com/luispabon/steiner/internal/tool/builtin"
@@ -101,7 +101,7 @@ func resultValue(result any) any {
 
 // bashArtifactTruncatedEvent builds the warning for a bash result whose
 // artifact size cap dropped bytes. It reports false for any other result.
-func bashArtifactTruncatedEvent(turn int, call provider.ToolCall, result any) (output.Event, bool) {
+func bashArtifactTruncatedEvent(turn int, call provider.ToolCall, result any) (evt.Event, bool) {
 	var res *builtin.BashResult
 	switch v := resultValue(result).(type) {
 	case *builtin.BashResult:
@@ -110,13 +110,13 @@ func bashArtifactTruncatedEvent(turn int, call provider.ToolCall, result any) (o
 		res = &v
 	}
 	if res == nil || !res.ArtifactLimitHit {
-		return output.Event{}, false
+		return evt.Event{}, false
 	}
 	message := "warning: bash artifact truncated; saved output is partial"
 	if res.FilePath != "" {
 		message = fmt.Sprintf("warning: bash artifact truncated: partial output saved to %s", res.FilePath)
 	}
-	return output.NewBashArtifactTruncatedEvent(turn, call.ID, res.FilePath, message), true
+	return evt.NewBashArtifactTruncatedEvent(turn, call.ID, res.FilePath, message), true
 }
 
 func workflowHandoffTransitionFromResult(result any) (*tool.WorkflowHandoffTransition, bool) {

@@ -1,9 +1,9 @@
 package agent
 
 import (
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 func summarizeTextPreview(text string, limit int) string {
-	return output.TruncateWithEllipsis(text, limit)
+	return evt.TruncateWithEllipsis(text, limit)
 }

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 // promptOwnership serializes ownership of one ACP session prompt over the
@@ -239,7 +239,7 @@ func (c *promptOwnership) dropEntry(entry *ownershipEntry) {
 
 // observe consumes one ordered output event from the session sink. Payloads
 // may be values or pointers. Scoped child-agent events are ignored.
-func (c *promptOwnership) observe(ev output.Event) {
+func (c *promptOwnership) observe(ev evt.Event) {
 	if ev.Scope.AgentID != "" {
 		return
 	}
@@ -249,26 +249,26 @@ func (c *promptOwnership) observe(ev output.Event) {
 		return
 	}
 	switch ev.Type {
-	case output.EventTypeUserInput:
-		input, ok := eventPayload[output.UserInputEvent](ev.Payload)
+	case evt.EventTypeUserInput:
+		input, ok := eventPayload[evt.UserInputEvent](ev.Payload)
 		if ok {
 			c.acknowledgeLocked(input.SubmissionID)
 		}
-	case output.EventTypeSteerReceived:
-		steer, ok := eventPayload[output.SteerReceivedEvent](ev.Payload)
+	case evt.EventTypeSteerReceived:
+		steer, ok := eventPayload[evt.SteerReceivedEvent](ev.Payload)
 		if !ok {
 			return
 		}
 		for _, id := range steer.SubmissionIDs {
 			c.acknowledgeLocked(id)
 		}
-	case output.EventTypeStopReason:
-		stop, ok := eventPayload[output.StopReasonEvent](ev.Payload)
+	case evt.EventTypeStopReason:
+		stop, ok := eventPayload[evt.StopReasonEvent](ev.Payload)
 		if ok && c.owner != nil && c.owner.acked {
 			c.owner.lastStop = strings.TrimSpace(stop.Reason)
 		}
-	case output.EventTypeConversationState:
-		state, ok := eventPayload[output.ConversationStateEvent](ev.Payload)
+	case evt.EventTypeConversationState:
+		state, ok := eventPayload[evt.ConversationStateEvent](ev.Payload)
 		if ok {
 			c.observeStateLocked(state)
 		}
@@ -492,7 +492,7 @@ func (c *promptOwnership) acknowledgeLocked(submissionID string) {
 	owner.adoption = nil
 }
 
-func (c *promptOwnership) observeStateLocked(state output.ConversationStateEvent) {
+func (c *promptOwnership) observeStateLocked(state evt.ConversationStateEvent) {
 	if c.cfg.epoch != 0 && state.Epoch != 0 && state.Epoch != c.cfg.epoch {
 		return
 	}

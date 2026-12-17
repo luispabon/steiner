@@ -18,6 +18,7 @@ import (
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
 	"github.com/luispabon/steiner/internal/diagnostics"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/interactive"
 	"github.com/luispabon/steiner/internal/oneshot"
 	"github.com/luispabon/steiner/internal/output"
@@ -31,7 +32,7 @@ import (
 func TestWireInteractiveRunnerInstallsSessionCacheBaseline(t *testing.T) {
 	newSession := func(t *testing.T) *interactive.Session {
 		t.Helper()
-		rt := cliRuntime{events: output.NoopSink{}, workDir: t.TempDir(), homeDir: t.TempDir()}
+		rt := cliRuntime{events: evt.NoopSink{}, workDir: t.TempDir(), homeDir: t.TempDir()}
 		sess, err := buildInteractiveSession(rt)
 		if err != nil {
 			t.Fatalf("buildInteractiveSession() error = %v", err)
@@ -137,7 +138,7 @@ func captureOneshotPhaseFactory(t *testing.T, invoke func() error, projectRoots 
 		return cliRuntime{
 			cfg:         config.Config{SubAgent: config.SubAgentConfig{Enabled: true}},
 			projectRoot: projectRoot,
-			events:      output.NoopSink{},
+			events:      evt.NoopSink{},
 		}, nil
 	}
 
@@ -223,7 +224,7 @@ func TestExecModeRunRequestCarriesCacheBaseline(t *testing.T) {
 			homeDir:     t.TempDir(),
 			human:       output.NewStream(io.Discard),
 			status:      output.NewStream(io.Discard),
-			events:      output.NoopSink{},
+			events:      evt.NoopSink{},
 			sharedInput: bufio.NewReader(strings.NewReader("y\n")),
 		}, nil
 	}

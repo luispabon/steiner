@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 )
@@ -27,7 +27,7 @@ func BenchmarkSnapshotSinkEmit(b *testing.B) {
 			b.SetBytes(int64(size))
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
-				sink.Emit(output.NewAPIRequestEvent("model", messages, tools, nil, nil, prompt.ModelTokenBudget{}, 0, 0))
+				sink.Emit(evt.NewAPIRequestEvent("model", messages, tools, nil, nil, prompt.ModelTokenBudget{}, 0, 0))
 			}
 		})
 	}

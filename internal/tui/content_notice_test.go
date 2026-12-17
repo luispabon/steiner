@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/toolpreview"
 )
 
@@ -116,7 +116,7 @@ func TestAdmissionRejectionNoticeCollapsesPerScope(t *testing.T) {
 	t.Parallel()
 	b := newTestBuffer(t)
 	reject := func(agentID string) {
-		b.appendToolCallFinishedEvent(output.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "call", "", errors.New("quota exceeded"), toolpreview.Preview{}, &output.DelegationAdmission{Status: "rejected", AgentID: agentID}))
+		b.appendToolCallFinishedEvent(evt.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "call", "", errors.New("quota exceeded"), toolpreview.Preview{}, &evt.DelegationAdmission{Status: "rejected", AgentID: agentID}))
 	}
 	for range 6 {
 		reject("agent-1")
@@ -130,7 +130,7 @@ func TestAdmissionRejectionNoticeCollapsesPerScope(t *testing.T) {
 func TestErrorSourcesRenderAsErrorNotices(t *testing.T) {
 	t.Parallel()
 	b := newTestBuffer(t)
-	b.appendStopReasonEvent(output.NewStopReasonEvent(1, "error", errors.New("boom")))
+	b.appendStopReasonEvent(evt.NewStopReasonEvent(1, "error", errors.New("boom")))
 	if len(b.segments) != 1 || b.segments[0].kind != segmentNotice || b.segments[0].noticeSeverity != noticeError || b.segments[0].text != "boom" {
 		t.Fatalf("stop reason error segment = %#v, want error notice boom", b.segments)
 	}

@@ -4,7 +4,7 @@ import (
 	"strings"
 
 	"github.com/luispabon/steiner/internal/agent"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 // replayCompactionRun emits one compaction result for a stored run of summary
@@ -16,7 +16,7 @@ func (s *Session) replayCompactionRun(run []agent.Message) {
 	if text == "" {
 		return
 	}
-	s.events.Emit(output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{Kind: "compaction", Severity: "done", SummaryText: text}))
+	s.events.Emit(evt.NewContextDiagnosticsEvent(evt.ContextDiagnosticsEvent{Kind: "compaction", Severity: "done", SummaryText: text}))
 }
 
 // replayCompactionText returns the summary text a stored summary run reports. A

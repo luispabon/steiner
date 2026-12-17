@@ -13,8 +13,8 @@ import (
 	"time"
 
 	"github.com/luispabon/steiner/internal/agent"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/oneshot"
-	"github.com/luispabon/steiner/internal/output"
 )
 
 // countingPhaseControl counts the prompts a router routes to it.
@@ -326,13 +326,13 @@ func TestPhaseDriverAcknowledgesLoneFailedImageOnlySteer(t *testing.T) {
 	})
 	host.Images = store
 	host.Steers = queue
-	steers := make(chan output.SteerReceivedEvent, 4)
+	steers := make(chan evt.SteerReceivedEvent, 4)
 	warnings := make(chan string, 4)
-	host.Events = output.SinkFunc(func(event output.Event) {
+	host.Events = evt.SinkFunc(func(event evt.Event) {
 		switch payload := event.Payload.(type) {
-		case output.SteerReceivedEvent:
+		case evt.SteerReceivedEvent:
 			steers <- payload
-		case output.ConversationWarningEvent:
+		case evt.ConversationWarningEvent:
 			warnings <- payload.Message
 		}
 	})
@@ -393,8 +393,8 @@ func TestPhaseDriverKeepsEarlierSteerImageReference(t *testing.T) {
 	})
 	host.Images = store
 	host.Steers = queue
-	host.Events = output.SinkFunc(func(event output.Event) {
-		if payload, ok := event.Payload.(output.ConversationWarningEvent); ok {
+	host.Events = evt.SinkFunc(func(event evt.Event) {
+		if payload, ok := event.Payload.(evt.ConversationWarningEvent); ok {
 			warnings <- payload.Message
 		}
 	})
@@ -510,8 +510,8 @@ func TestPhaseDriverKeepsSteerTextWhenImageImportFails(t *testing.T) {
 	})
 	host.Images = store
 	host.Steers = queue
-	host.Events = output.SinkFunc(func(event output.Event) {
-		if payload, ok := event.Payload.(output.ConversationWarningEvent); ok {
+	host.Events = evt.SinkFunc(func(event evt.Event) {
+		if payload, ok := event.Payload.(evt.ConversationWarningEvent); ok {
 			warnings <- payload.Message
 		}
 	})
@@ -564,12 +564,12 @@ func TestPhaseControlSubmitImportsImageAndCloses(t *testing.T) {
 	})
 	host.Images = store
 	warnings := make(chan string, 8)
-	inputs := make(chan output.UserInputEvent, 8)
-	host.Events = output.SinkFunc(func(event output.Event) {
-		if payload, ok := event.Payload.(output.ConversationWarningEvent); ok {
+	inputs := make(chan evt.UserInputEvent, 8)
+	host.Events = evt.SinkFunc(func(event evt.Event) {
+		if payload, ok := event.Payload.(evt.ConversationWarningEvent); ok {
 			warnings <- payload.Message
 		}
-		if payload, ok := event.Payload.(output.UserInputEvent); ok {
+		if payload, ok := event.Payload.(evt.UserInputEvent); ok {
 			inputs <- payload
 		}
 	})
@@ -666,8 +666,8 @@ func TestPhaseControlSubmitFailsAtomicallyOnBadImage(t *testing.T) {
 	})
 	host.Images = store
 	warnings := make(chan string, 8)
-	host.Events = output.SinkFunc(func(event output.Event) {
-		if payload, ok := event.Payload.(output.ConversationWarningEvent); ok {
+	host.Events = evt.SinkFunc(func(event evt.Event) {
+		if payload, ok := event.Payload.(evt.ConversationWarningEvent); ok {
 			warnings <- payload.Message
 		}
 	})
@@ -735,7 +735,7 @@ func TestPhaseRouterReleaseWithUncomparableSink(t *testing.T) {
 	host := h.host(func(_ context.Context, in agent.DriverRunInput) (agent.DriverRunOutput, error) {
 		return agent.DriverRunOutput{Conversation: assistantReply("done", in.Conversation)}, nil
 	})
-	host.Events = output.SinkFunc(func(output.Event) {})
+	host.Events = evt.SinkFunc(func(evt.Event) {})
 	in := h.input()
 	in.RegisterControl = func(pc oneshot.PhaseControl) func() { return router.Register(pc) }
 
@@ -814,8 +814,8 @@ func TestPhaseControlSubmitRollsBackPartialImport(t *testing.T) {
 	})
 	host.Images = store
 	warnings := make(chan string, 4)
-	host.Events = output.SinkFunc(func(event output.Event) {
-		if payload, ok := event.Payload.(output.ConversationWarningEvent); ok {
+	host.Events = evt.SinkFunc(func(event evt.Event) {
+		if payload, ok := event.Payload.(evt.ConversationWarningEvent); ok {
 			warnings <- payload.Message
 		}
 	})
@@ -923,8 +923,8 @@ func TestPhaseDriverDeliversGoodSteerFromMixedBatch(t *testing.T) {
 			host.Images = store
 			host.Steers = queue
 			warnings := make(chan string, 4)
-			host.Events = output.SinkFunc(func(event output.Event) {
-				if payload, ok := event.Payload.(output.ConversationWarningEvent); ok {
+			host.Events = evt.SinkFunc(func(event evt.Event) {
+				if payload, ok := event.Payload.(evt.ConversationWarningEvent); ok {
 					warnings <- payload.Message
 				}
 			})
@@ -961,9 +961,9 @@ func TestPhaseDriverDeliversGoodSteerFromMixedBatch(t *testing.T) {
 
 func TestPhaseControlWarningsStayVisibleAfterStopError(t *testing.T) {
 	t.Parallel()
-	var got []output.ConversationWarningEvent
-	c := &phaseControl{events: output.SinkFunc(func(event output.Event) {
-		if payload, ok := event.Payload.(output.ConversationWarningEvent); ok {
+	var got []evt.ConversationWarningEvent
+	c := &phaseControl{events: evt.SinkFunc(func(event evt.Event) {
+		if payload, ok := event.Payload.(evt.ConversationWarningEvent); ok {
 			got = append(got, payload)
 		}
 	})}
@@ -973,7 +973,7 @@ func TestPhaseControlWarningsStayVisibleAfterStopError(t *testing.T) {
 	if len(got) != 1 || got[0].Message != phaseSteerClosedWarning {
 		t.Fatalf("warnings = %+v, want %q", got, phaseSteerClosedWarning)
 	}
-	if got[0].Kind == output.ConversationWarningKindRun {
+	if got[0].Kind == evt.ConversationWarningKindRun {
 		t.Fatal("warning uses the run kind, which the TUI suppresses after a stop error")
 	}
 }

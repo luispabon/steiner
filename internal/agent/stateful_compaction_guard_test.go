@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 )
@@ -218,12 +218,12 @@ func TestRunStatefulCapStopsWithoutCompacting(t *testing.T) {
 
 // hasCriticalSessionHealth reports whether events include a critical,
 // likely_lossy session health event carrying the critical restart guidance.
-func hasCriticalSessionHealth(events []output.Event) bool {
+func hasCriticalSessionHealth(events []evt.Event) bool {
 	for _, event := range events {
-		if event.Type != output.EventTypeContextDiagnostics || output.ContextDiagnosticKind(event.Payload) != "session_health" {
+		if event.Type != evt.EventTypeContextDiagnostics || evt.ContextDiagnosticKind(event.Payload) != "session_health" {
 			continue
 		}
-		payload, ok := output.AsContextSessionHealthEvent(event.Payload)
+		payload, ok := evt.AsContextSessionHealthEvent(event.Payload)
 		if ok && payload.Severity == "critical" && payload.SessionState == "likely_lossy" && payload.RestartGuidance == compactionRestartGuidanceCritical {
 			return true
 		}

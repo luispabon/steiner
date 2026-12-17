@@ -6,23 +6,23 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
-func nextDriverEvent(t *testing.T, h *driverHarness) output.Event {
+func nextDriverEvent(t *testing.T, h *driverHarness) evt.Event {
 	t.Helper()
 	select {
 	case e := <-h.events:
 		return e
 	case <-time.After(driverTestTimeout):
 		t.Fatal("timed out waiting for a driver event")
-		return output.Event{}
+		return evt.Event{}
 	}
 }
 
-func requireStateEvent(t *testing.T, e output.Event, state DriverState, budget bool) {
+func requireStateEvent(t *testing.T, e evt.Event, state DriverState, budget bool) {
 	t.Helper()
-	p, ok := e.Payload.(output.ConversationStateEvent)
+	p, ok := e.Payload.(evt.ConversationStateEvent)
 	if !ok {
 		t.Fatalf("event payload = %T, want ConversationStateEvent", e.Payload)
 	}
@@ -122,9 +122,9 @@ func TestConversationDriverFinalizeAcknowledgesTrackedPromptSameState(t *testing
 	}
 	// The initial Submit emitted idle, and finalization must emit idle again
 	// after the acknowledgement even though nothing changed state.
-	var states []output.ConversationStateEvent
+	var states []evt.ConversationStateEvent
 	for _, e := range events {
-		if p, ok := e.Payload.(output.ConversationStateEvent); ok {
+		if p, ok := e.Payload.(evt.ConversationStateEvent); ok {
 			states = append(states, p)
 		}
 	}
@@ -134,7 +134,7 @@ func TestConversationDriverFinalizeAcknowledgesTrackedPromptSameState(t *testing
 	if states[1].State != string(DriverIdle) || states[1].Held || states[1].BudgetExhausted {
 		t.Fatalf("post-ack state = %+v, want idle", states[1])
 	}
-	if len(events) != 3 || events[1].Type != output.EventTypeUserInput || events[2].Type != output.EventTypeConversationState {
+	if len(events) != 3 || events[1].Type != evt.EventTypeUserInput || events[2].Type != evt.EventTypeConversationState {
 		t.Fatalf("event order = %v, want idle, user_input, idle", eventTypes(events))
 	}
 }
@@ -154,17 +154,17 @@ func TestConversationDriverFinalizeAcknowledgesTrackedSteer(t *testing.T) {
 	if len(steers) != 1 || !slices.Equal(steers[0].SubmissionIDs, []string{"steer-1"}) {
 		t.Fatalf("steer events = %+v, want one ack for steer-1", steers)
 	}
-	var lastState output.ConversationStateEvent
+	var lastState evt.ConversationStateEvent
 	seenSteer := false
 	for _, e := range events {
-		if e.Type == output.EventTypeSteerReceived {
+		if e.Type == evt.EventTypeSteerReceived {
 			seenSteer = true
 			continue
 		}
-		if p, ok := e.Payload.(output.ConversationStateEvent); ok && !seenSteer {
+		if p, ok := e.Payload.(evt.ConversationStateEvent); ok && !seenSteer {
 			t.Fatalf("state event %+v emitted before the steer acknowledgement", p)
 		}
-		if p, ok := e.Payload.(output.ConversationStateEvent); ok {
+		if p, ok := e.Payload.(evt.ConversationStateEvent); ok {
 			lastState = p
 		}
 	}
@@ -197,7 +197,7 @@ func TestConversationDriverFinalizeUntrackedPromptStaysSilent(t *testing.T) {
 func (h *driverHarness) nextEventIsSteerAck(t *testing.T, text string, ids []string) {
 	t.Helper()
 	e := nextDriverEvent(t, h)
-	p, ok := e.Payload.(output.SteerReceivedEvent)
+	p, ok := e.Payload.(evt.SteerReceivedEvent)
 	if !ok {
 		t.Fatalf("event payload = %T, want SteerReceivedEvent", e.Payload)
 	}

@@ -5,6 +5,7 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/delegation"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/toolpreview"
 )
@@ -26,10 +27,10 @@ func isDelegateOrSpecialized(tool string) bool {
 	return isSpecializedDelegateTool(tool)
 }
 
-func (b *contentBuffer) appendToolCallStartedEvent(event output.Event) {
+func (b *contentBuffer) appendToolCallStartedEvent(event evt.Event) {
 	b.finishStreaming()
 	b.streamingPhase = "tool"
-	if payload, ok := event.Payload.(output.ToolCallStartedEvent); ok {
+	if payload, ok := event.Payload.(evt.ToolCallStartedEvent); ok {
 		if shouldSkipToolEvent(payload.Tool) {
 			return
 		}
@@ -79,9 +80,9 @@ func (b *contentBuffer) failUnboundDelegation(loc delegationLocator, callID, err
 	return true
 }
 
-func (b *contentBuffer) appendToolCallFinishedEvent(event output.Event) {
+func (b *contentBuffer) appendToolCallFinishedEvent(event evt.Event) {
 	b.finishStreaming()
-	if payload, ok := event.Payload.(output.ToolCallFinishedEvent); ok {
+	if payload, ok := event.Payload.(evt.ToolCallFinishedEvent); ok {
 		if shouldSkipToolEvent(payload.Tool) {
 			return
 		}
@@ -99,7 +100,7 @@ func (b *contentBuffer) appendToolCallFinishedEvent(event output.Event) {
 	b.appendStyled(strings.TrimSpace(output.FormatEvent(event)), segmentTool)
 }
 
-func (b *contentBuffer) applyFinishedRegularToolCall(payload output.ToolCallFinishedEvent) bool {
+func (b *contentBuffer) applyFinishedRegularToolCall(payload evt.ToolCallFinishedEvent) bool {
 	if loc, active := b.activeToolCalls[payload.CallID]; active {
 		delete(b.activeToolCalls, payload.CallID)
 		if loc.td != nil && loc.td.callID == payload.CallID && loc.seg >= 0 && loc.seg < len(b.segments) {
@@ -125,7 +126,7 @@ func regularToolCallIDsMatch(td *toolCallSegment, payloadCallID string) bool {
 	return td.callID == payloadCallID
 }
 
-func (b *contentBuffer) applyFinishedRegularToolCallSegment(i int, payload output.ToolCallFinishedEvent) bool {
+func (b *contentBuffer) applyFinishedRegularToolCallSegment(i int, payload evt.ToolCallFinishedEvent) bool {
 	switch b.segments[i].kind {
 	case segmentToolCall:
 		td := b.segments[i].toolData
@@ -153,9 +154,9 @@ func (b *contentBuffer) applyFinishedRegularToolCallSegment(i int, payload outpu
 	return false
 }
 
-func (b *contentBuffer) appendStopReasonEvent(event output.Event) {
+func (b *contentBuffer) appendStopReasonEvent(event evt.Event) {
 	b.finishStreaming()
-	payload, ok := event.Payload.(output.StopReasonEvent)
+	payload, ok := event.Payload.(evt.StopReasonEvent)
 	// In async mode a parent cancel never finalises delegations: their own
 	// terminal events do. Otherwise only an unscoped (parent) stop applies.
 	if ok && payload.Reason == "cancelled" && !b.asyncMode && event.Scope.AgentID == "" {
@@ -181,8 +182,8 @@ func (b *contentBuffer) appendStopReasonEvent(event output.Event) {
 	b.appendLine(formatStopReasonEvent(event))
 }
 
-func (b *contentBuffer) appendUserInputEvent(event output.Event) {
-	payload, ok := event.Payload.(output.UserInputEvent)
+func (b *contentBuffer) appendUserInputEvent(event evt.Event) {
+	payload, ok := event.Payload.(evt.UserInputEvent)
 	if !ok {
 		return
 	}
@@ -201,7 +202,7 @@ func (b *contentBuffer) appendUserInputEvent(event output.Event) {
 
 // agentImageBlocks converts output image blocks to agent image blocks for the
 // content buffer's attachment rendering. It returns nil for an empty slice.
-func agentImageBlocks(images []output.ImageBlock) []agent.ImageBlock {
+func agentImageBlocks(images []evt.ImageBlock) []agent.ImageBlock {
 	if len(images) == 0 {
 		return nil
 	}
@@ -377,7 +378,7 @@ func (b *contentBuffer) appendAdjacentToolCall(tc *toolCallSegment) bool {
 	}
 }
 
-func (b *contentBuffer) applyFinishedToolCallResult(idx int, td *toolCallSegment, payload output.ToolCallFinishedEvent) {
+func (b *contentBuffer) applyFinishedToolCallResult(idx int, td *toolCallSegment, payload evt.ToolCallFinishedEvent) {
 	td.active = false
 	td.elapsed = formatElapsed(td.startTime, b.nowNanos())
 	td.body = toolpreview.SanitizeDisplayText(payload.Result)

@@ -14,7 +14,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 func requireFrameAudit(t *testing.T) {
@@ -53,7 +53,7 @@ func TestFrameAuditStreaming(t *testing.T) {
 	requireFrameAudit(t)
 	m := auditModel(t, 3, true)
 	d := newAuditDriver(m)
-	d.send(runtimeEventMsg{Event: output.NewRunStartedEvent("interactive", "bench-model", "", 4, 256)})
+	d.send(runtimeEventMsg{Event: evt.NewRunStartedEvent("interactive", "bench-model", "", 4, 256)})
 	d.resetStats() // exclude setup
 	ids := []string{"audit-agent-0", "audit-agent-1", "audit-agent-2"}
 	// main: 40 chunks/s; each sub-agent: 20 chunks/s; one sub-agent tool call per 500ms.
@@ -67,8 +67,8 @@ func TestFrameAuditStreaming(t *testing.T) {
 			}
 			if now%500 == 100+i {
 				callID := fmt.Sprintf("tc-%d-%d", i, now)
-				d.send(runtimeEventMsg{Event: output.WithAgentScope(output.NewToolCallStartedEvent(2, "read", callID, map[string]any{"file": "x.go"}), id)})
-				d.send(runtimeEventMsg{Event: output.WithAgentScope(output.NewToolCallFinishedEvent(2, "read", callID, strings.Repeat("r", 600), nil), id)})
+				d.send(runtimeEventMsg{Event: evt.WithAgentScope(evt.NewToolCallStartedEvent(2, "read", callID, map[string]any{"file": "x.go"}), id)})
+				d.send(runtimeEventMsg{Event: evt.WithAgentScope(evt.NewToolCallFinishedEvent(2, "read", callID, strings.Repeat("r", 600), nil), id)})
 			}
 		}
 	})

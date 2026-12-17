@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/luispabon/steiner/internal/agent"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/tui/theme"
 )
 
@@ -18,14 +18,14 @@ func TestImageRetrySubmitRetiresRestoredRecordOnce(t *testing.T) {
 	_, second := write("b.png")
 	ctrl := &testController{}
 	m := newModel(Config{ImageStore: store, Controller: ctrl}, nil)
-	m.applyEvent(recoveryEvent(
-		output.ImageDeliveryRecord{
-			ID:     "record-1",
-			Text:   "resend these",
-			Status: string(agent.ImageRecoveryFailed),
-			Images: []output.ImageDeliveryRef{recoveryRef(first), recoveryRef(second)},
-		},
-		output.ImageDeliveryRecord{ID: "record-2", Text: "later", Status: string(agent.ImageRecoveryFailed), Images: []output.ImageDeliveryRef{{ID: "img-9"}}},
+	m.applyEvent(recoveryEvent(evt.
+		ImageDeliveryRecord{
+		ID:     "record-1",
+		Text:   "resend these",
+		Status: string(agent.ImageRecoveryFailed),
+		Images: []evt.ImageDeliveryRef{recoveryRef(first), recoveryRef(second)},
+	}, evt.
+		ImageDeliveryRecord{ID: "record-2", Text: "later", Status: string(agent.ImageRecoveryFailed), Images: []evt.ImageDeliveryRef{{ID: "img-9"}}},
 	))
 
 	m.executeImageRetryAction("1")
@@ -114,11 +114,11 @@ func TestImageRetrySteerKeepsRecordThroughTakeBack(t *testing.T) {
 	path, ref := write("a.png")
 	queue := agent.NewSteerQueue()
 	ctrl := &testController{steerQueue: queue}
-	record := output.ImageDeliveryRecord{
+	record := evt.ImageDeliveryRecord{
 		ID:     "record-1",
 		Text:   "resend me",
 		Status: string(agent.ImageRecoveryFailed),
-		Images: []output.ImageDeliveryRef{recoveryRef(ref)},
+		Images: []evt.ImageDeliveryRef{recoveryRef(ref)},
 	}
 	m := newModel(Config{ImageStore: store, Controller: ctrl, SteerQueue: queue}, nil)
 	m.applyEvent(recoveryEvent(record))
@@ -190,11 +190,11 @@ func TestTakeBackThenSubmitRetiresRestoredRecord(t *testing.T) {
 	queue := agent.NewSteerQueue()
 	ctrl := &testController{steerQueue: queue}
 	m := newModel(Config{ImageStore: store, Controller: ctrl, SteerQueue: queue}, nil)
-	m.applyEvent(recoveryEvent(output.ImageDeliveryRecord{
+	m.applyEvent(recoveryEvent(evt.ImageDeliveryRecord{
 		ID:     "record-1",
 		Text:   "resend me",
 		Status: string(agent.ImageRecoveryFailed),
-		Images: []output.ImageDeliveryRef{recoveryRef(ref)},
+		Images: []evt.ImageDeliveryRef{recoveryRef(ref)},
 	}))
 
 	m.executeImageRetryAction("")

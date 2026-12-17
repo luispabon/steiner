@@ -6,18 +6,18 @@ import (
 	"time"
 
 	"github.com/luispabon/steiner/internal/agent"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 func TestReplayFailedAsyncResultCarriesCallID(t *testing.T) {
 	t.Parallel()
 	env := agent.RenderSubAgentResultEnvelope(agent.SubAgentCompletion{ParentCallID: "call-failed", AgentID: "agent-x", AgentType: "explore", Status: "failed", Body: agent.FailureBody("failed", "failed")})
 	events := replayEvents(t, []agent.Message{{Role: agent.MessageRoleUser, Content: env}})
-	failed := eventsOfType(events, output.EventTypeDelegationFailed)
+	failed := eventsOfType(events, evt.EventTypeDelegationFailed)
 	if len(failed) != 1 {
 		t.Fatalf("failed events = %d, want 1", len(failed))
 	}
-	if got := failed[0].Payload.(output.DelegationFailedEvent).CallID; got != "call-failed" {
+	if got := failed[0].Payload.(evt.DelegationFailedEvent).CallID; got != "call-failed" {
 		t.Fatalf("failed CallID = %q, want call-failed", got)
 	}
 }
@@ -409,10 +409,10 @@ func TestReplaySubAgentResultCarriesTypeAndDuration(t *testing.T) {
 			var typ string
 			var ms int64
 			if status == "failed" {
-				p := eventsOfType(events, output.EventTypeDelegationFailed)[0].Payload.(output.DelegationFailedEvent)
+				p := eventsOfType(events, evt.EventTypeDelegationFailed)[0].Payload.(evt.DelegationFailedEvent)
 				typ, ms = p.AgentType, p.DurationMs
 			} else {
-				p := eventsOfType(events, output.EventTypeDelegationComplete)[0].Payload.(output.DelegationCompleteEvent)
+				p := eventsOfType(events, evt.EventTypeDelegationComplete)[0].Payload.(evt.DelegationCompleteEvent)
 				typ, ms = p.AgentType, p.DurationMs
 			}
 			if typ != "explore" || ms != 2000 {
@@ -438,17 +438,17 @@ func TestReplayDeliveryEmitsDeliveredEventBeforeUserInput(t *testing.T) {
 	delivIdx, inputIdx := -1, -1
 	for i, e := range events {
 		switch e.Type {
-		case output.EventTypeSubAgentsDelivered:
+		case evt.EventTypeSubAgentsDelivered:
 			delivIdx = i
-		case output.EventTypeUserInput:
+		case evt.EventTypeUserInput:
 			inputIdx = i
 		}
 	}
 	if delivIdx < 0 || inputIdx < 0 || delivIdx > inputIdx {
 		t.Fatalf("delivered index %d, input index %d; want delivered first", delivIdx, inputIdx)
 	}
-	items := events[delivIdx].Payload.(output.SubAgentsDeliveredEvent).Items
-	want := []output.DeliveredSubAgent{
+	items := events[delivIdx].Payload.(evt.SubAgentsDeliveredEvent).Items
+	want := []evt.DeliveredSubAgent{
 		{AgentID: "a", AgentType: "explore", Status: "complete", ParentCallID: "call-1", BatchID: "replay#0", DurationMs: 3000},
 		{AgentID: "b", AgentType: "code", Status: "failed", ParentCallID: "call-2", BatchID: "replay#0"},
 	}
@@ -497,39 +497,39 @@ func TestReplayElidedSubAgentResultRecoversIdentityAndStatus(t *testing.T) {
 				{Role: agent.MessageRoleUser, Content: elidedResultEnvelope(t, "call-1", "agent-a", "explore", status)},
 			})
 
-			delivered := eventsOfType(events, output.EventTypeSubAgentsDelivered)
+			delivered := eventsOfType(events, evt.EventTypeSubAgentsDelivered)
 			if len(delivered) != 1 {
 				t.Fatalf("delivered events = %d, want 1", len(delivered))
 			}
-			items := delivered[0].Payload.(output.SubAgentsDeliveredEvent).Items
-			wantItem := output.DeliveredSubAgent{
+			items := delivered[0].Payload.(evt.SubAgentsDeliveredEvent).Items
+			wantItem := evt.DeliveredSubAgent{
 				AgentID:      "agent-a",
 				AgentType:    "explore",
 				Status:       status,
 				ParentCallID: "call-1",
 				BatchID:      "replay#0",
 			}
-			if !reflect.DeepEqual(items, []output.DeliveredSubAgent{wantItem}) {
+			if !reflect.DeepEqual(items, []evt.DeliveredSubAgent{wantItem}) {
 				t.Fatalf("delivered items = %+v, want %+v", items, wantItem)
 			}
 
 			if status == "failed" {
-				failed := eventsOfType(events, output.EventTypeDelegationFailed)
+				failed := eventsOfType(events, evt.EventTypeDelegationFailed)
 				if len(failed) != 1 {
 					t.Fatalf("failed events = %d, want 1", len(failed))
 				}
-				p := failed[0].Payload.(output.DelegationFailedEvent)
+				p := failed[0].Payload.(evt.DelegationFailedEvent)
 				if p.AgentID != "agent-a" || p.AgentType != "explore" || p.Error != marker || p.DurationMs != 0 {
 					t.Fatalf("failed = %+v, want agent-a/explore with the marker as the only error", p)
 				}
 				return
 			}
 
-			complete := eventsOfType(events, output.EventTypeDelegationComplete)
+			complete := eventsOfType(events, evt.EventTypeDelegationComplete)
 			if len(complete) != 1 {
 				t.Fatalf("complete events = %d, want 1", len(complete))
 			}
-			p := complete[0].Payload.(output.DelegationCompleteEvent)
+			p := complete[0].Payload.(evt.DelegationCompleteEvent)
 			if p.AgentID != "agent-a" || p.AgentType != "explore" || p.Status != status {
 				t.Fatalf("complete identity = %+v, want agent-a/explore/%s", p, status)
 			}

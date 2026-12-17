@@ -12,7 +12,7 @@ import (
 	"testing"
 
 	"github.com/luispabon/steiner/internal/agent"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 func TestSteerWithoutRunOrPhaseRejectsBeforeEnqueue(t *testing.T) {
@@ -433,9 +433,9 @@ func TestSteerPostEnqueueFailureIsAcceptedWarning(t *testing.T) {
 func TestSteerDuringActiveRunAfterFinalBoundaryStartsNextSequence(t *testing.T) {
 	t.Parallel()
 	var mu sync.Mutex
-	var steerEvents []output.SteerReceivedEvent
-	s := testNewSession(t, Dependencies{BaseEvents: output.SinkFunc(func(event output.Event) {
-		payload, ok := event.Payload.(output.SteerReceivedEvent)
+	var steerEvents []evt.SteerReceivedEvent
+	s := testNewSession(t, Dependencies{BaseEvents: evt.SinkFunc(func(event evt.Event) {
+		payload, ok := event.Payload.(evt.SteerReceivedEvent)
 		if !ok {
 			return
 		}

@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/luispabon/steiner/internal/agent"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/tool"
 )
 
@@ -54,7 +54,7 @@ type ChildJob struct {
 	// Events is the sink for this job's Accepted and Queued events; it is the
 	// same sink the handler uses for Started, Complete and Failed. A nil sink
 	// suppresses both.
-	Events output.EventSink
+	Events evt.EventSink
 	// ObjectivePreview is the short task preview carried on the completion.
 	ObjectivePreview string
 	Worktree         CodeWorktree

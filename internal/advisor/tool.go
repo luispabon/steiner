@@ -9,7 +9,7 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/diagnostics"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/tool"
 	"github.com/luispabon/steiner/internal/usagestats"
@@ -69,7 +69,7 @@ func ToolDef(handler func(context.Context, map[string]any) (any, error)) tool.To
 type HandlerDeps struct {
 	Provider      provider.Provider
 	Model         provider.ResolvedModel
-	Events        output.EventSink
+	Events        evt.EventSink
 	Config        Config
 	UsageRecorder *usagestats.Recorder
 	Diagnostics   *diagnostics.Writer
@@ -175,7 +175,7 @@ func (s *handlerState) handle(ctx context.Context, deps HandlerDeps, input map[s
 	// repeat-failure guard and abort the run.
 	if deps.PendingInvestigations != nil {
 		if labels := deps.PendingInvestigations(); len(labels) > 0 {
-			emitEvent(deps.Events, output.NewAdvisorPendingInvestigationsEvent(labels))
+			emitEvent(deps.Events, evt.NewAdvisorPendingInvestigationsEvent(labels))
 			return PendingInvestigationsMessage(labels), nil
 		}
 	}
@@ -198,13 +198,13 @@ func (s *handlerState) handle(ctx context.Context, deps HandlerDeps, input map[s
 	// cache prefixes stay reusable. The per-session cap lives in shared handler
 	// state on purpose, even though Anthropic guidance often suggests removing
 	// spent tools.
-	emitEvent(deps.Events, output.NewAdvisorStartedEvent(deps.Model.BackendModelID, nextUse, maxUses, in.Question, advisorDisplayPaths(files)))
+	emitEvent(deps.Events, evt.NewAdvisorStartedEvent(deps.Model.BackendModelID, nextUse, maxUses, in.Question, advisorDisplayPaths(files)))
 	reduction := s.reduceAdvisorMessages(ctx, deps, reductionRequest{snapshot: snapshot, files: files, question: in.Question})
 	messages := reduction.messages
 	diagnostic := &advisorDiagnosticContext{state: s, writer: deps.Diagnostics}
 	response, err := adviseWithMessages(ctx, deps.Provider, deps.Model, messages, deps.Config.MaxTokens, deps.Events, s.cacheKey, diagnostic, deps.TransportSession, deps.ParentTransportSession)
 	if err != nil {
-		emitEvent(deps.Events, output.NewAdvisorCompleteEvent(output.AdvisorCompleteParams{
+		emitEvent(deps.Events, evt.NewAdvisorCompleteEvent(evt.AdvisorCompleteParams{
 			Model:     deps.Model.BackendModelID,
 			UseNumber: nextUse,
 			MaxUses:   maxUses,
@@ -231,7 +231,7 @@ func (s *handlerState) reserveUse(deps HandlerDeps, in advisorInput, files []adv
 		used := s.shared.uses
 		s.shared.mu.Unlock()
 		refusal = BudgetExhaustedMessage(used, maxUses)
-		emitEvent(deps.Events, output.NewAdvisorBudgetExhaustedEvent(deps.Model.BackendModelID, used, maxUses, refusal, in.Question, advisorDisplayPaths(files)))
+		emitEvent(deps.Events, evt.NewAdvisorBudgetExhaustedEvent(deps.Model.BackendModelID, used, maxUses, refusal, in.Question, advisorDisplayPaths(files)))
 		return 0, maxUses, refusal
 	}
 	s.shared.uses = nextUse
@@ -262,7 +262,7 @@ func emitAdvisorCompletion(deps HandlerDeps, response provider.ChatResponse, use
 	}
 
 	inputTokens, cacheReadTokens, cacheCreateTokens, cacheReportedInputTokens, completionTokens := advisorUsageCounts(response.Usage)
-	emitEvent(deps.Events, output.NewAdvisorCompleteEvent(output.AdvisorCompleteParams{
+	emitEvent(deps.Events, evt.NewAdvisorCompleteEvent(evt.AdvisorCompleteParams{
 		Model:                    deps.Model.BackendModelID,
 		UseNumber:                useNumber,
 		MaxUses:                  maxUses,
@@ -301,7 +301,7 @@ func recordAdvisorUsage(recorder *usagestats.Recorder, model provider.ResolvedMo
 	})
 }
 
-func emitEvent(sink output.EventSink, event output.Event) {
+func emitEvent(sink evt.EventSink, event evt.Event) {
 	if sink != nil {
 		sink.Emit(event)
 	}
@@ -316,7 +316,7 @@ type advisorDiagnosticContext struct {
 	prepared             bool
 }
 
-func adviseWithMessages(ctx context.Context, prov provider.Provider, rm provider.ResolvedModel, messages []provider.Message, maxTokens *int, events output.EventSink, cacheKey string, diagnostic *advisorDiagnosticContext, transportSession, parentTransportSession string) (provider.ChatResponse, error) {
+func adviseWithMessages(ctx context.Context, prov provider.Provider, rm provider.ResolvedModel, messages []provider.Message, maxTokens *int, events evt.EventSink, cacheKey string, diagnostic *advisorDiagnosticContext, transportSession, parentTransportSession string) (provider.ChatResponse, error) {
 	if prov == nil {
 		return provider.ChatResponse{}, errors.New("advisor: provider is required")
 	}
@@ -379,8 +379,8 @@ func adviseWithMessages(ctx context.Context, prov provider.Provider, rm provider
 
 // emitAdvisorWarnings reports the diagnostic warnings a non-streaming advisor
 // call returns instead of streaming them.
-func emitAdvisorWarnings(sink output.EventSink, response provider.ChatResponse) {
+func emitAdvisorWarnings(sink evt.EventSink, response provider.ChatResponse) {
 	for _, warning := range response.Warnings {
-		emitEvent(sink, output.NewProviderDiagnosticEvent(output.ProviderDiagnosticEvent{Severity: "warning", Message: warning}))
+		emitEvent(sink, evt.NewProviderDiagnosticEvent(evt.ProviderDiagnosticEvent{Severity: "warning", Message: warning}))
 	}
 }

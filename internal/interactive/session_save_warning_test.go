@@ -4,14 +4,14 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 func TestEmitSaveWarningEmitsSessionSaveHealthDiagnostic(t *testing.T) {
 	t.Parallel()
-	var events []output.Event
+	var events []evt.Event
 	s := testNewSession(t, Dependencies{
-		BaseEvents: output.SinkFunc(func(event output.Event) {
+		BaseEvents: evt.SinkFunc(func(event evt.Event) {
 			events = append(events, event)
 		}),
 	})
@@ -22,14 +22,14 @@ func TestEmitSaveWarningEmitsSessionSaveHealthDiagnostic(t *testing.T) {
 	if len(events) != 1 {
 		t.Fatalf("events = %#v, want one session_health diagnostic", events)
 	}
-	payload, ok := events[0].Payload.(output.ContextSessionHealthEvent)
+	payload, ok := events[0].Payload.(evt.ContextSessionHealthEvent)
 	if !ok {
 		t.Fatalf("payload = %T, want ContextSessionHealthEvent", events[0].Payload)
 	}
-	if payload.Scope != output.SessionHealthScopeSave {
-		t.Errorf("scope = %q, want %q", payload.Scope, output.SessionHealthScopeSave)
+	if payload.Scope != evt.SessionHealthScopeSave {
+		t.Errorf("scope = %q, want %q", payload.Scope, evt.SessionHealthScopeSave)
 	}
-	if got := output.ContextDiagnosticSeverity(payload); got != "warning" {
+	if got := evt.ContextDiagnosticSeverity(payload); got != "warning" {
 		t.Errorf("severity = %q, want warning", got)
 	}
 }

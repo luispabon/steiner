@@ -7,7 +7,7 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/delegation"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/tool"
 	"github.com/luispabon/steiner/internal/toolpreview"
@@ -87,13 +87,13 @@ func toolResultError(content string) error {
 }
 
 // convertImageBlocks converts agent.ImageBlock to output.ImageBlock.
-func convertImageBlocks(blocks []agent.ImageBlock) []output.ImageBlock {
+func convertImageBlocks(blocks []agent.ImageBlock) []evt.ImageBlock {
 	if len(blocks) == 0 {
 		return nil
 	}
-	converted := make([]output.ImageBlock, len(blocks))
+	converted := make([]evt.ImageBlock, len(blocks))
 	for i, b := range blocks {
-		converted[i] = output.ImageBlock{
+		converted[i] = evt.ImageBlock{
 			ID:        b.ID,
 			FilePath:  b.FilePath,
 			MediaType: b.MediaType,
@@ -110,7 +110,7 @@ func convertImageBlocks(blocks []agent.ImageBlock) []output.ImageBlock {
 // the message that produced the event so a resumed transcript shows the
 // original time. A zero ts stays zero: a session saved before messages carried
 // timestamps must not pick up the replay clock.
-func eventWithTimestamp(ev output.Event, ts time.Time) output.Event {
+func eventWithTimestamp(ev evt.Event, ts time.Time) evt.Event {
 	ev.Timestamp = ts
 	return ev
 }
@@ -118,7 +118,7 @@ func eventWithTimestamp(ev output.Event, ts time.Time) output.Event {
 // withoutTimestamp returns ev with its timestamp cleared. Replay uses it for
 // events synthesised from ledger or ack state that has no carrying message, so
 // they show no time instead of the replay clock.
-func withoutTimestamp(ev output.Event) output.Event {
+func withoutTimestamp(ev evt.Event) evt.Event {
 	ev.Timestamp = time.Time{}
 	return ev
 }
@@ -127,8 +127,8 @@ func withoutTimestamp(ev output.Event) output.Event {
 // and replay_finished boundary events. replay_finished is deferred so it is
 // emitted however replay exits, including by panic.
 func (s *Session) replayLoadedTranscript(msgs []agent.Message, ledger []agent.SubAgentLedgerEntry) {
-	s.events.Emit(output.NewReplayStartedEvent())
-	defer func() { s.events.Emit(output.NewReplayFinishedEvent()) }()
+	s.events.Emit(evt.NewReplayStartedEvent())
+	defer func() { s.events.Emit(evt.NewReplayFinishedEvent()) }()
 	s.replaySessionMessages(msgs, ledger)
 	s.replayImageRecoveries()
 	s.emitUnansweredResults(msgs, "")
@@ -137,16 +137,16 @@ func (s *Session) replayLoadedTranscript(msgs []agent.Message, ledger []agent.Su
 // replayImageRecoveries surfaces quarantined image deliveries so a resumed
 // session can restore them with /image-retry. It never submits their text.
 func (s *Session) replayImageRecoveries() {
-	records := make([]output.ImageDeliveryRecord, 0, len(s.lineage.ImageRecoveries))
+	records := make([]evt.ImageDeliveryRecord, 0, len(s.lineage.ImageRecoveries))
 	for _, record := range s.lineage.ImageRecoveries {
 		switch record.Status {
 		case agent.ImageRecoveryFailed, agent.ImageRecoveryDeliveryUnconfirmed:
 		default:
 			continue
 		}
-		converted := output.ImageDeliveryRecord{ID: record.ID, Text: record.Text, Status: string(record.Status)}
+		converted := evt.ImageDeliveryRecord{ID: record.ID, Text: record.Text, Status: string(record.Status)}
 		for _, image := range record.Images {
-			converted.Images = append(converted.Images, output.ImageDeliveryRef{
+			converted.Images = append(converted.Images, evt.ImageDeliveryRef{
 				ID:        image.ID,
 				FilePath:  image.FilePath,
 				MediaType: image.MediaType,
@@ -160,7 +160,7 @@ func (s *Session) replayImageRecoveries() {
 	if len(records) == 0 {
 		return
 	}
-	s.events.Emit(output.NewImageDeliveryFailedEvent("replay-image-recovery", "", records))
+	s.events.Emit(evt.NewImageDeliveryFailedEvent("replay-image-recovery", "", records))
 }
 
 // replaySessionMessages replays conversation messages and emits display events
@@ -229,9 +229,9 @@ func (s *Session) replayMessage(msg agent.Message, state replayState, ledger rep
 
 func (s *Session) replayAssistantMessage(msg agent.Message, state replayState, ledger replayLedger) {
 	if msg.ReasoningContent != "" {
-		s.events.Emit(output.NewThinkingChunkEventWithSource(0, msg.ReasoningContent, output.ChunkSourceAssistant))
+		s.events.Emit(evt.NewThinkingChunkEventWithSource(0, msg.ReasoningContent, evt.ChunkSourceAssistant))
 	}
-	s.events.Emit(eventWithTimestamp(output.NewAssistantMessageEvent(0, string(msg.Role), msg.Content), msg.Timestamp))
+	s.events.Emit(eventWithTimestamp(evt.NewAssistantMessageEvent(0, string(msg.Role), msg.Content), msg.Timestamp))
 	for callIndex, call := range msg.ToolCalls {
 		key := replayOccurrenceKey{messageIndex: ledger.messageIndex, callIndex: callIndex}
 		occurrence := ledger.occurrences[key]
@@ -243,7 +243,7 @@ func (s *Session) replayAssistantMessage(msg agent.Message, state replayState, l
 				s.replayDelegationBundle(call, key, occurrence, state, ledger)
 				continue
 			}
-			s.events.Emit(eventWithTimestamp(output.NewToolCallStartedEvent(0, call.Name, call.ID, call.Arguments), msg.Timestamp))
+			s.events.Emit(eventWithTimestamp(evt.NewToolCallStartedEvent(0, call.Name, call.ID, call.Arguments), msg.Timestamp))
 			state.startedToolCalls[key] = true
 			continue
 		}
@@ -259,13 +259,13 @@ func (s *Session) replayUserMessage(msg agent.Message, acks *replayAcks, message
 	images := convertImageBlocks(msg.Images)
 	parts := prompt.SplitMessageBlocks(msg.Content)
 	for _, block := range parts.SkillBlocks {
-		state := output.SkillStateDisabled
+		state := evt.SkillStateDisabled
 		if block.State == prompt.SkillBlockActive {
-			state = output.SkillStateEnabled
+			state = evt.SkillStateEnabled
 		}
-		s.events.Emit(output.NewSkillStateEvent(block.Name, state))
+		s.events.Emit(evt.NewSkillStateEvent(block.Name, state))
 	}
-	var delivered []output.DeliveredSubAgent
+	var delivered []evt.DeliveredSubAgent
 	for _, envelope := range parts.ResultEnvelopes {
 		parsed, ok := agent.ParseSubAgentResultEnvelope(envelope)
 		if !ok {
@@ -273,7 +273,7 @@ func (s *Session) replayUserMessage(msg agent.Message, acks *replayAcks, message
 		}
 		occ := s.replaySubAgentResult(parsed, acks, messageIndex, msg.Timestamp)
 		_, usage := splitResultEnvelopeInner(parsed.Inner)
-		delivered = append(delivered, output.DeliveredSubAgent{
+		delivered = append(delivered, evt.DeliveredSubAgent{
 			AgentID:      occ.AgentID,
 			AgentType:    parsed.AgentType,
 			Status:       parsed.Status,
@@ -283,14 +283,14 @@ func (s *Session) replayUserMessage(msg agent.Message, acks *replayAcks, message
 		})
 	}
 	if len(delivered) > 0 {
-		s.events.Emit(eventWithTimestamp(output.NewSubAgentsDeliveredEvent(delivered), msg.Timestamp))
+		s.events.Emit(eventWithTimestamp(evt.NewSubAgentsDeliveredEvent(delivered), msg.Timestamp))
 	}
 	// Rest already excludes the mode notice prefix, every block, the
 	// pending line and every result envelope, so it replaces
 	// StripModeNotice here. Emit the input event only when user text or
 	// images remain.
 	if strings.TrimSpace(parts.Rest) != "" || len(images) > 0 {
-		s.events.Emit(eventWithTimestamp(output.NewUserInputEvent(parts.Rest, "resume", images), msg.Timestamp))
+		s.events.Emit(eventWithTimestamp(evt.NewUserInputEvent(parts.Rest, "resume", images), msg.Timestamp))
 	}
 }
 
@@ -307,5 +307,5 @@ func (s *Session) replayToolFinished(msg agent.Message) {
 	if err == nil && isDelegateToolCall(msg.Name) {
 		err = delegationResultError(msg.Content)
 	}
-	s.events.Emit(eventWithTimestamp(output.NewToolCallFinishedEventWithAdmission(0, msg.Name, msg.ToolCallID, msg.Content, err, toolpreview.Preview{}, admission), msg.Timestamp))
+	s.events.Emit(eventWithTimestamp(evt.NewToolCallFinishedEventWithAdmission(0, msg.Name, msg.ToolCallID, msg.Content, err, toolpreview.Preview{}, admission), msg.Timestamp))
 }

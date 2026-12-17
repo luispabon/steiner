@@ -3,7 +3,7 @@ package agent
 import (
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/provider"
 )
 
@@ -21,8 +21,8 @@ func TestStripImagesIfVisionDisabled_VisionNil(t *testing.T) {
 		},
 	}
 
-	var events []output.Event
-	result, _ := stripImagesIfVisionDisabled(nil, messages, "test-model", 1, output.SinkFunc(func(e output.Event) {
+	var events []evt.Event
+	result, _ := stripImagesIfVisionDisabled(nil, messages, "test-model", 1, evt.SinkFunc(func(e evt.Event) {
 		events = append(events, e)
 	}), nil)
 
@@ -49,8 +49,8 @@ func TestStripImagesIfVisionDisabled_VisionTrue(t *testing.T) {
 		},
 	}
 
-	var events []output.Event
-	result, _ := stripImagesIfVisionDisabled(&visionTrue, messages, "test-model", 1, output.SinkFunc(func(e output.Event) {
+	var events []evt.Event
+	result, _ := stripImagesIfVisionDisabled(&visionTrue, messages, "test-model", 1, evt.SinkFunc(func(e evt.Event) {
 		events = append(events, e)
 	}), nil)
 
@@ -75,8 +75,8 @@ func TestStripImagesIfVisionDisabled_VisionFalseNoImages(t *testing.T) {
 		},
 	}
 
-	var events []output.Event
-	result, _ := stripImagesIfVisionDisabled(&visionFalse, messages, "test-model", 1, output.SinkFunc(func(e output.Event) {
+	var events []evt.Event
+	result, _ := stripImagesIfVisionDisabled(&visionFalse, messages, "test-model", 1, evt.SinkFunc(func(e evt.Event) {
 		events = append(events, e)
 	}), nil)
 
@@ -105,8 +105,8 @@ func TestStripImagesIfVisionDisabled_VisionFalseWithImages(t *testing.T) {
 		},
 	}
 
-	var events []output.Event
-	result, _ := stripImagesIfVisionDisabled(&visionFalse, messages, "test-model", 1, output.SinkFunc(func(e output.Event) {
+	var events []evt.Event
+	result, _ := stripImagesIfVisionDisabled(&visionFalse, messages, "test-model", 1, evt.SinkFunc(func(e evt.Event) {
 		events = append(events, e)
 	}), nil)
 
@@ -123,12 +123,12 @@ func TestStripImagesIfVisionDisabled_VisionFalseWithImages(t *testing.T) {
 	}
 
 	event := events[0]
-	if event.Type != output.EventTypeProviderDiagnostic {
-		t.Fatalf("stripImagesIfVisionDisabled: event type = %q, want %q", event.Type, output.EventTypeProviderDiagnostic)
+	if event.Type != evt.EventTypeProviderDiagnostic {
+		t.Fatalf("stripImagesIfVisionDisabled: event type = %q, want %q", event.Type, evt.EventTypeProviderDiagnostic)
 	}
 
 	// Verify event payload
-	payload, ok := event.Payload.(output.ProviderDiagnosticEvent)
+	payload, ok := event.Payload.(evt.ProviderDiagnosticEvent)
 	if !ok {
 		t.Fatalf("stripImagesIfVisionDisabled: event payload type = %T, want ProviderDiagnosticEvent", event.Payload)
 	}
@@ -157,8 +157,8 @@ func TestStripImagesIfVisionDisabled_CapabilitiesSupported(t *testing.T) {
 	capabilities := NewVisionCapabilities(false)
 	capabilities.SetDerived("test-model", VisionCapable)
 
-	var events []output.Event
-	result, _ := stripImagesIfVisionDisabled(nil, messages, "test-model", 1, output.SinkFunc(func(e output.Event) {
+	var events []evt.Event
+	result, _ := stripImagesIfVisionDisabled(nil, messages, "test-model", 1, evt.SinkFunc(func(e evt.Event) {
 		events = append(events, e)
 	}), capabilities)
 
@@ -187,8 +187,8 @@ func TestStripImagesIfVisionDisabled_CapabilitiesUnsupported(t *testing.T) {
 	capabilities := NewVisionCapabilities(false)
 	capabilities.SetDerived("test-model", VisionIncapable)
 
-	var events []output.Event
-	result, _ := stripImagesIfVisionDisabled(nil, messages, "test-model", 1, output.SinkFunc(func(e output.Event) {
+	var events []evt.Event
+	result, _ := stripImagesIfVisionDisabled(nil, messages, "test-model", 1, evt.SinkFunc(func(e evt.Event) {
 		events = append(events, e)
 	}), capabilities)
 
@@ -222,8 +222,8 @@ func TestStripImagesIfVisionDisabled_CapabilitiesOverridesDeprecatedBool(t *test
 		capabilities := NewVisionCapabilities(false)
 		capabilities.SetDerived("test-model", VisionCapable)
 
-		var events []output.Event
-		result, _ := stripImagesIfVisionDisabled(&visionFalse, messages, "test-model", 1, output.SinkFunc(func(e output.Event) {
+		var events []evt.Event
+		result, _ := stripImagesIfVisionDisabled(&visionFalse, messages, "test-model", 1, evt.SinkFunc(func(e evt.Event) {
 			events = append(events, e)
 		}), capabilities)
 
@@ -250,8 +250,8 @@ func TestStripImagesIfVisionDisabled_CapabilitiesOverridesDeprecatedBool(t *test
 		capabilities := NewVisionCapabilities(false)
 		capabilities.SetDerived("test-model", VisionIncapable)
 
-		var events []output.Event
-		result, _ := stripImagesIfVisionDisabled(&visionTrue, messages, "test-model", 1, output.SinkFunc(func(e output.Event) {
+		var events []evt.Event
+		result, _ := stripImagesIfVisionDisabled(&visionTrue, messages, "test-model", 1, evt.SinkFunc(func(e evt.Event) {
 			events = append(events, e)
 		}), capabilities)
 

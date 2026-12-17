@@ -9,7 +9,7 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/luispabon/steiner/internal/delegation"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/toolpreview"
 	"github.com/luispabon/steiner/internal/tui/theme"
 )
@@ -275,12 +275,12 @@ func TestApplyFinishedToolCallResultMutateStatus(t *testing.T) {
 				collapseState: make(map[int]bool),
 			}
 
-			buffer.AppendEvent(output.NewToolCallStartedEvent(1, "mutate", "call_1", map[string]any{
+			buffer.AppendEvent(evt.NewToolCallStartedEvent(1, "mutate", "call_1", map[string]any{
 				"operations": []any{
 					map[string]any{"type": "replace", "path": "file.go"},
 				},
 			}))
-			buffer.AppendEvent(output.NewToolCallFinishedEventWithAdmission(1, "mutate", "call_1", `{"operations_applied":1,"operations_failed":0}`, tt.err, tt.preview, nil))
+			buffer.AppendEvent(evt.NewToolCallFinishedEventWithAdmission(1, "mutate", "call_1", `{"operations_applied":1,"operations_failed":0}`, tt.err, tt.preview, nil))
 
 			if got := len(buffer.segments); got != 1 {
 				t.Fatalf("segments = %d, want 1", got)

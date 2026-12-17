@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/tui/theme"
 )
 
@@ -33,9 +33,9 @@ func TestApprovalCorrelatesByCallIDAcrossConcurrentCalls(t *testing.T) {
 	)
 
 	// Approval requested for the first call only.
-	b.appendApprovalRequestedEvent(output.Event{
-		Type: output.EventTypeApprovalRequested,
-		Payload: output.ApprovalEvent{
+	b.appendApprovalRequestedEvent(evt.Event{
+		Type: evt.EventTypeApprovalRequested,
+		Payload: evt.ApprovalEvent{
 			Tool:      "bash",
 			CallID:    "call-1",
 			RequestID: "call-1",
@@ -52,9 +52,9 @@ func TestApprovalCorrelatesByCallIDAcrossConcurrentCalls(t *testing.T) {
 	}
 
 	// Approval requested for the second call.
-	b.appendApprovalRequestedEvent(output.Event{
-		Type: output.EventTypeApprovalRequested,
-		Payload: output.ApprovalEvent{
+	b.appendApprovalRequestedEvent(evt.Event{
+		Type: evt.EventTypeApprovalRequested,
+		Payload: evt.ApprovalEvent{
 			Tool:      "bash",
 			CallID:    "call-2",
 			RequestID: "call-2",
@@ -79,9 +79,9 @@ func TestApprovalCorrelatesByCallIDAcrossConcurrentCalls(t *testing.T) {
 	}
 
 	// Resolve the second call's approval; the first must remain untouched.
-	b.appendApprovalDecisionEvent(output.Event{
-		Type: output.EventTypeApprovalAccepted,
-		Payload: output.ApprovalEvent{
+	b.appendApprovalDecisionEvent(evt.Event{
+		Type: evt.EventTypeApprovalAccepted,
+		Payload: evt.ApprovalEvent{
 			Tool:      "bash",
 			CallID:    "call-2",
 			RequestID: "call-2",
@@ -100,9 +100,9 @@ func TestApprovalCorrelatesByCallIDAcrossConcurrentCalls(t *testing.T) {
 	}
 
 	// Now resolve the first call's approval.
-	b.appendApprovalDecisionEvent(output.Event{
-		Type: output.EventTypeApprovalDenied,
-		Payload: output.ApprovalEvent{
+	b.appendApprovalDecisionEvent(evt.Event{
+		Type: evt.EventTypeApprovalDenied,
+		Payload: evt.ApprovalEvent{
 			Tool:      "bash",
 			CallID:    "call-1",
 			RequestID: "call-1",
@@ -123,13 +123,13 @@ func TestApprovalRequestedRetainsCallIDInToolCallAndFallbackPill(t *testing.T) {
 	b := &contentBuffer{collapseState: make(map[int]bool)}
 	call := &toolCallSegment{tool: "bash", callID: "call-normal"}
 	b.segments = []contentSegment{{kind: segmentToolCall, toolData: call}}
-	b.appendApprovalRequestedEvent(output.Event{Payload: output.ApprovalEvent{Tool: "bash", CallID: "call-normal", RequestID: "approval-normal"}})
+	b.appendApprovalRequestedEvent(evt.Event{Payload: evt.ApprovalEvent{Tool: "bash", CallID: "call-normal", RequestID: "approval-normal"}})
 	if got, want := call.identity, "approval-normal"; got != want {
 		t.Fatalf("tool call identity = %q, want %q", got, want)
 	}
 
 	b.segments = nil
-	b.appendApprovalRequestedEvent(output.Event{Payload: output.ApprovalEvent{Tool: "bash", CallID: "call-fallback", RequestID: "approval-fallback"}})
+	b.appendApprovalRequestedEvent(evt.Event{Payload: evt.ApprovalEvent{Tool: "bash", CallID: "call-fallback", RequestID: "approval-fallback"}})
 	if got, want := b.segments[0].approvalData.identity, "approval-fallback"; got != want {
 		t.Fatalf("fallback identity = %q, want %q", got, want)
 	}
@@ -139,16 +139,16 @@ func TestApprovalFallbackDecisionCorrelatesByCallID(t *testing.T) {
 	t.Parallel()
 	b := &contentBuffer{collapseState: make(map[int]bool)}
 	for _, callID := range []string{"call-A", "call-B"} {
-		b.appendApprovalRequestedEvent(output.Event{Payload: output.ApprovalEvent{
+		b.appendApprovalRequestedEvent(evt.Event{Payload: evt.ApprovalEvent{
 			Tool:      "bash",
 			CallID:    callID,
 			RequestID: callID,
 		}})
 	}
 
-	b.appendApprovalDecisionEvent(output.Event{
-		Type:    output.EventTypeApprovalAccepted,
-		Payload: output.ApprovalEvent{CallID: "call-B", RequestID: "call-B"},
+	b.appendApprovalDecisionEvent(evt.Event{
+		Type:    evt.EventTypeApprovalAccepted,
+		Payload: evt.ApprovalEvent{CallID: "call-B", RequestID: "call-B"},
 	})
 
 	first := b.segments[0].approvalData
@@ -241,7 +241,7 @@ func TestCompactionBannerElapsedMeasuresFromFirstEventEvenWithInterleaved(t *tes
 
 	// First compacting event at time=1000
 	timeIdx = 0
-	b.handleCompactionDiagnostics(output.ContextCompactionEvent{
+	b.handleCompactionDiagnostics(evt.ContextCompactionEvent{
 		Severity:        "compacting",
 		CompactionCount: 1,
 	})
@@ -266,7 +266,7 @@ func TestCompactionBannerElapsedMeasuresFromFirstEventEvenWithInterleaved(t *tes
 
 	// Second compacting event at time=3000
 	timeIdx = 1
-	b.handleCompactionDiagnostics(output.ContextCompactionEvent{
+	b.handleCompactionDiagnostics(evt.ContextCompactionEvent{
 		Severity:        "compacting",
 		CompactionCount: 2,
 	})
@@ -297,7 +297,7 @@ func TestCompactionBannerElapsedMeasuresFromFirstEventEvenWithInterleaved(t *tes
 
 	// Completion event at time=5000
 	timeIdx = 2
-	b.handleCompactionDiagnostics(output.ContextCompactionEvent{
+	b.handleCompactionDiagnostics(evt.ContextCompactionEvent{
 		Severity:           "compact",
 		SummarizedMessages: 10,
 		CompactionCount:    2,
@@ -341,7 +341,7 @@ func TestCompactionBannerFallbackFields(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name       string
-		payload    output.ContextCompactionEvent
+		payload    evt.ContextCompactionEvent
 		wantModel  string
 		wantAlias  string
 		wantStatus string
@@ -350,66 +350,66 @@ func TestCompactionBannerFallbackFields(t *testing.T) {
 	}{
 		{
 			name: "used with alias",
-			payload: output.ContextCompactionEvent{
+			payload: evt.ContextCompactionEvent{
 				Severity:             "ok",
 				SummaryTitle:         "ctx",
 				CompactionCount:      1,
 				CompactionModel:      "anthropic/claude-haiku-5-5",
 				CompactionModelAlias: "haiku",
-				FallbackStatus:       output.CompactionFallbackUsed,
+				FallbackStatus:       evt.CompactionFallbackUsed,
 				FallbackReason:       "primary over budget",
 			},
 			wantModel:  "anthropic/claude-haiku-5-5",
 			wantAlias:  "haiku",
-			wantStatus: output.CompactionFallbackUsed,
+			wantStatus: evt.CompactionFallbackUsed,
 			wantReason: "primary over budget",
 			wantHeader: "haiku",
 		},
 		{
 			name: "used without alias",
-			payload: output.ContextCompactionEvent{
+			payload: evt.ContextCompactionEvent{
 				Severity:        "ok",
 				SummaryTitle:    "ctx",
 				CompactionCount: 1,
 				CompactionModel: "claude-haiku-5-5",
-				FallbackStatus:  output.CompactionFallbackUsed,
+				FallbackStatus:  evt.CompactionFallbackUsed,
 				FallbackReason:  "cache expired",
 			},
 			wantModel:  "claude-haiku-5-5",
-			wantStatus: output.CompactionFallbackUsed,
+			wantStatus: evt.CompactionFallbackUsed,
 			wantReason: "cache expired",
 			wantHeader: "claude-haiku-5-5",
 		},
 		{
 			name: "skipped",
-			payload: output.ContextCompactionEvent{
+			payload: evt.ContextCompactionEvent{
 				Severity:        "ok",
 				SummaryTitle:    "ctx",
 				CompactionCount: 1,
 				CompactionModel: "claude-haiku-5-5",
-				FallbackStatus:  output.CompactionFallbackSkipped,
+				FallbackStatus:  evt.CompactionFallbackSkipped,
 				FallbackReason:  "no fallback configured",
 			},
 			wantModel:  "claude-haiku-5-5",
-			wantStatus: output.CompactionFallbackSkipped,
+			wantStatus: evt.CompactionFallbackSkipped,
 			wantReason: "no fallback configured",
 			wantHeader: "fallback skipped · claude-haiku-5-5",
 		},
 		{
 			name: "skipped severity",
-			payload: output.ContextCompactionEvent{
+			payload: evt.ContextCompactionEvent{
 				Severity:        "skipped",
 				CompactionCount: 1,
-				FallbackStatus:  output.CompactionFallbackSkipped,
+				FallbackStatus:  evt.CompactionFallbackSkipped,
 				FallbackReason:  "fallback failed: boom",
 			},
-			wantStatus: output.CompactionFallbackSkipped,
+			wantStatus: evt.CompactionFallbackSkipped,
 			wantReason: "fallback failed: boom",
 			wantHeader: "fallback skipped",
 		},
 		{
 			name: "absent",
-			payload: output.ContextCompactionEvent{
+			payload: evt.ContextCompactionEvent{
 				Severity:        "ok",
 				SummaryTitle:    "ctx",
 				CompactionCount: 1,
@@ -461,22 +461,22 @@ func TestScopedSubAgentCompactionDoesNotAlterOrchestratorFallback(t *testing.T) 
 		collapseState: make(map[int]bool),
 		styles:        testStyles(theme.AccentAmber),
 	}
-	b.handleCompactionDiagnostics(output.ContextCompactionEvent{
+	b.handleCompactionDiagnostics(evt.ContextCompactionEvent{
 		Severity:        "ok",
 		SummaryTitle:    "ctx",
 		CompactionCount: 1,
 		CompactionModel: "claude-haiku-5-5",
-		FallbackStatus:  output.CompactionFallbackUsed,
+		FallbackStatus:  evt.CompactionFallbackUsed,
 		FallbackReason:  "primary over budget",
 	})
-	b.AppendEvent(output.NewDelegationStartedEvent(agentOcc("child-1"), "inspect docs", "", ""))
-	b.AppendEvent(output.WithAgentScope(output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
+	b.AppendEvent(evt.NewDelegationStartedEvent(agentOcc("child-1"), "inspect docs", "", ""))
+	b.AppendEvent(evt.WithAgentScope(evt.NewContextDiagnosticsEvent(evt.ContextDiagnosticsEvent{
 		Kind:            "compaction",
 		Severity:        "info",
 		CompactionCount: 1,
 		SummaryTitle:    "child summary",
 		CompactionModel: "child-model",
-		FallbackStatus:  output.CompactionFallbackSkipped,
+		FallbackStatus:  evt.CompactionFallbackSkipped,
 		FallbackReason:  "child reason",
 	}), "child-1"))
 
@@ -495,7 +495,7 @@ func TestScopedSubAgentCompactionDoesNotAlterOrchestratorFallback(t *testing.T) 
 	if want := "claude-haiku-5-5"; model != want {
 		t.Errorf("orchestrator compactionModel = %q, want %q", model, want)
 	}
-	if want := output.CompactionFallbackUsed; status != want {
+	if want := evt.CompactionFallbackUsed; status != want {
 		t.Errorf("orchestrator fallbackStatus = %q, want %q", status, want)
 	}
 }
@@ -505,19 +505,19 @@ func TestScopedSubAgentCompactionDoesNotAlterOrchestratorFallback(t *testing.T) 
 // orchestrator banner exactly as it was, and must not create one.
 func TestUnboundScopedCompactionDoesNotAlterOrchestratorBanner(t *testing.T) {
 	t.Parallel()
-	events := []output.Event{
-		output.WithAgentScope(output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
+	events := []evt.Event{evt.
+		WithAgentScope(evt.NewContextDiagnosticsEvent(evt.ContextDiagnosticsEvent{
 			Kind:            "compaction",
 			Severity:        "compacting",
 			CompactionCount: 2,
-		}), "ghost-child"),
-		output.WithAgentScope(output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
+		}), "ghost-child"), evt.
+		WithAgentScope(evt.NewContextDiagnosticsEvent(evt.ContextDiagnosticsEvent{
 			Kind:            "compaction",
 			Severity:        "info",
 			CompactionCount: 2,
 			SummaryTitle:    "child summary",
 			CompactionModel: "child-model",
-			FallbackStatus:  output.CompactionFallbackSkipped,
+			FallbackStatus:  evt.CompactionFallbackSkipped,
 			FallbackReason:  "child reason",
 		}), "ghost-child"),
 	}
@@ -535,7 +535,7 @@ func TestUnboundScopedCompactionDoesNotAlterOrchestratorBanner(t *testing.T) {
 				compactionCount:      1,
 				compactionModel:      "anthropic/claude-haiku-5-5",
 				compactionModelAlias: "haiku",
-				fallbackStatus:       output.CompactionFallbackUsed,
+				fallbackStatus:       evt.CompactionFallbackUsed,
 				fallbackReason:       "primary over budget",
 			},
 		},
@@ -590,12 +590,12 @@ func TestUnboundScopedCompactionDoesNotAlterOrchestratorBanner(t *testing.T) {
 func TestCompactionCompactingEventShowsFallbackModel(t *testing.T) {
 	t.Parallel()
 	b := newTestBuffer(t)
-	b.handleCompactionDiagnostics(output.ContextCompactionEvent{
+	b.handleCompactionDiagnostics(evt.ContextCompactionEvent{
 		Severity:             "compacting",
 		CompactionCount:      2,
 		CompactionModel:      "anthropic/claude-haiku-5-5",
 		CompactionModelAlias: "haiku",
-		FallbackStatus:       output.CompactionFallbackUsed,
+		FallbackStatus:       evt.CompactionFallbackUsed,
 		FallbackReason:       "primary over budget",
 	})
 
@@ -631,18 +631,18 @@ func TestCompactionCompactingEventShowsFallbackModel(t *testing.T) {
 	// Pin the clock so the started elapsed text is fixed at 0ms.
 	started := time.Unix(1_800_000_000, 0)
 	skipped.clock = func() time.Time { return started }
-	skipped.handleCompactionDiagnostics(output.ContextCompactionEvent{Severity: "compacting", CompactionCount: 2})
+	skipped.handleCompactionDiagnostics(evt.ContextCompactionEvent{Severity: "compacting", CompactionCount: 2})
 	// Fields collapses the padding that separates the left and right header groups.
 	const wantStarted = "▸ compaction summarizing context 0ms · #2 ⠋"
 	if header := strings.Join(strings.Fields(skippedHeader()), " "); header != wantStarted {
 		t.Errorf("started header = %q, want %q", header, wantStarted)
 	}
-	skipped.handleCompactionDiagnostics(output.ContextCompactionEvent{
+	skipped.handleCompactionDiagnostics(evt.ContextCompactionEvent{
 		Severity:             "ok",
 		CompactionCount:      2,
 		CompactionModel:      "anthropic/claude-sonnet-5",
 		CompactionModelAlias: "sonnet",
-		FallbackStatus:       output.CompactionFallbackSkipped,
+		FallbackStatus:       evt.CompactionFallbackSkipped,
 		FallbackReason:       "fallback does not fit",
 	})
 	if header := skippedHeader(); strings.Contains(header, "haiku") || !strings.Contains(header, "fallback skipped · sonnet") {
@@ -655,13 +655,13 @@ func TestCompactionCompactingEventShowsFallbackModel(t *testing.T) {
 func TestCompactionActiveEventsDoNotDuplicateStatusFragment(t *testing.T) {
 	t.Parallel()
 	m := newModel(Config{Model: "test-model", ModelContexts: map[string]int{"test-model": 100000}}, nil)
-	m.applyCompactionEvent(output.ContextCompactionEvent{Severity: "compacting", CompactionCount: 1})
-	m.applyCompactionEvent(output.ContextCompactionEvent{
+	m.applyCompactionEvent(evt.ContextCompactionEvent{Severity: "compacting", CompactionCount: 1})
+	m.applyCompactionEvent(evt.ContextCompactionEvent{
 		Severity:             "compacting",
 		CompactionCount:      1,
 		CompactionModel:      "anthropic/claude-haiku-5-5",
 		CompactionModelAlias: "haiku",
-		FallbackStatus:       output.CompactionFallbackUsed,
+		FallbackStatus:       evt.CompactionFallbackUsed,
 		FallbackReason:       "primary over budget",
 	})
 
@@ -754,8 +754,8 @@ func TestApprovalQueueDepthDistinguishesCoordinatedEmptyHead(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			buffer := &contentBuffer{collapseState: make(map[int]bool), styles: testStyles("#e8814b")}
-			buffer.appendApprovalRequestedEvent(output.NewApprovalRequestedEvent(output.ApprovalEventParams{Tool: "write", RequestID: "approval-first", Mode: "prompt", Kind: "path"}))
-			buffer.appendApprovalRequestedEvent(output.NewApprovalRequestedEvent(output.ApprovalEventParams{Tool: "write", RequestID: "approval-second", Mode: "prompt", Kind: "path"}))
+			buffer.appendApprovalRequestedEvent(evt.NewApprovalRequestedEvent(evt.ApprovalEventParams{Tool: "write", RequestID: "approval-first", Mode: "prompt", Kind: "path"}))
+			buffer.appendApprovalRequestedEvent(evt.NewApprovalRequestedEvent(evt.ApprovalEventParams{Tool: "write", RequestID: "approval-second", Mode: "prompt", Kind: "path"}))
 
 			buffer.approvalCoordinated = tc.coordinated
 			buffer.approvalHead = tc.head

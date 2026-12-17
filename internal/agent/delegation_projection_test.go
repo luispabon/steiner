@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/luispabon/steiner/internal/config"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/tool"
@@ -42,8 +42,8 @@ func TestExecutorAdmissionErrorPreservesActualProviderProjection(t *testing.T) {
 	if err == nil {
 		t.Fatal("Execute() error = nil")
 	}
-	var events []output.Event
-	p := newTurnProgressor(RunRequest{ParallelClassOf: delegateClassifier, Events: output.SinkFunc(func(event output.Event) { events = append(events, event) })}, prompt.AssemblyOptions{}, nil)
+	var events []evt.Event
+	p := newTurnProgressor(RunRequest{ParallelClassOf: delegateClassifier, Events: evt.SinkFunc(func(event evt.Event) { events = append(events, event) })}, prompt.AssemblyOptions{}, nil)
 	message := p.buildToolMessage(1, provider.ToolCall{ID: "call", Name: "delegate"}, nil, err, nil)
 	if message.Content != `{"output":"","status":"failed","reason":"child setup failed"}` {
 		t.Fatalf("provider content = %s", message.Content)
@@ -53,8 +53,8 @@ func TestExecutorAdmissionErrorPreservesActualProviderProjection(t *testing.T) {
 	}
 	found := false
 	for _, event := range events {
-		if event.Type == output.EventTypeToolCallFinished {
-			finished := event.Payload.(output.ToolCallFinishedEvent)
+		if event.Type == evt.EventTypeToolCallFinished {
+			finished := event.Payload.(evt.ToolCallFinishedEvent)
 			if finished.DelegationAdmission == nil || finished.DelegationAdmission.Status != tool.DelegationAdmissionRejected {
 				t.Fatalf("finished admission = %#v", finished.DelegationAdmission)
 			}
@@ -74,20 +74,20 @@ func TestAcceptedAdmissionSurvivesExecutorErrorIntoMessageAndEvent(t *testing.T)
 	if err == nil {
 		t.Fatal("Execute() error = nil")
 	}
-	var events []output.Event
-	p := newTurnProgressor(RunRequest{ParallelClassOf: delegateClassifier, Events: output.SinkFunc(func(event output.Event) { events = append(events, event) })}, prompt.AssemblyOptions{}, nil)
+	var events []evt.Event
+	p := newTurnProgressor(RunRequest{ParallelClassOf: delegateClassifier, Events: evt.SinkFunc(func(event evt.Event) { events = append(events, event) })}, prompt.AssemblyOptions{}, nil)
 	message := p.buildToolMessage(1, provider.ToolCall{ID: "call", Name: "delegate"}, result, err, nil)
 	if message.DelegationAdmission == nil || message.DelegationAdmission.Status != tool.DelegationAdmissionAccepted {
 		t.Fatalf("message admission = %#v", message.DelegationAdmission)
 	}
 	for _, event := range events {
-		if event.Type == output.EventTypeDelegationAccepted {
+		if event.Type == evt.EventTypeDelegationAccepted {
 			t.Fatalf("agent loop emitted %s; the supervisor is its sole producer", event.Type)
 		}
 	}
 	for _, event := range events {
-		if event.Type == output.EventTypeToolCallFinished {
-			finished := event.Payload.(output.ToolCallFinishedEvent)
+		if event.Type == evt.EventTypeToolCallFinished {
+			finished := event.Payload.(evt.ToolCallFinishedEvent)
 			if finished.DelegationAdmission == nil || finished.DelegationAdmission.AgentID != "agent" {
 				t.Fatalf("finished admission = %#v", finished.DelegationAdmission)
 			}

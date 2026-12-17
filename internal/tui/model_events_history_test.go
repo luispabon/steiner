@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 // TestApplyEventHistoryLoadedDoesNotMutatePayload proves the TUI copies the
@@ -16,7 +16,7 @@ func TestApplyEventHistoryLoadedDoesNotMutatePayload(t *testing.T) {
 	m := newModel(Config{}, nil)
 
 	original := []string{"one", "two", "three"}
-	event := output.NewHistoryLoadedEvent(original)
+	event := evt.NewHistoryLoadedEvent(original)
 	_ = m.applyEvent(event)
 
 	want := []string{"three", "two", "one"}
@@ -30,7 +30,7 @@ func TestApplyEventHistoryLoadedDoesNotMutatePayload(t *testing.T) {
 		t.Fatalf("caller slice mutated = %v, want [one two three]", original)
 	}
 
-	payload := event.Payload.(output.HistoryLoadedEvent)
+	payload := event.Payload.(evt.HistoryLoadedEvent)
 	if !reflect.DeepEqual(payload.Prompts, []string{"one", "two", "three"}) {
 		t.Fatalf("event payload mutated = %v", payload.Prompts)
 	}
@@ -59,7 +59,7 @@ func TestApplyEventHistoryLoadedEmptyPayloadKeepsHistory(t *testing.T) {
 			m.fileHistory = []string{"previous"}
 			m.fileHistoryIdx = 1
 
-			_ = m.applyEvent(output.NewHistoryLoadedEvent(tc.prompts))
+			_ = m.applyEvent(evt.NewHistoryLoadedEvent(tc.prompts))
 
 			if !reflect.DeepEqual(m.fileHistory, []string{"previous"}) {
 				t.Fatalf("fileHistory = %v, want [previous]", m.fileHistory)

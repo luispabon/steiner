@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"github.com/luispabon/steiner/internal/agent"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/tool"
 )
@@ -41,23 +41,23 @@ func truncateTaskPreview(s string, max int) string {
 	return string(runes[:max-3]) + "..."
 }
 
-func emitDelegateStarted(events output.EventSink, spec Spec, modelAlias string, agentType AgentType) {
+func emitDelegateStarted(events evt.EventSink, spec Spec, modelAlias string, agentType AgentType) {
 	if events == nil {
 		return
 	}
-	event := output.NewDelegationStartedEvent(specOccurrence(spec), truncateTaskPreview(spec.Task, 120), modelAlias, string(agentType))
-	event = output.WithAgentScope(event, spec.AgentID)
-	event = output.WithAgentTypeScope(event, string(agentType))
+	event := evt.NewDelegationStartedEvent(specOccurrence(spec), truncateTaskPreview(spec.Task, 120), modelAlias, string(agentType))
+	event = evt.WithAgentScope(event, spec.AgentID)
+	event = evt.WithAgentTypeScope(event, string(agentType))
 	events.Emit(event)
 }
 
-func emitDelegateStopped(events output.EventSink, spec Spec, agentType AgentType) {
+func emitDelegateStopped(events evt.EventSink, spec Spec, agentType AgentType) {
 	if events == nil {
 		return
 	}
-	event := output.NewStopReasonEvent(0, "cancelled", nil)
-	event = output.WithAgentScope(event, spec.AgentID)
-	event = output.WithAgentTypeScope(event, string(agentType))
+	event := evt.NewStopReasonEvent(0, "cancelled", nil)
+	event = evt.WithAgentScope(event, spec.AgentID)
+	event = evt.WithAgentTypeScope(event, string(agentType))
 	events.Emit(event)
 }
 
@@ -65,34 +65,34 @@ func emitDelegateStopped(events output.EventSink, spec Spec, agentType AgentType
 // cancelled before dispatch. That path never reaches SpawnDelegate, so without
 // this event roster consumers keep the occurrence running. The child never ran,
 // so usage counts stay zero.
-func emitDelegateCancelled(events output.EventSink, spec Spec, agentType AgentType) {
+func emitDelegateCancelled(events evt.EventSink, spec Spec, agentType AgentType) {
 	if events == nil {
 		return
 	}
-	event := output.NewDelegationCompleteEvent(output.DelegationCompleteParams{
+	event := evt.NewDelegationCompleteEvent(evt.DelegationCompleteParams{
 		DelegationOccurrence: specOccurrence(spec),
 		AgentType:            string(agentType),
 		Status:               string(StatusCancelled),
 	})
-	event = output.WithAgentScope(event, spec.AgentID)
-	event = output.WithAgentTypeScope(event, string(agentType))
+	event = evt.WithAgentScope(event, spec.AgentID)
+	event = evt.WithAgentTypeScope(event, string(agentType))
 	events.Emit(event)
 }
 
-func emitDelegateFailed(events output.EventSink, spec Spec, agentType AgentType, errMsg string) {
+func emitDelegateFailed(events evt.EventSink, spec Spec, agentType AgentType, errMsg string) {
 	if events == nil {
 		return
 	}
 	// Setup-failure sites call this before the child ever ran, so advisor usage
 	// is always zero here; post-run failures set advisor fields directly (see
 	// SpawnDelegate).
-	event := output.NewDelegationFailedEvent(output.DelegationFailedParams{
+	event := evt.NewDelegationFailedEvent(evt.DelegationFailedParams{
 		DelegationOccurrence: specOccurrence(spec),
 		TaskPreview:          truncateTaskPreview(spec.Task, 120),
 		Error:                errMsg,
 	})
-	event = output.WithAgentScope(event, spec.AgentID)
-	event = output.WithAgentTypeScope(event, string(agentType))
+	event = evt.WithAgentScope(event, spec.AgentID)
+	event = evt.WithAgentTypeScope(event, string(agentType))
 	events.Emit(event)
 }
 
@@ -124,7 +124,7 @@ func cancelledBeforeDispatchResult(agentID string) tool.ExecutionResult {
 }
 
 // SpawnDelegate executes a child agent with the given specification and runner.
-func SpawnDelegate(ctx context.Context, spec Spec, req agent.RunRequest, runner AgentRunner, events output.EventSink, logger *TraceLogger, opts ...spawnOption) (tool.ExecutionResult, agent.RunState, TokenUsage, error) {
+func SpawnDelegate(ctx context.Context, spec Spec, req agent.RunRequest, runner AgentRunner, events evt.EventSink, logger *TraceLogger, opts ...spawnOption) (tool.ExecutionResult, agent.RunState, TokenUsage, error) {
 	var o spawnOptions
 	for _, opt := range opts {
 		opt(&o)
@@ -186,7 +186,7 @@ func SpawnDelegate(ctx context.Context, spec Spec, req agent.RunRequest, runner 
 	}
 	result.Output = appendAdvisorSummaryLine(result.Output, result.AdvisorUses, result.AdvisorDenied)
 	if events != nil {
-		events.Emit(output.NewDelegationCompleteEvent(output.DelegationCompleteParams{
+		events.Emit(evt.NewDelegationCompleteEvent(evt.DelegationCompleteParams{
 			DelegationOccurrence:     specOccurrence(spec),
 			Status:                   string(result.Status),
 			TurnCount:                result.TurnCount,
@@ -248,11 +248,11 @@ func applyRemediationResult(
 	return state, runUsage, result
 }
 
-func finalizeDelegateFailure(spec Spec, state agent.RunState, runUsage TokenUsage, err, childCtxErr error, events output.EventSink, tc *traceCollector, logger *TraceLogger) tool.ExecutionResult {
+func finalizeDelegateFailure(spec Spec, state agent.RunState, runUsage TokenUsage, err, childCtxErr error, events evt.EventSink, tc *traceCollector, logger *TraceLogger) tool.ExecutionResult {
 	result := failedDelegateExecution(spec, state, runUsage, err, childCtxErr, tc, logger)
 	if events != nil {
 		budget, uses, denied := advisorFieldsOf(result)
-		events.Emit(output.NewDelegationFailedEvent(output.DelegationFailedParams{
+		events.Emit(evt.NewDelegationFailedEvent(evt.DelegationFailedParams{
 			DelegationOccurrence: specOccurrence(spec),
 			TaskPreview:          truncateTaskPreview(spec.Task, 120),
 			Error:                err.Error(),

@@ -6,7 +6,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/quota"
 )
 
@@ -17,16 +17,16 @@ func TestApplyEventSharedTail(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
 		name         string
-		event        output.Event
+		event        evt.Event
 		wantSeqDelta int
 		wantCmd      bool
 	}{
-		{name: "history loaded returns early", event: output.NewHistoryLoadedEvent([]string{"first"})},
-		{name: "workflow handoff request returns early", event: output.NewWorkflowHandoffRequestedEvent("build", "build", "", "")},
-		{name: "phase transition returns early", event: output.NewPhaseTransitionEvent(output.PhaseTransitionEventParams{
+		{name: "history loaded returns early", event: evt.NewHistoryLoadedEvent([]string{"first"})},
+		{name: "workflow handoff request returns early", event: evt.NewWorkflowHandoffRequestedEvent("build", "build", "", "")},
+		{name: "phase transition returns early", event: evt.NewPhaseTransitionEvent(evt.PhaseTransitionEventParams{
 			RunID: "run-1", From: "plan", To: "build", Status: "completed",
 		})},
-		{name: "ordinary event runs shared tail", event: output.NewSandboxStatusEvent("active", ""), wantSeqDelta: 1, wantCmd: true},
+		{name: "ordinary event runs shared tail", event: evt.NewSandboxStatusEvent("active", ""), wantSeqDelta: 1, wantCmd: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -52,7 +52,7 @@ func TestApplyEventSubAgentPath(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
 		name         string
-		event        output.Event
+		event        evt.Event
 		wantSeqDelta int
 		wantCmd      bool
 		wantDirty    bool
@@ -60,7 +60,7 @@ func TestApplyEventSubAgentPath(t *testing.T) {
 	}{
 		{
 			name:         "worktree disposal returns its own batch",
-			event:        output.WithAgentScope(output.NewDelegationWorktreeDisposalEvent("child-1", true, ""), "child-1"),
+			event:        evt.WithAgentScope(evt.NewDelegationWorktreeDisposalEvent("child-1", true, ""), "child-1"),
 			wantSeqDelta: 1,
 			wantCmd:      true,
 			wantDirty:    true,
@@ -68,14 +68,14 @@ func TestApplyEventSubAgentPath(t *testing.T) {
 		},
 		{
 			name:         "sub-agent sandbox status shares debounce tail",
-			event:        output.WithAgentScope(output.NewSandboxStatusEvent("active", ""), "child-1"),
+			event:        evt.WithAgentScope(evt.NewSandboxStatusEvent("active", ""), "child-1"),
 			wantSeqDelta: 1,
 			wantCmd:      true,
 			wantDirty:    true,
 		},
 		{
 			name:  "sub-agent assistant chunk skips debounce",
-			event: output.WithAgentScope(output.NewAssistantChunkEventWithSource(1, "hi", output.ChunkSourceAssistant), "child-1"),
+			event: evt.WithAgentScope(evt.NewAssistantChunkEventWithSource(1, "hi", evt.ChunkSourceAssistant), "child-1"),
 		},
 	}
 	for _, tc := range cases {
@@ -129,7 +129,7 @@ func TestApplyEventRunFinishedBatchesUsageRefresh(t *testing.T) {
 				m.usageOverlay.quota = quota.NewService(quota.ServiceOptions{})
 				m.usageOverlay.refreshInterval = time.Minute
 			}
-			cmd := m.applyEvent(output.NewRunFinishedEvent(1, "completed", "", "", nil))
+			cmd := m.applyEvent(evt.NewRunFinishedEvent(1, "completed", "", "", nil))
 			if cmd == nil {
 				t.Fatal("RunFinished returned nil cmd")
 			}

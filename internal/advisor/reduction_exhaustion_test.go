@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/luispabon/steiner/internal/agent"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/tool/builtin"
 )
@@ -103,7 +103,7 @@ func newProbeHandler(t *testing.T, deps HandlerDeps, cfg Config, shared *SharedS
 func probeReductionStrategy(t *testing.T, sink *toolSink) (string, int) {
 	t.Helper()
 	for i := len(sink.events) - 1; i >= 0; i-- {
-		complete, ok := sink.events[i].Payload.(output.AdvisorCompleteEvent)
+		complete, ok := sink.events[i].Payload.(evt.AdvisorCompleteEvent)
 		if !ok {
 			continue
 		}

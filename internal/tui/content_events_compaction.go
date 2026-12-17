@@ -3,10 +3,10 @@ package tui
 import (
 	"fmt"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
-func (b *contentBuffer) handleCompactionDiagnostics(payload output.ContextCompactionEvent) {
+func (b *contentBuffer) handleCompactionDiagnostics(payload evt.ContextCompactionEvent) {
 	if payload.Severity == "compacting" {
 		b.upsertCompactionBanner(compactionBannerData{
 			label:                "Compacting",

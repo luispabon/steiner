@@ -6,19 +6,19 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/provider"
 )
 
 // compactionEventPayloads returns the compaction diagnostics in events, in order.
-func compactionEventPayloads(t *testing.T, events []output.Event) []output.ContextCompactionEvent {
+func compactionEventPayloads(t *testing.T, events []evt.Event) []evt.ContextCompactionEvent {
 	t.Helper()
-	var payloads []output.ContextCompactionEvent
+	var payloads []evt.ContextCompactionEvent
 	for _, event := range events {
-		if event.Type != output.EventTypeContextDiagnostics || output.ContextDiagnosticKind(event.Payload) != "compaction" {
+		if event.Type != evt.EventTypeContextDiagnostics || evt.ContextDiagnosticKind(event.Payload) != "compaction" {
 			continue
 		}
-		payload, ok := output.AsContextCompactionEvent(event.Payload)
+		payload, ok := evt.AsContextCompactionEvent(event.Payload)
 		if !ok {
 			t.Fatalf("diagnostic payload type = %T, want output.ContextCompactionEvent", event.Payload)
 		}
@@ -178,8 +178,8 @@ func TestTwoStageSummarizeCompactionEmitsSelectionOnce(t *testing.T) {
 	if payload.CompactionModel != fallbackOperationTargetRef {
 		t.Errorf("CompactionModel = %q, want %q", payload.CompactionModel, fallbackOperationTargetRef)
 	}
-	if payload.FallbackStatus != output.CompactionFallbackUsed {
-		t.Errorf("FallbackStatus = %q, want %q", payload.FallbackStatus, output.CompactionFallbackUsed)
+	if payload.FallbackStatus != evt.CompactionFallbackUsed {
+		t.Errorf("FallbackStatus = %q, want %q", payload.FallbackStatus, evt.CompactionFallbackUsed)
 	}
 	if payload.FallbackReason != "no recent request" {
 		t.Errorf("FallbackReason = %q, want %q", payload.FallbackReason, "no recent request")

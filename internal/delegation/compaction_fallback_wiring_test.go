@@ -10,7 +10,7 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/tool"
 )
@@ -278,7 +278,7 @@ func compactionWiringRegistryDeps(t *testing.T, cfg config.Config, builds *atomi
 		BaseRegistry:  tool.NewRegistry(),
 		SubAgentCfg:   config.SubAgentConfig{Enabled: true, MaxFollowUps: 1},
 		Provider:      childProvider,
-		Events:        output.NoopSink{},
+		Events:        evt.NoopSink{},
 		WorkDir:       t.TempDir(),
 		HomeDir:       t.TempDir(),
 		SessionID:     "parent-session",

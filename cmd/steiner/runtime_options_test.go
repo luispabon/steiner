@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/luispabon/steiner/internal/config"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/tool"
@@ -75,7 +76,7 @@ func TestBuildRuntimeFromOptionsConfigTrustOverride(t *testing.T) {
 			ProjectRoot:           projectRoot,
 			WorkDir:               projectRoot,
 			ConfigTrust:           &trust,
-			Events:                output.NoopSink{},
+			Events:                evt.NoopSink{},
 			ConfigureGlobalLogger: false,
 		})
 		if err != nil {
@@ -101,7 +102,7 @@ func TestBuildRuntimeFromOptionsConfigTrustOverride(t *testing.T) {
 			ProjectRoot:           projectRoot,
 			WorkDir:               projectRoot,
 			ConfigTrust:           &trust,
-			Events:                output.NoopSink{},
+			Events:                evt.NoopSink{},
 			ConfigureGlobalLogger: false,
 		})
 		if err != nil {
@@ -120,7 +121,7 @@ func TestBuildRuntimeFromOptionsConfigTrustOverride(t *testing.T) {
 			ProjectRoot:           projectRoot,
 			WorkDir:               projectRoot,
 			ConfigTrust:           &trust,
-			Events:                output.NoopSink{},
+			Events:                evt.NoopSink{},
 			ConfigureGlobalLogger: false,
 		})
 		if !errors.Is(err, config.ErrProjectUntrusted) {
@@ -224,7 +225,7 @@ func TestBuildRuntimeFromOptionsMergesExtraMCPServers(t *testing.T) {
 		ConfigTrust:           &trust,
 		ExtraMCPServers:       extra,
 		MCPNoticeWriter:       &notice,
-		Events:                output.NoopSink{},
+		Events:                evt.NoopSink{},
 		ConfigureGlobalLogger: false,
 	})
 	if err != nil {
@@ -274,8 +275,8 @@ func TestBuildRuntimeFromOptionsEventsAndLoggerOwnership(t *testing.T) {
 		prepareRuntimeOptionsIsolation(t)
 		projectRoot := t.TempDir()
 		cmd, stdout, _ := newRuntimeOptionsCommand(t)
-		var captured []output.Event
-		base := output.SinkFunc(func(event output.Event) { captured = append(captured, event) })
+		var captured []evt.Event
+		base := evt.SinkFunc(func(event evt.Event) { captured = append(captured, event) })
 		trust := config.ProjectTrustIgnore
 		rt, err := buildRuntimeFromOptions(context.Background(), cmd, &cliFlags{exec: true}, runtimeOptions{
 			ProjectRoot:           projectRoot,
@@ -290,8 +291,8 @@ func TestBuildRuntimeFromOptionsEventsAndLoggerOwnership(t *testing.T) {
 		defer closeRuntime(&rt)
 
 		captured = nil
-		rt.events.Emit(output.NewUserInputEvent("hello", "test", nil))
-		if len(captured) != 1 || captured[0].Type != output.EventTypeUserInput {
+		rt.events.Emit(evt.NewUserInputEvent("hello", "test", nil))
+		if len(captured) != 1 || captured[0].Type != evt.EventTypeUserInput {
 			t.Fatalf("captured events = %#v, want one user_input event", captured)
 		}
 		if stdout.Len() != 0 {
@@ -311,7 +312,7 @@ func TestBuildRuntimeFromOptionsEventsAndLoggerOwnership(t *testing.T) {
 			ProjectRoot:           projectRoot,
 			WorkDir:               projectRoot,
 			ConfigTrust:           &trust,
-			Events:                output.NoopSink{},
+			Events:                evt.NoopSink{},
 			ConfigureGlobalLogger: false,
 		})
 		if err != nil {
@@ -338,7 +339,7 @@ func TestBuildRuntimeFromOptionsEventsAndLoggerOwnership(t *testing.T) {
 			ProjectRoot:           projectRoot,
 			WorkDir:               projectRoot,
 			ConfigTrust:           &trust,
-			Events:                output.NoopSink{},
+			Events:                evt.NoopSink{},
 			ConfigureGlobalLogger: true,
 		})
 		if err != nil {
@@ -364,7 +365,7 @@ func TestBuildRuntimeFromOptionsAppliesRootsAndToolEnvOptions(t *testing.T) {
 		ProjectRoot:           projectRoot,
 		WorkDir:               projectRoot,
 		ExtraRoots:            []string{extraRoot},
-		Events:                output.NoopSink{},
+		Events:                evt.NoopSink{},
 		ConfigureGlobalLogger: false,
 		ThreadID:              "thread-1",
 		ResumeSessionID:       "resume-1",

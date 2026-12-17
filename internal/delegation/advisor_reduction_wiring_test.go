@@ -9,7 +9,7 @@ import (
 	"github.com/luispabon/steiner/internal/advisor"
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/tool"
 	"github.com/luispabon/steiner/internal/tool/builtin"
@@ -38,7 +38,7 @@ func TestBuildAdvisorToolsPassesReductionTrigger(t *testing.T) {
 		AdvisorCfg:      config.AdvisorConfig{Enabled: true, MaxUsesPerRun: 1, ContextReductionThresholdTokens: 50},
 		Provider:        prov,
 		ProviderFactory: func(provider.ResolvedModel, string) (provider.Provider, error) { return prov, nil },
-		Events:          output.NoopSink{}, WorkDir: "/tmp/work",
+		Events:          evt.NoopSink{}, WorkDir: "/tmp/work",
 		ResolvedModel: provider.ResolvedModel{ProviderAlias: "testprov", EffectiveProviderType: config.ProviderTypeOpenAICompat},
 		Config:        cfg, ResolveModel: resolveModelFunc(cfg),
 	})
@@ -100,7 +100,7 @@ func TestAdvisorReductionProtectsDelegationToolNames(t *testing.T) {
 				AdvisorCfg:      config.AdvisorConfig{Enabled: true, MaxUsesPerRun: 1, ContextReductionThresholdTokens: 50},
 				Provider:        prov,
 				ProviderFactory: func(provider.ResolvedModel, string) (provider.Provider, error) { return prov, nil },
-				Events:          output.NoopSink{}, WorkDir: "/tmp/work",
+				Events:          evt.NoopSink{}, WorkDir: "/tmp/work",
 				ResolvedModel: provider.ResolvedModel{ProviderAlias: "testprov", EffectiveProviderType: config.ProviderTypeOpenAICompat},
 				Config:        cfg, ResolveModel: resolveModelFunc(cfg),
 			})

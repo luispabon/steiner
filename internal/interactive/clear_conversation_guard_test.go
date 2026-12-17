@@ -13,7 +13,7 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/delegation"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 // setPendingStates replaces the stub's pending jobs with one job per state.
@@ -37,14 +37,14 @@ func newClearGuardSession(t *testing.T, bg *stubBackground, hook func(string) in
 	return newClearGuardSessionWithEvents(t, bg, hook, nil)
 }
 
-func newClearGuardSessionWithEvents(t *testing.T, bg *stubBackground, hook func(string) int, baseEvents output.EventSink) *Session {
+func newClearGuardSessionWithEvents(t *testing.T, bg *stubBackground, hook func(string) int, baseEvents evt.EventSink) *Session {
 	t.Helper()
 	return newClearGuardSessionWithScopes(t, bg, hook, baseEvents, nil)
 }
 
 // newClearGuardSessionWithScopes is newClearGuardSessionWithEvents with a
 // callback that observes group scope releases.
-func newClearGuardSessionWithScopes(t *testing.T, bg *stubBackground, hook func(string) int, baseEvents output.EventSink, onRelease func(string)) *Session {
+func newClearGuardSessionWithScopes(t *testing.T, bg *stubBackground, hook func(string) int, baseEvents evt.EventSink, onRelease func(string)) *Session {
 	t.Helper()
 	var scopeMu sync.Mutex
 	nextScope := 0
@@ -314,14 +314,14 @@ func TestClearConversationInFlightCompletionCannotWake(t *testing.T) {
 
 func TestRetiredDriverEventSinkDropsStateEvents(t *testing.T) {
 	h := &driverHandle{epoch: 7}
-	var got []output.Event
-	sink := driverEventSink{sink: output.SinkFunc(func(event output.Event) { got = append(got, event) }), h: h}
-	state := output.NewConversationStateEvent(string(agent.DriverWaiting), true, 1, false)
+	var got []evt.Event
+	sink := driverEventSink{sink: evt.SinkFunc(func(event evt.Event) { got = append(got, event) }), h: h}
+	state := evt.NewConversationStateEvent(string(agent.DriverWaiting), true, 1, false)
 	sink.Emit(state)
 	if len(got) != 1 {
 		t.Fatalf("live driver state events = %d, want 1", len(got))
 	}
-	if payload, ok := got[0].Payload.(output.ConversationStateEvent); !ok || payload.Epoch != 7 {
+	if payload, ok := got[0].Payload.(evt.ConversationStateEvent); !ok || payload.Epoch != 7 {
 		t.Fatalf("forwarded state payload = %#v, want epoch 7", got[0].Payload)
 	}
 	h.stale.Store(true)
@@ -329,7 +329,7 @@ func TestRetiredDriverEventSinkDropsStateEvents(t *testing.T) {
 	if len(got) != 1 {
 		t.Fatal("retired driver state event was forwarded")
 	}
-	warning := output.NewConversationWarningEvent("test", "kept")
+	warning := evt.NewConversationWarningEvent("test", "kept")
 	sink.Emit(warning)
 	if len(got) != 2 || got[1].Type != warning.Type {
 		t.Fatalf("retired driver non-state events = %+v, want the warning forwarded", got[1:])
@@ -338,11 +338,11 @@ func TestRetiredDriverEventSinkDropsStateEvents(t *testing.T) {
 
 type conversationStateRecorder struct {
 	mu     sync.Mutex
-	events []output.ConversationStateEvent
+	events []evt.ConversationStateEvent
 }
 
-func (r *conversationStateRecorder) Emit(event output.Event) {
-	payload, ok := event.Payload.(output.ConversationStateEvent)
+func (r *conversationStateRecorder) Emit(event evt.Event) {
+	payload, ok := event.Payload.(evt.ConversationStateEvent)
 	if !ok {
 		return
 	}
@@ -357,10 +357,10 @@ func (r *conversationStateRecorder) reset() {
 	r.mu.Unlock()
 }
 
-func (r *conversationStateRecorder) snapshot() []output.ConversationStateEvent {
+func (r *conversationStateRecorder) snapshot() []evt.ConversationStateEvent {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return append([]output.ConversationStateEvent(nil), r.events...)
+	return append([]evt.ConversationStateEvent(nil), r.events...)
 }
 
 func TestClearConversationDropsRetiredStateEvents(t *testing.T) {
@@ -514,10 +514,10 @@ func TestClearConversationAfterInterruptAndCompletionEndsIdle(t *testing.T) {
 
 type eventRecorder struct {
 	mu     sync.Mutex
-	events []output.Event
+	events []evt.Event
 }
 
-func (r *eventRecorder) Emit(event output.Event) {
+func (r *eventRecorder) Emit(event evt.Event) {
 	r.mu.Lock()
 	r.events = append(r.events, event)
 	r.mu.Unlock()
@@ -607,7 +607,7 @@ func TestClearConversationDiscardsBufferedAndLateCompletions(t *testing.T) {
 	// A delivery after the clear has closed the old inbox is dropped too.
 	old.DeliverCompletions([]agent.SubAgentCompletion{discardCompletion("after-marker")})
 
-	if got := recorder.countType(output.EventTypeSubAgentsDelivered); got != 0 {
+	if got := recorder.countType(evt.EventTypeSubAgentsDelivered); got != 0 {
 		t.Fatalf("sub_agents_delivered events = %d, want 0", got)
 	}
 	store.mu.Lock()
@@ -622,7 +622,7 @@ func TestClearConversationDiscardsBufferedAndLateCompletions(t *testing.T) {
 
 type blockingStateSink struct {
 	mu      sync.Mutex
-	events  []output.ConversationStateEvent
+	events  []evt.ConversationStateEvent
 	blockMu sync.Mutex
 	block   bool
 	entered chan struct{}
@@ -630,8 +630,8 @@ type blockingStateSink struct {
 	once    sync.Once
 }
 
-func (s *blockingStateSink) Emit(event output.Event) {
-	payload, ok := event.Payload.(output.ConversationStateEvent)
+func (s *blockingStateSink) Emit(event evt.Event) {
+	payload, ok := event.Payload.(evt.ConversationStateEvent)
 	if !ok {
 		return
 	}

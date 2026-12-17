@@ -10,7 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/luispabon/steiner/internal/config"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 )
@@ -109,7 +109,7 @@ func TestLatestRequestBlockSelection(t *testing.T) {
 			name:        "new from the newest real user message",
 			messages:    []Message{{Role: MessageRoleUser, Content: "first"}, {Role: MessageRoleAssistant, Content: "a"}, {Role: MessageRoleUser, Content: "second"}},
 			wantRequest: "second",
-			wantStatus:  output.RequestBlockNew,
+			wantStatus:  evt.RequestBlockNew,
 		},
 		{
 			name: "sub-agent results are skipped",
@@ -118,13 +118,13 @@ func TestLatestRequestBlockSelection(t *testing.T) {
 				{Role: MessageRoleUser, Source: MessageSourceSubAgentResult, Content: "<steiner-sub-agent-result>done</steiner-sub-agent-result>"},
 			},
 			wantRequest: "real request",
-			wantStatus:  output.RequestBlockNew,
+			wantStatus:  evt.RequestBlockNew,
 		},
 		{
 			name:        "skill envelopes are stripped",
 			messages:    []Message{{Role: MessageRoleUser, Content: skillEnvelope}},
 			wantRequest: "skill request",
-			wantStatus:  output.RequestBlockNew,
+			wantStatus:  evt.RequestBlockNew,
 		},
 		{
 			name: "carried from the prior summary",
@@ -135,12 +135,12 @@ func TestLatestRequestBlockSelection(t *testing.T) {
 				{Role: MessageRoleUser, Source: MessageSourceSubAgentResult, Content: "sub-agent result"},
 			},
 			wantRequest: "carried request",
-			wantStatus:  output.RequestBlockCarried,
+			wantStatus:  evt.RequestBlockCarried,
 		},
 		{
 			name:       "none without a request or a block",
 			messages:   []Message{{Role: MessageRoleSummary, Content: "plain summary"}, {Role: MessageRoleAssistant, Content: "answer"}},
-			wantStatus: output.RequestBlockNone,
+			wantStatus: evt.RequestBlockNone,
 		},
 	}
 	for _, tt := range tests {
@@ -165,10 +165,10 @@ func TestCompactionRequestBlockSurvivesStages(t *testing.T) {
 		wantRequest string
 		wantStatus  string
 	}{
-		{name: "first compaction takes the newest summarized request", wantRequest: "request 3", wantStatus: output.RequestBlockNew},
-		{name: "second compaction carries it", wantRequest: "request 3", wantStatus: output.RequestBlockCarried},
-		{name: "third compaction carries it", wantRequest: "request 3", wantStatus: output.RequestBlockCarried},
-		{name: "a newer summarized request replaces it", appendTurns: 4, wantRequest: "request 7", wantStatus: output.RequestBlockNew},
+		{name: "first compaction takes the newest summarized request", wantRequest: "request 3", wantStatus: evt.RequestBlockNew},
+		{name: "second compaction carries it", wantRequest: "request 3", wantStatus: evt.RequestBlockCarried},
+		{name: "third compaction carries it", wantRequest: "request 3", wantStatus: evt.RequestBlockCarried},
+		{name: "a newer summarized request replaces it", appendTurns: 4, wantRequest: "request 7", wantStatus: evt.RequestBlockNew},
 	}
 	for _, round := range rounds {
 		t.Run(round.name, func(t *testing.T) {
@@ -208,7 +208,7 @@ func TestCompactionRequestBlockSurvivesStages(t *testing.T) {
 			if first < 0 || prov.requests[0].Messages[first].Content != wantProjection {
 				t.Fatalf("summarizer first message = %q, want main's projection %q", prov.requests[0].Messages[first].Content, wantProjection)
 			}
-			if round.wantStatus == output.RequestBlockCarried {
+			if round.wantStatus == evt.RequestBlockCarried {
 				projections := make([]string, 0, summaryPrefixLen(conv))
 				for _, message := range conv[:summaryPrefixLen(conv)] {
 					projections = append(projections, toProviderMessage(message).Content)
@@ -244,8 +244,8 @@ func TestCompactionEmergencyStageCarriesRequestBlock(t *testing.T) {
 	if !ok || body != "emergency handoff summary" || request != denseEmergencyRequest {
 		t.Fatalf("stored summary = (%q, %q, %t), want the emergency body and request %q", body, request, ok, denseEmergencyRequest)
 	}
-	if outcome.RequestBlock != output.RequestBlockNew {
-		t.Fatalf("RequestBlock = %q, want %q", outcome.RequestBlock, output.RequestBlockNew)
+	if outcome.RequestBlock != evt.RequestBlockNew {
+		t.Fatalf("RequestBlock = %q, want %q", outcome.RequestBlock, evt.RequestBlockNew)
 	}
 }
 
@@ -410,13 +410,13 @@ func TestLatestRequestBlockSkipsNonTextualUserMessages(t *testing.T) {
 			name:        "skill-only newest message keeps scanning",
 			messages:    []Message{{Role: MessageRoleUser, Content: "older request"}, {Role: MessageRoleUser, Content: skillOnly}},
 			wantRequest: "older request",
-			wantStatus:  output.RequestBlockNew,
+			wantStatus:  evt.RequestBlockNew,
 		},
 		{
 			name:        "image-only newest message keeps scanning",
 			messages:    []Message{{Role: MessageRoleUser, Content: "older request"}, {Role: MessageRoleUser, Images: []ImageBlock{{MediaType: "image/png", Data: "abc"}}}},
 			wantRequest: "older request",
-			wantStatus:  output.RequestBlockNew,
+			wantStatus:  evt.RequestBlockNew,
 		},
 		{
 			name: "no textual message falls back to carried",
@@ -425,7 +425,7 @@ func TestLatestRequestBlockSkipsNonTextualUserMessages(t *testing.T) {
 				{Role: MessageRoleUser, Content: skillOnly},
 			},
 			wantRequest: "carried request",
-			wantStatus:  output.RequestBlockCarried,
+			wantStatus:  evt.RequestBlockCarried,
 		},
 	}
 	for _, tt := range tests {
@@ -450,8 +450,8 @@ func TestLatestRequestBlockCapsToContextWindow(t *testing.T) {
 	big := strings.Repeat("x", 4000)
 	messages := []Message{{Role: MessageRoleUser, Content: big}}
 	got, status := latestRequestBlock(messages, 8000)
-	if status != output.RequestBlockNew {
-		t.Fatalf("status = %q, want %q", status, output.RequestBlockNew)
+	if status != evt.RequestBlockNew {
+		t.Fatalf("status = %q, want %q", status, evt.RequestBlockNew)
 	}
 	kept := strings.Split(got, "\n[truncated:")[0]
 	if len(kept) > limit {
@@ -474,8 +474,8 @@ func TestLatestRequestBlockTinyWindowDropsBlock(t *testing.T) {
 	}
 	messages := []Message{{Role: MessageRoleUser, Content: "a compressed request"}}
 	request, status := latestRequestBlock(messages, window)
-	if request != "" || status != output.RequestBlockDropped {
-		t.Fatalf("latestRequestBlock() = (%q, %q), want (\"\", %q)", request, status, output.RequestBlockDropped)
+	if request != "" || status != evt.RequestBlockDropped {
+		t.Fatalf("latestRequestBlock() = (%q, %q), want (\"\", %q)", request, status, evt.RequestBlockDropped)
 	}
 }
 
@@ -513,8 +513,8 @@ func TestLatestRequestBlockUsesRequestText(t *testing.T) {
 				t.Fatal("BuildDeliveryMessage() ok = false, want true")
 			}
 			request, status := latestRequestBlock([]Message{message}, 0)
-			if request != tt.want || status != output.RequestBlockNew {
-				t.Fatalf("latestRequestBlock() = (%q, %q), want (%q, %q)", request, status, tt.want, output.RequestBlockNew)
+			if request != tt.want || status != evt.RequestBlockNew {
+				t.Fatalf("latestRequestBlock() = (%q, %q), want (%q, %q)", request, status, tt.want, evt.RequestBlockNew)
 			}
 		})
 	}
@@ -553,8 +553,8 @@ func TestLatestRequestBlockLegacyContentKeepsOnlyUserText(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			tt.message.RequestText = "" // as stored by a session predating RequestText
 			request, status := latestRequestBlock([]Message{tt.message}, 0)
-			if request != tt.want || status != output.RequestBlockNew {
-				t.Fatalf("latestRequestBlock() = (%q, %q), want (%q, %q)", request, status, tt.want, output.RequestBlockNew)
+			if request != tt.want || status != evt.RequestBlockNew {
+				t.Fatalf("latestRequestBlock() = (%q, %q), want (%q, %q)", request, status, tt.want, evt.RequestBlockNew)
 			}
 			if strings.Contains(request, "envelope body") || strings.Contains(request, "Plan mode") {
 				t.Fatalf("request = %q, want only the user text", request)
@@ -594,8 +594,8 @@ func TestLatestRequestBlockSkipsSyntheticUserMessages(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			request, status := latestRequestBlock(tt.messages, 0)
-			if request != task || status != output.RequestBlockNew {
-				t.Fatalf("latestRequestBlock() = (%q, %q), want (%q, %q)", request, status, task, output.RequestBlockNew)
+			if request != task || status != evt.RequestBlockNew {
+				t.Fatalf("latestRequestBlock() = (%q, %q), want (%q, %q)", request, status, task, evt.RequestBlockNew)
 			}
 		})
 	}
@@ -611,8 +611,8 @@ func TestLatestRequestBlockRecapsCarriedRequest(t *testing.T) {
 	big := strings.Repeat("x", 4000)
 	messages := []Message{{Role: MessageRoleSummary, Content: withRequestBlock("summary", big)}}
 	got, status := latestRequestBlock(messages, window)
-	if status != output.RequestBlockCarried {
-		t.Fatalf("status = %q, want %q", status, output.RequestBlockCarried)
+	if status != evt.RequestBlockCarried {
+		t.Fatalf("status = %q, want %q", status, evt.RequestBlockCarried)
 	}
 	kept := strings.Split(got, "\n[truncated:")[0]
 	if len(kept) > limit {
@@ -669,8 +669,8 @@ func TestLatestRequestBlockKeepsImageTurnText(t *testing.T) {
 			if last.RequestText != tt.userText {
 				t.Fatalf("RequestText = %q, want %q recorded before the rewrite", last.RequestText, tt.userText)
 			}
-			if request, status := latestRequestBlock(state.Conversation, 0); request != tt.wantRequest || status != output.RequestBlockNew {
-				t.Fatalf("latestRequestBlock() = (%q, %q), want (%q, %q)", request, status, tt.wantRequest, output.RequestBlockNew)
+			if request, status := latestRequestBlock(state.Conversation, 0); request != tt.wantRequest || status != evt.RequestBlockNew {
+				t.Fatalf("latestRequestBlock() = (%q, %q), want (%q, %q)", request, status, tt.wantRequest, evt.RequestBlockNew)
 			}
 		})
 	}
@@ -710,8 +710,8 @@ func TestLatestRequestBlockSkipsPlaceholderOnlyTurns(t *testing.T) {
 			if last.RequestText != tt.wantRecorded {
 				t.Fatalf("RequestText = %q, want %q", last.RequestText, tt.wantRecorded)
 			}
-			if request, status := latestRequestBlock(stripped, 0); request != tt.wantRequest || status != output.RequestBlockNew {
-				t.Fatalf("latestRequestBlock() = (%q, %q), want (%q, %q)", request, status, tt.wantRequest, output.RequestBlockNew)
+			if request, status := latestRequestBlock(stripped, 0); request != tt.wantRequest || status != evt.RequestBlockNew {
+				t.Fatalf("latestRequestBlock() = (%q, %q), want (%q, %q)", request, status, tt.wantRequest, evt.RequestBlockNew)
 			}
 		})
 	}
@@ -727,11 +727,11 @@ func TestCompactionFallbackTargetCarriesRequestBlock(t *testing.T) {
 	if err != nil {
 		t.Fatalf("compact() error = %v", err)
 	}
-	if outcome.FallbackStatus != output.CompactionFallbackUsed {
-		t.Fatalf("FallbackStatus = %q, want %q", outcome.FallbackStatus, output.CompactionFallbackUsed)
+	if outcome.FallbackStatus != evt.CompactionFallbackUsed {
+		t.Fatalf("FallbackStatus = %q, want %q", outcome.FallbackStatus, evt.CompactionFallbackUsed)
 	}
-	if outcome.RequestBlock != output.RequestBlockNew {
-		t.Fatalf("RequestBlock = %q, want %q", outcome.RequestBlock, output.RequestBlockNew)
+	if outcome.RequestBlock != evt.RequestBlockNew {
+		t.Fatalf("RequestBlock = %q, want %q", outcome.RequestBlock, evt.RequestBlockNew)
 	}
 	stored := outcome.State.Conversation
 	body, request, ok := storedSummary(stored)
@@ -780,7 +780,7 @@ func TestSummarizeCompactionStagesDropsBlockFromEmergencyStage(t *testing.T) {
 				Applied:           true,
 				State:             requestBlockSummaryState(summary),
 				SummaryText:       withRequestBlock(summary, "latest request"),
-				RequestBlock:      output.RequestBlockNew,
+				RequestBlock:      evt.RequestBlockNew,
 				RequestBlockBytes: len("latest request"),
 				segmentDecision:   plainRequestBlockDecision(),
 			}, nil
@@ -801,8 +801,8 @@ func TestSummarizeCompactionStagesDropsBlockFromEmergencyStage(t *testing.T) {
 	if !sawBlocked {
 		t.Error("fit ran only after the block was dropped, want the escalation tried with the block first")
 	}
-	if outcome.RequestBlock != output.RequestBlockDropped || outcome.RequestBlockBytes != 0 {
-		t.Fatalf("block = (%q, %d), want (%q, 0)", outcome.RequestBlock, outcome.RequestBlockBytes, output.RequestBlockDropped)
+	if outcome.RequestBlock != evt.RequestBlockDropped || outcome.RequestBlockBytes != 0 {
+		t.Fatalf("block = (%q, %d), want (%q, 0)", outcome.RequestBlock, outcome.RequestBlockBytes, evt.RequestBlockDropped)
 	}
 	if outcome.SummaryText != "emergency summary" {
 		t.Fatalf("SummaryText = %q, want the emergency summary", outcome.SummaryText)
@@ -834,7 +834,7 @@ func TestSummarizeCompactionStagesDropsBlockFromNormalStage(t *testing.T) {
 				Applied:           true,
 				State:             requestBlockSummaryState(summary),
 				SummaryText:       withRequestBlock(summary, "latest request"),
-				RequestBlock:      output.RequestBlockNew,
+				RequestBlock:      evt.RequestBlockNew,
 				RequestBlockBytes: len("latest request"),
 				segmentDecision:   plainRequestBlockDecision(),
 			}, nil
@@ -851,8 +851,8 @@ func TestSummarizeCompactionStagesDropsBlockFromNormalStage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("run() error = %v, want the normal stage adopted without the block", err)
 	}
-	if outcome.RequestBlock != output.RequestBlockDropped {
-		t.Fatalf("RequestBlock = %q, want %q", outcome.RequestBlock, output.RequestBlockDropped)
+	if outcome.RequestBlock != evt.RequestBlockDropped {
+		t.Fatalf("RequestBlock = %q, want %q", outcome.RequestBlock, evt.RequestBlockDropped)
 	}
 	if outcome.SummaryText != "normal summary" {
 		t.Fatalf("SummaryText = %q, want the normal summary", outcome.SummaryText)
@@ -900,7 +900,7 @@ func TestSummarizeCompactionStagesPropagatesNonBudgetErrors(t *testing.T) {
 						Applied:           true,
 						State:             requestBlockSummaryState("normal summary"),
 						SummaryText:       withRequestBlock("normal summary", "latest request"),
-						RequestBlock:      output.RequestBlockNew,
+						RequestBlock:      evt.RequestBlockNew,
 						RequestBlockBytes: len("latest request"),
 						segmentDecision:   plainRequestBlockDecision(),
 					}, nil
@@ -918,7 +918,7 @@ func TestSummarizeCompactionStagesPropagatesNonBudgetErrors(t *testing.T) {
 			if !errors.Is(err, providerErr) {
 				t.Fatalf("run() error = %v, want the provider error", err)
 			}
-			if outcome.Applied || outcome.RequestBlock == output.RequestBlockDropped {
+			if outcome.Applied || outcome.RequestBlock == evt.RequestBlockDropped {
 				t.Fatalf("outcome = %+v, want no adopted summary", outcome)
 			}
 			if fitsWithoutBlock != 0 {
@@ -943,7 +943,7 @@ func TestSummarizeCompactionStagesNormalOnlyAdoptCarriesEmergencyClear(t *testin
 				Applied:           true,
 				State:             requestBlockSummaryState("normal summary"),
 				SummaryText:       withRequestBlock("normal summary", "latest request"),
-				RequestBlock:      output.RequestBlockNew,
+				RequestBlock:      evt.RequestBlockNew,
 				RequestBlockBytes: len("latest request"),
 				segmentDecision:   plainRequestBlockDecision(),
 			}
@@ -968,8 +968,8 @@ func TestSummarizeCompactionStagesNormalOnlyAdoptCarriesEmergencyClear(t *testin
 	if err != nil {
 		t.Fatalf("run() error = %v, want the normal stage adopted without the block", err)
 	}
-	if outcome.RequestBlock != output.RequestBlockDropped || outcome.RequestBlockBytes != 0 {
-		t.Fatalf("block = (%q, %d), want (%q, 0)", outcome.RequestBlock, outcome.RequestBlockBytes, output.RequestBlockDropped)
+	if outcome.RequestBlock != evt.RequestBlockDropped || outcome.RequestBlockBytes != 0 {
+		t.Fatalf("block = (%q, %d), want (%q, 0)", outcome.RequestBlock, outcome.RequestBlockBytes, evt.RequestBlockDropped)
 	}
 	if outcome.SummaryText != "normal summary" {
 		t.Fatalf("SummaryText = %q, want the normal summary", outcome.SummaryText)
@@ -1009,7 +1009,7 @@ func TestSummarizeCompactionStagesFallbackProviderErrorRerunsOnMain(t *testing.T
 					Applied:           true,
 					State:             requestBlockSummaryState("normal summary"),
 					SummaryText:       withRequestBlock("normal summary", "latest request"),
-					RequestBlock:      output.RequestBlockNew,
+					RequestBlock:      evt.RequestBlockNew,
 					RequestBlockBytes: len("latest request"),
 					segmentDecision:   plainRequestBlockDecision(),
 				}, nil
@@ -1030,8 +1030,8 @@ func TestSummarizeCompactionStagesFallbackProviderErrorRerunsOnMain(t *testing.T
 	if mainReruns != 1 {
 		t.Errorf("main reruns = %d, want 1", mainReruns)
 	}
-	if outcome.FallbackStatus != output.CompactionFallbackSkipped {
-		t.Errorf("FallbackStatus = %q, want %q", outcome.FallbackStatus, output.CompactionFallbackSkipped)
+	if outcome.FallbackStatus != evt.CompactionFallbackSkipped {
+		t.Errorf("FallbackStatus = %q, want %q", outcome.FallbackStatus, evt.CompactionFallbackSkipped)
 	}
 	if !outcome.Applied {
 		t.Error("Applied = false, want the main rerun adopted")
@@ -1098,7 +1098,7 @@ func TestAdoptWithoutRequestBlockRejectsMissingDecision(t *testing.T) {
 		Applied:           true,
 		State:             requestBlockSummaryState("normal summary"),
 		SummaryText:       withRequestBlock("normal summary", "latest request"),
-		RequestBlock:      output.RequestBlockNew,
+		RequestBlock:      evt.RequestBlockNew,
 		RequestBlockBytes: len("latest request"),
 	}
 	if _, ok := stages.adoptWithoutRequestBlock(context.Background(), RunRequest{}, outcome, &compactionBudgetMissError{err: errors.New("over budget")}); ok {

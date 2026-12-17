@@ -4,7 +4,7 @@ import (
 	"context"
 	"sync"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 // toolCallTraceStore owns one runtime epoch's tool-call trace writers: the
@@ -129,24 +129,24 @@ func toolCallTraceStoreFrom(ctx context.Context) *toolCallTraceStore {
 // scopedToolCallTraceSink decorates an EventSink, feeding tool-call started
 // and finished events to a toolCallTraceWriter before forwarding to inner.
 type scopedToolCallTraceSink struct {
-	inner  output.EventSink
+	inner  evt.EventSink
 	writer *toolCallTraceWriter
 }
 
 // withToolCallTrace wraps inner so tool-call events are also recorded by
 // writer. Returns inner unchanged when writer is nil.
-func withToolCallTrace(inner output.EventSink, writer *toolCallTraceWriter) output.EventSink {
+func withToolCallTrace(inner evt.EventSink, writer *toolCallTraceWriter) evt.EventSink {
 	if writer == nil {
 		return inner
 	}
 	return scopedToolCallTraceSink{inner: inner, writer: writer}
 }
 
-func (s scopedToolCallTraceSink) Emit(event output.Event) {
+func (s scopedToolCallTraceSink) Emit(event evt.Event) {
 	switch payload := event.Payload.(type) {
-	case output.ToolCallStartedEvent:
+	case evt.ToolCallStartedEvent:
 		s.writer.started(event.Timestamp, payload.Turn, payload.Tool, payload.CallID, payload.Arguments)
-	case output.ToolCallFinishedEvent:
+	case evt.ToolCallFinishedEvent:
 		s.writer.finished(event.Timestamp, payload.Turn, payload.Tool, payload.CallID, payload.Result, payload.Error)
 	}
 	if s.inner != nil {

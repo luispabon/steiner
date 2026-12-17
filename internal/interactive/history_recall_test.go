@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 func TestRequestHistoryRecallEmitsReport(t *testing.T) {
@@ -26,52 +26,52 @@ func TestRequestHistoryRecallEmitsReport(t *testing.T) {
 			name:        "success opens overlay scrolled to end",
 			setup:       func(store *mockSessionStore, id string) { store.history[id] = archive },
 			wantContent: archive,
-			wantDisplay: output.ContextReportDisplayOverlay,
+			wantDisplay: evt.ContextReportDisplayOverlay,
 			wantScroll:  true,
 		},
 		{
 			name:        "missing archive is inline notice",
 			setup:       func(*mockSessionStore, string) {},
 			wantContent: "No archived conversation history for this session yet.",
-			wantDisplay: output.ContextReportDisplayInline,
+			wantDisplay: evt.ContextReportDisplayInline,
 		},
 		{
 			name:        "blank archive is inline notice",
 			setup:       func(store *mockSessionStore, id string) { store.history[id] = " \n\t " },
 			wantContent: "No archived conversation history for this session yet.",
-			wantDisplay: output.ContextReportDisplayInline,
+			wantDisplay: evt.ContextReportDisplayInline,
 		},
 		{
 			name:        "nil store is inline notice",
 			noStore:     true,
 			wantContent: "No archived conversation history for this session yet.",
-			wantDisplay: output.ContextReportDisplayInline,
+			wantDisplay: evt.ContextReportDisplayInline,
 		},
 		{
 			name:        "read error is inline notice",
 			setup:       func(store *mockSessionStore, _ string) { store.historyErr = errors.New("disk offline") },
 			wantContent: "Could not read conversation history: disk offline",
-			wantDisplay: output.ContextReportDisplayInline,
+			wantDisplay: evt.ContextReportDisplayInline,
 		},
 		{
 			name:        "long multi-line read error stays inline",
 			setup:       func(store *mockSessionStore, _ string) { store.historyErr = longErr },
 			wantContent: "Could not read conversation history: " + longErr.Error(),
-			wantDisplay: output.ContextReportDisplayInline,
+			wantDisplay: evt.ContextReportDisplayInline,
 		},
 		{
 			name:        "large archive is not truncated",
 			setup:       func(store *mockSessionStore, id string) { store.history[id] = large },
 			wantContent: large,
-			wantDisplay: output.ContextReportDisplayOverlay,
+			wantDisplay: evt.ContextReportDisplayOverlay,
 			wantScroll:  true,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			var events []output.Event
-			deps := Dependencies{BaseEvents: output.SinkFunc(func(event output.Event) {
+			var events []evt.Event
+			deps := Dependencies{BaseEvents: evt.SinkFunc(func(event evt.Event) {
 				events = append(events, event)
 			})}
 			store := newMockSessionStore()
@@ -112,10 +112,10 @@ func TestRequestHistoryRecallEmitsReport(t *testing.T) {
 }
 
 // historyReports returns the context report payloads in events.
-func historyReports(events []output.Event) []output.ContextReportEvent {
-	var reports []output.ContextReportEvent
+func historyReports(events []evt.Event) []evt.ContextReportEvent {
+	var reports []evt.ContextReportEvent
 	for _, event := range events {
-		if payload, ok := event.Payload.(output.ContextReportEvent); ok {
+		if payload, ok := event.Payload.(evt.ContextReportEvent); ok {
 			reports = append(reports, payload)
 		}
 	}
@@ -126,11 +126,11 @@ func historyReports(events []output.Event) []output.ContextReportEvent {
 // history recall must still emit its report while a phase is active.
 func TestRequestHistoryRecallDuringPhaseBypassesPhaseControl(t *testing.T) {
 	t.Parallel()
-	var events []output.Event
+	var events []evt.Event
 	store := newMockSessionStore()
 	s, err := NewSession(Dependencies{
 		SessionStore: store,
-		BaseEvents: output.SinkFunc(func(event output.Event) {
+		BaseEvents: evt.SinkFunc(func(event evt.Event) {
 			events = append(events, event)
 		}),
 	})
@@ -153,7 +153,7 @@ func TestRequestHistoryRecallDuringPhaseBypassesPhaseControl(t *testing.T) {
 		t.Fatalf("context report events = %d, want 1", len(reports))
 	}
 	got := reports[0]
-	if got.Content != "phase archive" || got.Display != output.ContextReportDisplayOverlay || !got.ScrollToEnd {
+	if got.Content != "phase archive" || got.Display != evt.ContextReportDisplayOverlay || !got.ScrollToEnd {
 		t.Fatalf("report = %+v, want overlay of the archive scrolled to end", got)
 	}
 }

@@ -8,7 +8,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/tui/theme"
 )
 
@@ -32,7 +32,7 @@ func reflowOracle(w int, clock *testClock) *Model {
 		ModelContexts: map[string]int{"bench-model": 100000},
 	}, nil))
 	m = updateModelDirect(m, tea.WindowSizeMsg{Width: w, Height: 40})
-	m = updateModelDirect(m, runtimeEventMsg{Event: output.NewRunStartedEvent("interactive", "bench-model", "", 4, 256)})
+	m = updateModelDirect(m, runtimeEventMsg{Event: evt.NewRunStartedEvent("interactive", "bench-model", "", 4, 256)})
 	return populateLongTranscript(m, reflowTurns)
 }
 
@@ -289,7 +289,7 @@ func TestResizeReflowClearsSelection(t *testing.T) {
 
 func TestResizeReflowStreamingWhilePending(t *testing.T) {
 	t.Parallel()
-	chunk := runtimeEventMsg{Event: output.NewAssistantChunkEventWithSource(2, "streamed words that arrive mid resize, ", output.ChunkSourceAssistant)}
+	chunk := runtimeEventMsg{Event: evt.NewAssistantChunkEventWithSource(2, "streamed words that arrive mid resize, ", evt.ChunkSourceAssistant)}
 	m, clock := reflowFixture(t)
 	startWidth := m.viewport.Width()
 	resizeTo(m, 108, 40)

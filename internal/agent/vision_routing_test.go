@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/tool"
@@ -635,8 +635,8 @@ func TestRouteImageToVision_EmitsDiagnosticEvent(t *testing.T) {
 	vc := NewVisionCapabilities(true)
 	vc.LatchIncapable("test-model")
 
-	var capturedEvents []output.Event
-	eventSink := output.SinkFunc(func(event output.Event) {
+	var capturedEvents []evt.Event
+	eventSink := evt.SinkFunc(func(event evt.Event) {
 		capturedEvents = append(capturedEvents, event)
 	})
 
@@ -711,9 +711,9 @@ func TestRouteImageToVision_EmitsDiagnosticEvent(t *testing.T) {
 	}
 
 	// Find the vision_routed diagnostic event
-	var foundEvent *output.ProviderDiagnosticEvent
+	var foundEvent *evt.ProviderDiagnosticEvent
 	for _, event := range capturedEvents {
-		if payload, ok := event.Payload.(output.ProviderDiagnosticEvent); ok {
+		if payload, ok := event.Payload.(evt.ProviderDiagnosticEvent); ok {
 			if payload.Kind == "vision_routed" {
 				foundEvent = &payload
 				break
@@ -742,8 +742,8 @@ func TestRouteImageToVision_EmitsToolCallEvents(t *testing.T) {
 	vc := NewVisionCapabilities(true)
 	vc.LatchIncapable("test-model")
 
-	var capturedEvents []output.Event
-	eventSink := output.SinkFunc(func(event output.Event) {
+	var capturedEvents []evt.Event
+	eventSink := evt.SinkFunc(func(event evt.Event) {
 		capturedEvents = append(capturedEvents, event)
 	})
 
@@ -818,15 +818,15 @@ func TestRouteImageToVision_EmitsToolCallEvents(t *testing.T) {
 	}
 
 	// Find the ToolCallStartedEvent
-	var startedEvent *output.ToolCallStartedEvent
-	var finishedEvent *output.ToolCallFinishedEvent
+	var startedEvent *evt.ToolCallStartedEvent
+	var finishedEvent *evt.ToolCallFinishedEvent
 	for _, event := range capturedEvents {
 		switch payload := event.Payload.(type) {
-		case output.ToolCallStartedEvent:
+		case evt.ToolCallStartedEvent:
 			if payload.Tool == "sub_agent" {
 				startedEvent = &payload
 			}
-		case output.ToolCallFinishedEvent:
+		case evt.ToolCallFinishedEvent:
 			if payload.Tool == "sub_agent" {
 				finishedEvent = &payload
 			}
@@ -962,8 +962,8 @@ func TestHandleImagesForVision_RoutingError_EmitsDiagnostic(t *testing.T) {
 	vc := NewVisionCapabilities(true)
 	vc.LatchIncapable("test-model")
 
-	var capturedEvents []output.Event
-	eventSink := output.SinkFunc(func(event output.Event) {
+	var capturedEvents []evt.Event
+	eventSink := evt.SinkFunc(func(event evt.Event) {
 		capturedEvents = append(capturedEvents, event)
 	})
 
@@ -1026,9 +1026,9 @@ func TestHandleImagesForVision_RoutingError_EmitsDiagnostic(t *testing.T) {
 	}
 
 	// Find the vision_routing_failed diagnostic event
-	var foundEvent *output.ProviderDiagnosticEvent
+	var foundEvent *evt.ProviderDiagnosticEvent
 	for _, event := range capturedEvents {
-		if payload, ok := event.Payload.(output.ProviderDiagnosticEvent); ok {
+		if payload, ok := event.Payload.(evt.ProviderDiagnosticEvent); ok {
 			if payload.Kind == "vision_routing_failed" {
 				foundEvent = &payload
 				break
@@ -1056,8 +1056,8 @@ func TestHandleImagesForVision_FailedResultReasonEmitsDiagnostic(t *testing.T) {
 	vc := NewVisionCapabilities(true)
 	vc.LatchIncapable("test-model")
 
-	var capturedEvents []output.Event
-	eventSink := output.SinkFunc(func(event output.Event) {
+	var capturedEvents []evt.Event
+	eventSink := evt.SinkFunc(func(event evt.Event) {
 		capturedEvents = append(capturedEvents, event)
 	})
 
@@ -1096,9 +1096,9 @@ func TestHandleImagesForVision_FailedResultReasonEmitsDiagnostic(t *testing.T) {
 	if !mutated {
 		t.Fatal("mutated = false, want true")
 	}
-	var foundEvent *output.ProviderDiagnosticEvent
+	var foundEvent *evt.ProviderDiagnosticEvent
 	for _, event := range capturedEvents {
-		if payload, ok := event.Payload.(output.ProviderDiagnosticEvent); ok && payload.Kind == "vision_routing_failed" {
+		if payload, ok := event.Payload.(evt.ProviderDiagnosticEvent); ok && payload.Kind == "vision_routing_failed" {
 			foundEvent = &payload
 			break
 		}

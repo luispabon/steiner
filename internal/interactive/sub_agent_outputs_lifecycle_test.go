@@ -12,7 +12,7 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/delegation"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/session"
 	"github.com/luispabon/steiner/internal/tool"
@@ -171,19 +171,19 @@ func recreateDriver(t *testing.T, s *Session) {
 // the test goroutine reads.
 type eventCollector struct {
 	mu     sync.Mutex
-	events []output.Event
+	events []evt.Event
 }
 
-func (c *eventCollector) Emit(event output.Event) {
+func (c *eventCollector) Emit(event evt.Event) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.events = append(c.events, event)
 }
 
-func (c *eventCollector) snapshot() []output.Event {
+func (c *eventCollector) snapshot() []evt.Event {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return append([]output.Event(nil), c.events...)
+	return append([]evt.Event(nil), c.events...)
 }
 
 // subAgentOutputsOf reads the session's output ledger under the session lock,
@@ -195,15 +195,15 @@ func subAgentOutputsOf(s *Session) *agent.SubAgentOutputLedger {
 }
 
 // subAgentWarningNotes collects the notes of every session-health warning event.
-func subAgentWarningNotes(events []output.Event) []string {
+func subAgentWarningNotes(events []evt.Event) []string {
 	var notes []string
 	for _, event := range events {
 		var payloadNotes []string
 		var severity string
 		switch payload := event.Payload.(type) {
-		case output.ContextSessionHealthEvent:
+		case evt.ContextSessionHealthEvent:
 			payloadNotes, severity = payload.Notes, payload.Severity
-		case output.ContextDiagnosticsEvent:
+		case evt.ContextDiagnosticsEvent:
 			payloadNotes, severity = payload.Notes, payload.Severity
 		}
 		if severity == "warning" {
@@ -328,9 +328,9 @@ func TestLoadSessionUnknownSubAgentOutputsWarnsAndRebuildsFloor(t *testing.T) {
 		var notes []string
 		var severity string
 		switch payload := event.Payload.(type) {
-		case output.ContextSessionHealthEvent:
+		case evt.ContextSessionHealthEvent:
 			notes, severity = payload.Notes, payload.Severity
-		case output.ContextDiagnosticsEvent:
+		case evt.ContextDiagnosticsEvent:
 			notes, severity = payload.Notes, payload.Severity
 		}
 		if severity != "warning" {

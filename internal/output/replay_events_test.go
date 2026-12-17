@@ -1,10 +1,13 @@
 package output
 
-import "testing"
+import (
+	"github.com/luispabon/steiner/internal/evt"
+	"testing"
+)
 
 func TestReplayBoundaryEventsRenderNoText(t *testing.T) {
 	t.Parallel()
-	for _, event := range []Event{NewReplayStartedEvent(), NewReplayFinishedEvent()} {
+	for _, event := range []evt.Event{evt.NewReplayStartedEvent(), evt.NewReplayFinishedEvent()} {
 		if got := FormatEvent(event); got != "" {
 			t.Errorf("FormatEvent(%s) = %q, want empty", event.Type, got)
 		}

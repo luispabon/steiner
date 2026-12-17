@@ -12,7 +12,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/tui/theme"
 )
 
@@ -198,7 +198,7 @@ func TestStatusContextPlaceholderUntilMeasured(t *testing.T) {
 		t.Fatalf("status = %q, want ctx -- before usage is measured", got)
 	}
 
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewContextTokenBudgetEvent("conversation", 1, 100, 100, 4096, 2, 70, 32, 164, "ok", false)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewContextTokenBudgetEvent("conversation", 1, 100, 100, 4096, 2, 70, 32, 164, "ok", false)})
 	if got := stripANSI(m.renderStatus(120)); !strings.Contains(got, "ctx 100 / 4.1k · 2%") {
 		t.Fatalf("status = %q, want measured context usage", got)
 	}
@@ -214,7 +214,7 @@ func TestStatusContextMeasuredResetOnClearAndModelSwitch(t *testing.T) {
 	}, nil)
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 120, Height: 24})
 	measure := func() {
-		m = updateModel(t, m, runtimeEventMsg{Event: output.NewContextTokenBudgetEvent("conversation", 1, 100, 100, 4096, 2, 70, 32, 164, "ok", false)})
+		m = updateModel(t, m, runtimeEventMsg{Event: evt.NewContextTokenBudgetEvent("conversation", 1, 100, 100, 4096, 2, 70, 32, 164, "ok", false)})
 		if got := stripANSI(m.renderStatus(120)); !strings.Contains(got, "ctx 100 / 4.1k · 2%") {
 			t.Fatalf("status = %q, want measured context usage", got)
 		}

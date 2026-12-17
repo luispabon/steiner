@@ -5,69 +5,70 @@ import (
 	"reflect"
 	"strings"
 
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/toolpreview"
 	"github.com/luispabon/steiner/internal/usagestats"
 )
 
-func renderEvent(event Event) Segment {
+func renderEvent(event evt.Event) Segment {
 	if renderer, ok := eventRenderers[reflect.TypeOf(event.Payload)]; ok {
 		return renderer(event)
 	}
 	return renderUnknownEvent(event)
 }
 
-func typedRenderer[T any](render func(T) Segment) func(Event) Segment {
-	return func(event Event) Segment {
+func typedRenderer[T any](render func(T) Segment) func(evt.Event) Segment {
+	return func(event evt.Event) Segment {
 		return render(event.Payload.(T))
 	}
 }
 
-var eventRenderers = map[reflect.Type]func(Event) Segment{
-	reflect.TypeOf(RunStartedEvent{}):         typedRenderer(renderRunStartedEvent),
-	reflect.TypeOf(AssistantMessageEvent{}):   typedRenderer(renderAssistantMessageEvent),
-	reflect.TypeOf(AssistantChunkEvent{}):     typedRenderer(renderAssistantChunkEvent),
-	reflect.TypeOf(ThinkingChunkEvent{}):      typedRenderer(renderThinkingChunkEvent),
-	reflect.TypeOf(ProviderDiagnosticEvent{}): typedRenderer(renderProviderDiagnosticEvent),
-	reflect.TypeOf(ContextReportEvent{}): func(event Event) Segment {
-		payload := event.Payload.(ContextReportEvent)
+var eventRenderers = map[reflect.Type]func(evt.Event) Segment{
+	reflect.TypeOf(evt.RunStartedEvent{}):         typedRenderer(renderRunStartedEvent),
+	reflect.TypeOf(evt.AssistantMessageEvent{}):   typedRenderer(renderAssistantMessageEvent),
+	reflect.TypeOf(evt.AssistantChunkEvent{}):     typedRenderer(renderAssistantChunkEvent),
+	reflect.TypeOf(evt.ThinkingChunkEvent{}):      typedRenderer(renderThinkingChunkEvent),
+	reflect.TypeOf(evt.ProviderDiagnosticEvent{}): typedRenderer(renderProviderDiagnosticEvent),
+	reflect.TypeOf(evt.ContextReportEvent{}): func(event evt.Event) Segment {
+		payload := event.Payload.(evt.ContextReportEvent)
 		return Segment{Channel: ChannelAssistant, Label: "context", Text: payload.Content}
 	},
-	reflect.TypeOf(ModelCallStartedEvent{}):             typedRenderer(renderModelCallStartedEvent),
-	reflect.TypeOf(ModelCallFinishedEvent{}):            typedRenderer(renderModelCallFinishedEvent),
-	reflect.TypeOf(ToolCallStartedEvent{}):              typedRenderer(renderToolCallStartedEvent),
-	reflect.TypeOf(ToolCallQueuedEvent{}):               typedRenderer(renderToolCallQueuedEvent),
-	reflect.TypeOf(ToolCallFinishedEvent{}):             typedRenderer(renderToolCallFinishedEvent),
-	reflect.TypeOf(BashArtifactTruncatedEvent{}):        typedRenderer(renderBashArtifactTruncatedEvent),
-	reflect.TypeOf(DelegationAcceptedEvent{}):           typedRenderer(renderDelegationAcceptedEvent),
-	reflect.TypeOf(DelegationCompleteEvent{}):           typedRenderer(renderDelegationCompleteEvent),
-	reflect.TypeOf(AdvisorStartedEvent{}):               typedRenderer(renderAdvisorStartedEvent),
-	reflect.TypeOf(AdvisorCompleteEvent{}):              typedRenderer(renderAdvisorCompleteEvent),
-	reflect.TypeOf(AdvisorBudgetExhaustedEvent{}):       typedRenderer(renderAdvisorBudgetExhaustedEvent),
-	reflect.TypeOf(AdvisorPendingInvestigationsEvent{}): typedRenderer(renderAdvisorPendingInvestigationsEvent),
-	reflect.TypeOf(PhaseTransitionEvent{}):              typedRenderer(renderPhaseTransitionEvent),
-	reflect.TypeOf(PhaseIndicatorEvent{}):               typedRenderer(renderPhaseIndicatorEvent),
-	reflect.TypeOf(ApprovalEvent{}): func(event Event) Segment {
-		return renderApprovalEvent(event, event.Payload.(ApprovalEvent))
+	reflect.TypeOf(evt.ModelCallStartedEvent{}):             typedRenderer(renderModelCallStartedEvent),
+	reflect.TypeOf(evt.ModelCallFinishedEvent{}):            typedRenderer(renderModelCallFinishedEvent),
+	reflect.TypeOf(evt.ToolCallStartedEvent{}):              typedRenderer(renderToolCallStartedEvent),
+	reflect.TypeOf(evt.ToolCallQueuedEvent{}):               typedRenderer(renderToolCallQueuedEvent),
+	reflect.TypeOf(evt.ToolCallFinishedEvent{}):             typedRenderer(renderToolCallFinishedEvent),
+	reflect.TypeOf(evt.BashArtifactTruncatedEvent{}):        typedRenderer(renderBashArtifactTruncatedEvent),
+	reflect.TypeOf(evt.DelegationAcceptedEvent{}):           typedRenderer(renderDelegationAcceptedEvent),
+	reflect.TypeOf(evt.DelegationCompleteEvent{}):           typedRenderer(renderDelegationCompleteEvent),
+	reflect.TypeOf(evt.AdvisorStartedEvent{}):               typedRenderer(renderAdvisorStartedEvent),
+	reflect.TypeOf(evt.AdvisorCompleteEvent{}):              typedRenderer(renderAdvisorCompleteEvent),
+	reflect.TypeOf(evt.AdvisorBudgetExhaustedEvent{}):       typedRenderer(renderAdvisorBudgetExhaustedEvent),
+	reflect.TypeOf(evt.AdvisorPendingInvestigationsEvent{}): typedRenderer(renderAdvisorPendingInvestigationsEvent),
+	reflect.TypeOf(evt.PhaseTransitionEvent{}):              typedRenderer(renderPhaseTransitionEvent),
+	reflect.TypeOf(evt.PhaseIndicatorEvent{}):               typedRenderer(renderPhaseIndicatorEvent),
+	reflect.TypeOf(evt.ApprovalEvent{}): func(event evt.Event) Segment {
+		return renderApprovalEvent(event, event.Payload.(evt.ApprovalEvent))
 	},
-	reflect.TypeOf(WorkflowHandoffEvent{}):       typedRenderer(renderWorkflowHandoffEvent),
-	reflect.TypeOf(StopReasonEvent{}):            typedRenderer(renderStopReasonEvent),
-	reflect.TypeOf(UserInputEvent{}):             typedRenderer(renderUserInputEvent),
-	reflect.TypeOf(APIRequestEvent{}):            typedRenderer(renderAPIRequestEvent),
-	reflect.TypeOf(APIResponseEvent{}):           typedRenderer(renderAPIResponseEvent),
-	reflect.TypeOf(ContextDiagnosticsEvent{}):    typedRenderer(renderLegacyContextDiagnosticsEvent),
-	reflect.TypeOf(ContextCompactionEvent{}):     typedRenderer(renderContextCompactionEvent),
-	reflect.TypeOf(ContextSessionHealthEvent{}):  typedRenderer(renderContextSessionHealthEvent),
-	reflect.TypeOf(ContextBudgetEvent{}):         typedRenderer(renderContextBudgetEvent),
-	reflect.TypeOf(ContextFileAnnotationEvent{}): typedRenderer(renderContextFileAnnotationEvent),
-	reflect.TypeOf(ConfigWarningEvent{}):         typedRenderer(renderConfigWarningEvent),
-	reflect.TypeOf(SkillTruncatedEvent{}):        typedRenderer(renderSkillTruncatedEvent),
-	reflect.TypeOf(SkillStateEvent{}):            typedRenderer(renderSkillStateEvent),
+	reflect.TypeOf(evt.WorkflowHandoffEvent{}):       typedRenderer(renderWorkflowHandoffEvent),
+	reflect.TypeOf(evt.StopReasonEvent{}):            typedRenderer(renderStopReasonEvent),
+	reflect.TypeOf(evt.UserInputEvent{}):             typedRenderer(renderUserInputEvent),
+	reflect.TypeOf(evt.APIRequestEvent{}):            typedRenderer(renderAPIRequestEvent),
+	reflect.TypeOf(evt.APIResponseEvent{}):           typedRenderer(renderAPIResponseEvent),
+	reflect.TypeOf(evt.ContextDiagnosticsEvent{}):    typedRenderer(renderLegacyContextDiagnosticsEvent),
+	reflect.TypeOf(evt.ContextCompactionEvent{}):     typedRenderer(renderContextCompactionEvent),
+	reflect.TypeOf(evt.ContextSessionHealthEvent{}):  typedRenderer(renderContextSessionHealthEvent),
+	reflect.TypeOf(evt.ContextBudgetEvent{}):         typedRenderer(renderContextBudgetEvent),
+	reflect.TypeOf(evt.ContextFileAnnotationEvent{}): typedRenderer(renderContextFileAnnotationEvent),
+	reflect.TypeOf(evt.ConfigWarningEvent{}):         typedRenderer(renderConfigWarningEvent),
+	reflect.TypeOf(evt.SkillTruncatedEvent{}):        typedRenderer(renderSkillTruncatedEvent),
+	reflect.TypeOf(evt.SkillStateEvent{}):            typedRenderer(renderSkillStateEvent),
 	// Replay boundaries are display-only and render no text.
-	reflect.TypeOf(ReplayStartedEvent{}):  func(Event) Segment { return Segment{} },
-	reflect.TypeOf(ReplayFinishedEvent{}): func(Event) Segment { return Segment{} },
+	reflect.TypeOf(evt.ReplayStartedEvent{}):  func(evt.Event) Segment { return Segment{} },
+	reflect.TypeOf(evt.ReplayFinishedEvent{}): func(evt.Event) Segment { return Segment{} },
 	// The failure record is consumed by the transcript lane that owns image
 	// delivery display; until that lane exists it renders no line.
-	reflect.TypeOf(ImageDeliveryFailedEvent{}): func(Event) Segment { return Segment{} },
+	reflect.TypeOf(evt.ImageDeliveryFailedEvent{}): func(evt.Event) Segment { return Segment{} },
 }
 
 func appendField(parts []string, key, value string) []string {
@@ -100,7 +101,7 @@ func advisorHeader(label, model string, useNumber, maxUses int) []string {
 	return parts
 }
 
-func renderRunStartedEvent(payload RunStartedEvent) Segment {
+func renderRunStartedEvent(payload evt.RunStartedEvent) Segment {
 	parts := []string{"run started"}
 	parts = appendField(parts, "mode", payload.Mode)
 	parts = appendField(parts, "model", payload.Model)
@@ -110,7 +111,7 @@ func renderRunStartedEvent(payload RunStartedEvent) Segment {
 	return Segment{Channel: ChannelStatus, Label: "status", Text: strings.Join(parts, " ")}
 }
 
-func renderAssistantMessageEvent(payload AssistantMessageEvent) Segment {
+func renderAssistantMessageEvent(payload evt.AssistantMessageEvent) Segment {
 	parts := []string{}
 	parts = appendIntField(parts, "turn", payload.Turn)
 	parts = appendField(parts, "role", payload.Role)
@@ -118,7 +119,7 @@ func renderAssistantMessageEvent(payload AssistantMessageEvent) Segment {
 	return Segment{Channel: ChannelAssistant, Label: "assistant", Text: strings.Join(parts, " ")}
 }
 
-func renderAssistantChunkEvent(payload AssistantChunkEvent) Segment {
+func renderAssistantChunkEvent(payload evt.AssistantChunkEvent) Segment {
 	parts := []string{}
 	parts = appendIntField(parts, "turn", payload.Turn)
 	parts = appendField(parts, "source", string(payload.Source))
@@ -126,7 +127,7 @@ func renderAssistantChunkEvent(payload AssistantChunkEvent) Segment {
 	return Segment{Channel: ChannelAssistant, Label: "assistant", Text: strings.Join(parts, " ")}
 }
 
-func renderThinkingChunkEvent(payload ThinkingChunkEvent) Segment {
+func renderThinkingChunkEvent(payload evt.ThinkingChunkEvent) Segment {
 	parts := []string{}
 	parts = appendIntField(parts, "turn", payload.Turn)
 	parts = appendField(parts, "source", string(payload.Source))
@@ -134,7 +135,7 @@ func renderThinkingChunkEvent(payload ThinkingChunkEvent) Segment {
 	return Segment{Channel: ChannelStatus, Label: "thinking", Text: strings.Join(parts, " ")}
 }
 
-func renderProviderDiagnosticEvent(payload ProviderDiagnosticEvent) Segment {
+func renderProviderDiagnosticEvent(payload evt.ProviderDiagnosticEvent) Segment {
 	if suppressInTranscript(payload) {
 		return Segment{}
 	}
@@ -150,39 +151,39 @@ func renderProviderDiagnosticEvent(payload ProviderDiagnosticEvent) Segment {
 	return Segment{Channel: ChannelStatus, Label: "status", Text: strings.Join(parts, " ")}
 }
 
-func renderLegacyContextDiagnosticsEvent(payload ContextDiagnosticsEvent) Segment {
+func renderLegacyContextDiagnosticsEvent(payload evt.ContextDiagnosticsEvent) Segment {
 	return Segment{Channel: ChannelStatus, Label: "context", Text: formatContextDiagnosticsEvent(payload)}
 }
 
-func renderContextCompactionEvent(payload ContextCompactionEvent) Segment {
+func renderContextCompactionEvent(payload evt.ContextCompactionEvent) Segment {
 	return Segment{Channel: ChannelStatus, Label: "context", Text: formatAnyContextDiagnosticsEvent(payload)}
 }
 
-func renderContextSessionHealthEvent(payload ContextSessionHealthEvent) Segment {
+func renderContextSessionHealthEvent(payload evt.ContextSessionHealthEvent) Segment {
 	return Segment{Channel: ChannelStatus, Label: "context", Text: formatAnyContextDiagnosticsEvent(payload)}
 }
 
-func renderContextBudgetEvent(payload ContextBudgetEvent) Segment {
+func renderContextBudgetEvent(payload evt.ContextBudgetEvent) Segment {
 	return Segment{Channel: ChannelStatus, Label: "context", Text: formatAnyContextDiagnosticsEvent(payload)}
 }
 
-func renderContextFileAnnotationEvent(payload ContextFileAnnotationEvent) Segment {
+func renderContextFileAnnotationEvent(payload evt.ContextFileAnnotationEvent) Segment {
 	return Segment{Channel: ChannelStatus, Label: "context", Text: formatAnyContextDiagnosticsEvent(payload)}
 }
 
-func renderConfigWarningEvent(payload ConfigWarningEvent) Segment {
+func renderConfigWarningEvent(payload evt.ConfigWarningEvent) Segment {
 	return Segment{Channel: ChannelStatus, Label: "status", Text: payload.Message}
 }
 
-func renderSkillTruncatedEvent(payload SkillTruncatedEvent) Segment {
+func renderSkillTruncatedEvent(payload evt.SkillTruncatedEvent) Segment {
 	return Segment{Channel: ChannelStatus, Label: "status", Text: payload.Message()}
 }
 
-func renderSkillStateEvent(payload SkillStateEvent) Segment {
+func renderSkillStateEvent(payload evt.SkillStateEvent) Segment {
 	return Segment{Channel: ChannelStatus, Label: "status", Text: "skill " + payload.Name + " " + payload.State}
 }
 
-func renderModelCallStartedEvent(payload ModelCallStartedEvent) Segment {
+func renderModelCallStartedEvent(payload evt.ModelCallStartedEvent) Segment {
 	return Segment{
 		Channel: ChannelStatus,
 		Label:   "status",
@@ -190,7 +191,7 @@ func renderModelCallStartedEvent(payload ModelCallStartedEvent) Segment {
 	}
 }
 
-func renderModelCallFinishedEvent(payload ModelCallFinishedEvent) Segment {
+func renderModelCallFinishedEvent(payload evt.ModelCallFinishedEvent) Segment {
 	parts := []string{
 		fmt.Sprintf("model turn=%d finished", payload.Turn),
 	}
@@ -220,37 +221,37 @@ func renderModelCallFinishedEvent(payload ModelCallFinishedEvent) Segment {
 // this back to preserve whitespace.
 const maxRenderedToolFieldRunes = 2048
 
-func renderToolCallStartedEvent(payload ToolCallStartedEvent) Segment {
+func renderToolCallStartedEvent(payload evt.ToolCallStartedEvent) Segment {
 	parts := []string{
 		fmt.Sprintf("turn=%d start", payload.Turn),
 	}
 	parts = appendField(parts, "tool", payload.Tool)
 	parts = appendField(parts, "id", payload.CallID)
 	if len(payload.Arguments) > 0 {
-		parts = append(parts, fmt.Sprintf("args=%s", TruncateWithEllipsis(CompactJSON(payload.Arguments), maxRenderedToolFieldRunes)))
+		parts = append(parts, fmt.Sprintf("args=%s", evt.TruncateWithEllipsis(CompactJSON(payload.Arguments), maxRenderedToolFieldRunes)))
 	}
 	return Segment{Channel: ChannelTool, Label: "tool", Text: strings.Join(parts, " ")}
 }
 
-func renderToolCallQueuedEvent(payload ToolCallQueuedEvent) Segment {
+func renderToolCallQueuedEvent(payload evt.ToolCallQueuedEvent) Segment {
 	parts := []string{
 		fmt.Sprintf("turn=%d queued", payload.Turn),
 	}
 	parts = appendField(parts, "tool", payload.Tool)
 	parts = appendField(parts, "id", payload.CallID)
 	if len(payload.Arguments) > 0 {
-		parts = append(parts, fmt.Sprintf("args=%s", TruncateWithEllipsis(CompactJSON(payload.Arguments), maxRenderedToolFieldRunes)))
+		parts = append(parts, fmt.Sprintf("args=%s", evt.TruncateWithEllipsis(CompactJSON(payload.Arguments), maxRenderedToolFieldRunes)))
 	}
 	return Segment{Channel: ChannelTool, Label: "tool", Text: strings.Join(parts, " ")}
 }
 
-func renderToolCallFinishedEvent(payload ToolCallFinishedEvent) Segment {
+func renderToolCallFinishedEvent(payload evt.ToolCallFinishedEvent) Segment {
 	parts := []string{
 		fmt.Sprintf("turn=%d end", payload.Turn),
 	}
 	parts = appendField(parts, "tool", payload.Tool)
 	parts = appendField(parts, "id", payload.CallID)
-	parts = appendField(parts, "result", TruncateWithEllipsis(payload.Result, maxRenderedToolFieldRunes))
+	parts = appendField(parts, "result", evt.TruncateWithEllipsis(payload.Result, maxRenderedToolFieldRunes))
 	channel := ChannelTool
 	label := "tool"
 	if payload.Error != "" {
@@ -260,11 +261,11 @@ func renderToolCallFinishedEvent(payload ToolCallFinishedEvent) Segment {
 	return Segment{Channel: channel, Label: label, Text: strings.Join(parts, " ")}
 }
 
-func renderBashArtifactTruncatedEvent(payload BashArtifactTruncatedEvent) Segment {
+func renderBashArtifactTruncatedEvent(payload evt.BashArtifactTruncatedEvent) Segment {
 	return Segment{Channel: ChannelStatus, Label: "bash artifact", Text: payload.Message}
 }
 
-func renderDelegationAcceptedEvent(payload DelegationAcceptedEvent) Segment {
+func renderDelegationAcceptedEvent(payload evt.DelegationAcceptedEvent) Segment {
 	parts := []string{}
 	parts = appendField(parts, "call", payload.CallID)
 	parts = appendField(parts, "agent", payload.AgentID)
@@ -273,7 +274,7 @@ func renderDelegationAcceptedEvent(payload DelegationAcceptedEvent) Segment {
 	return Segment{Channel: ChannelStatus, Label: "delegation accepted", Text: strings.Join(parts, " ")}
 }
 
-func renderDelegationCompleteEvent(payload DelegationCompleteEvent) Segment {
+func renderDelegationCompleteEvent(payload evt.DelegationCompleteEvent) Segment {
 	parts := []string{payload.AgentID}
 	parts = appendField(parts, "status", payload.Status)
 	parts = appendIntField(parts, "turns", payload.TurnCount)
@@ -289,14 +290,14 @@ func renderDelegationCompleteEvent(payload DelegationCompleteEvent) Segment {
 	return Segment{Channel: ChannelStatus, Label: "delegation complete", Text: strings.Join(parts, " ")}
 }
 
-func renderAdvisorStartedEvent(payload AdvisorStartedEvent) Segment {
+func renderAdvisorStartedEvent(payload evt.AdvisorStartedEvent) Segment {
 	parts := advisorHeader("advisor started", payload.Model, payload.UseNumber, payload.MaxUses)
 	return Segment{Channel: ChannelStatus, Label: "advisor", Text: strings.Join(parts, " ")}
 }
 
-func renderAdvisorCompleteEvent(payload AdvisorCompleteEvent) Segment {
+func renderAdvisorCompleteEvent(payload evt.AdvisorCompleteEvent) Segment {
 	parts := advisorHeader("advisor complete", payload.Model, payload.UseNumber, payload.MaxUses)
-	parts = appendField(parts, "note", TruncateWithEllipsis(payload.Note, 240))
+	parts = appendField(parts, "note", evt.TruncateWithEllipsis(payload.Note, 240))
 	if payload.Truncated {
 		parts = append(parts, "truncated=true")
 	}
@@ -312,7 +313,7 @@ func renderAdvisorCompleteEvent(payload AdvisorCompleteEvent) Segment {
 	return Segment{Channel: channel, Label: label, Text: strings.Join(parts, " ")}
 }
 
-func renderAdvisorBudgetExhaustedEvent(payload AdvisorBudgetExhaustedEvent) Segment {
+func renderAdvisorBudgetExhaustedEvent(payload evt.AdvisorBudgetExhaustedEvent) Segment {
 	parts := []string{"advisor budget exhausted"}
 	parts = appendField(parts, "model", payload.Model)
 	if payload.MaxUses > 0 {
@@ -326,7 +327,7 @@ func renderAdvisorBudgetExhaustedEvent(payload AdvisorBudgetExhaustedEvent) Segm
 // display line; SanitizeDisplayText leaves newlines and tabs in place.
 var advisorPendingLabelReplacer = strings.NewReplacer("\n", " ", "\t", " ", "\r", " ")
 
-func renderAdvisorPendingInvestigationsEvent(payload AdvisorPendingInvestigationsEvent) Segment {
+func renderAdvisorPendingInvestigationsEvent(payload evt.AdvisorPendingInvestigationsEvent) Segment {
 	parts := []string{"advisor not called"}
 	labels := make([]string, 0, len(payload.Pending))
 	for _, label := range payload.Pending {
@@ -339,7 +340,7 @@ func renderAdvisorPendingInvestigationsEvent(payload AdvisorPendingInvestigation
 	return Segment{Channel: ChannelStatus, Label: "advisor", Text: strings.Join(parts, " ")}
 }
 
-func renderPhaseTransitionEvent(payload PhaseTransitionEvent) Segment {
+func renderPhaseTransitionEvent(payload evt.PhaseTransitionEvent) Segment {
 	parts := []string{"phase transition"}
 	if payload.From != "" || payload.To != "" {
 		parts = append(parts, fmt.Sprintf("%s -> %s", fallback(payload.From, "?"), fallback(payload.To, "?")))
@@ -359,7 +360,7 @@ func renderPhaseTransitionEvent(payload PhaseTransitionEvent) Segment {
 	return Segment{Channel: ChannelStatus, Label: "phase", Text: strings.Join(parts, " ")}
 }
 
-func renderPhaseIndicatorEvent(payload PhaseIndicatorEvent) Segment {
+func renderPhaseIndicatorEvent(payload evt.PhaseIndicatorEvent) Segment {
 	parts := []string{"phase"}
 	if payload.Phase != "" {
 		parts = append(parts, payload.Phase)
@@ -376,12 +377,12 @@ func renderPhaseIndicatorEvent(payload PhaseIndicatorEvent) Segment {
 	return Segment{Channel: ChannelStatus, Label: "phase", Text: strings.Join(parts, " ")}
 }
 
-func renderApprovalEvent(event Event, payload ApprovalEvent) Segment {
+func renderApprovalEvent(event evt.Event, payload evt.ApprovalEvent) Segment {
 	status := "requested"
 	switch event.Type {
-	case EventTypeApprovalAccepted:
+	case evt.EventTypeApprovalAccepted:
 		status = "accepted"
-	case EventTypeApprovalDenied:
+	case evt.EventTypeApprovalDenied:
 		status = "denied"
 	}
 	parts := []string{
@@ -429,7 +430,7 @@ func approvalOutsidePathLines(paths []string, count int) []string {
 	return lines
 }
 
-func renderWorkflowHandoffEvent(payload WorkflowHandoffEvent) Segment {
+func renderWorkflowHandoffEvent(payload evt.WorkflowHandoffEvent) Segment {
 	parts := []string{"workflow handoff"}
 	if payload.Decision != "" {
 		parts = append(parts, payload.Decision)
@@ -440,7 +441,7 @@ func renderWorkflowHandoffEvent(payload WorkflowHandoffEvent) Segment {
 	return Segment{Channel: ChannelStatus, Label: "handoff", Text: strings.Join(parts, " ")}
 }
 
-func renderStopReasonEvent(payload StopReasonEvent) Segment {
+func renderStopReasonEvent(payload evt.StopReasonEvent) Segment {
 	parts := []string{}
 	if payload.Summary != "" {
 		parts = append(parts, payload.Summary)
@@ -461,20 +462,20 @@ func renderStopReasonEvent(payload StopReasonEvent) Segment {
 	return Segment{Channel: channel, Label: label, Text: strings.Join(parts, " ")}
 }
 
-func renderUserInputEvent(payload UserInputEvent) Segment {
+func renderUserInputEvent(payload evt.UserInputEvent) Segment {
 	parts := []string{}
 	parts = appendField(parts, "mode", payload.Mode)
 	parts = appendField(parts, "content", payload.Content)
 	return Segment{Channel: ChannelStatus, Label: "input", Text: strings.Join(parts, " ")}
 }
 
-func renderAPIRequestEvent(payload APIRequestEvent) Segment {
+func renderAPIRequestEvent(payload evt.APIRequestEvent) Segment {
 	parts := []string{}
 	parts = appendField(parts, "model", payload.Model)
 	return Segment{Channel: ChannelStatus, Label: "api", Text: joinOrFallback(parts, "request")}
 }
 
-func renderAPIResponseEvent(payload APIResponseEvent) Segment {
+func renderAPIResponseEvent(payload evt.APIResponseEvent) Segment {
 	parts := []string{}
 	parts = appendField(parts, "finish", payload.FinishReason)
 	channel := ChannelStatus
@@ -487,18 +488,18 @@ func renderAPIResponseEvent(payload APIResponseEvent) Segment {
 	return Segment{Channel: channel, Label: label, Text: text}
 }
 
-func renderUnknownEvent(event Event) Segment {
+func renderUnknownEvent(event evt.Event) Segment {
 	if event.Type == "" {
 		return Segment{}
 	}
 	if event.Payload == nil {
 		return Segment{Channel: ChannelStatus, Label: "status", Text: event.Type}
 	}
-	return Segment{Channel: ChannelStatus, Label: "status", Text: fmt.Sprintf("%s %s", event.Type, TruncateWithEllipsis(CompactJSON(event.Payload), maxRenderedToolFieldRunes))}
+	return Segment{Channel: ChannelStatus, Label: "status", Text: fmt.Sprintf("%s %s", event.Type, evt.TruncateWithEllipsis(CompactJSON(event.Payload), maxRenderedToolFieldRunes))}
 }
 
 // FormatEvent renders an event into the plain-text line shown in stream output.
-func FormatEvent(event Event) string {
+func FormatEvent(event evt.Event) string {
 	return formatSegment(renderEvent(event))
 }
 

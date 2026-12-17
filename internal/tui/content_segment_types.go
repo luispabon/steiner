@@ -1,7 +1,7 @@
 package tui
 
 import (
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/toolpreview"
 )
 
@@ -36,7 +36,7 @@ type thinkingBlockData struct {
 	collapsed bool   // default true
 	body      string // full content
 	streaming bool   // true while chunks are still arriving
-	source    output.ChunkSource
+	source    evt.ChunkSource
 }
 
 // approvalRequest is the request-scoped payload shared by the active tray

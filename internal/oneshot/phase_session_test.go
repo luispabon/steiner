@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	"github.com/luispabon/steiner/internal/agent"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/session"
 )
 
@@ -39,7 +39,7 @@ func newPhaseSessionFixture(t *testing.T, runner PhaseRunner) (*Orchestrator, *r
 	}
 	t.Cleanup(func() { _ = lock.Release() })
 
-	var events []output.Event
+	var events []evt.Event
 	o := newHeartbeatTestOrchestrator(runner, &events)
 	sessions := &recordingSessionStore{}
 	o.deps.SessionStore = sessions

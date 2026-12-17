@@ -16,7 +16,7 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/tool"
@@ -38,11 +38,11 @@ func TestBuildChildRunRequestTransportSessions(t *testing.T) {
 
 func TestWithAgentScopeAddsAgentType(t *testing.T) {
 	t.Parallel()
-	var got output.Event
-	sink := withAgentScope("child-1", AgentTypeCode, output.SinkFunc(func(event output.Event) {
+	var got evt.Event
+	sink := withAgentScope("child-1", AgentTypeCode, evt.SinkFunc(func(event evt.Event) {
 		got = event
 	}))
-	sink.Emit(output.Event{Type: output.EventTypeAPIRequest})
+	sink.Emit(evt.Event{Type: evt.EventTypeAPIRequest})
 	if got.Scope.AgentID != "child-1" || got.Scope.AgentType != string(AgentTypeCode) {
 		t.Fatalf("scope = %#v, want agent ID child-1 and type %s", got.Scope, AgentTypeCode)
 	}
@@ -212,7 +212,7 @@ func TestBuildChildRunRequireImagesOnlyForVisionWithImages(t *testing.T) {
 		SubAgentCfg: config.SubAgentConfig{MaxFollowUps: 100},
 		ParentReg:   tool.NewRegistry(tool.ToolDef{Name: "read", Handler: func(context.Context, map[string]any) (any, error) { return nil, nil }}),
 		Provider:    stubProvider{},
-		Events:      output.NoopSink{},
+		Events:      evt.NoopSink{},
 		WorkDir:     "/tmp/work",
 	}
 	image := provider.ImageBlock{MediaType: "image/png", Data: "abc"}
@@ -768,7 +768,7 @@ func TestBuildChildRunDoesNotInheritActiveSkills(t *testing.T) {
 	deps := SubAgentHandlerDeps{
 		ParentReg:   parent,
 		SubAgentCfg: config.SubAgentConfig{MaxFollowUps: 100},
-		Events:      output.NoopSink{},
+		Events:      evt.NoopSink{},
 		WorkDir:     "/tmp/work",
 		Provider:    stubProvider{},
 	}
@@ -801,7 +801,7 @@ func TestBuildChildRunAllowedTools(t *testing.T) {
 	deps := SubAgentHandlerDeps{
 		ParentReg:   parent,
 		SubAgentCfg: config.SubAgentConfig{MaxFollowUps: 100},
-		Events:      output.NoopSink{},
+		Events:      evt.NoopSink{},
 		WorkDir:     "/tmp/work",
 		Provider:    stubProvider{},
 	}
@@ -845,7 +845,7 @@ func TestBuildChildRunResultToolSurface(t *testing.T) {
 	deps := SubAgentHandlerDeps{
 		ParentReg:   parent,
 		SubAgentCfg: config.SubAgentConfig{MaxFollowUps: 100},
-		Events:      output.NoopSink{},
+		Events:      evt.NoopSink{},
 		WorkDir:     "/tmp/work",
 	}
 
@@ -897,7 +897,7 @@ func TestBuildChildRunUsesProvidedWorkDir(t *testing.T) {
 	deps := SubAgentHandlerDeps{
 		ParentReg:   parent,
 		SubAgentCfg: config.SubAgentConfig{MaxFollowUps: 100},
-		Events:      output.NoopSink{},
+		Events:      evt.NoopSink{},
 		WorkDir:     workDir,
 		Provider:    stubProvider{},
 	}
@@ -947,7 +947,7 @@ func TestBuildChildRunThreadsMaxParallelTools(t *testing.T) {
 	deps := SubAgentHandlerDeps{
 		ParentReg:        parent,
 		SubAgentCfg:      config.SubAgentConfig{MaxFollowUps: 100},
-		Events:           output.NoopSink{},
+		Events:           evt.NoopSink{},
 		WorkDir:          "/tmp/work",
 		Provider:         stubProvider{},
 		MaxParallelTools: 7,
@@ -985,7 +985,7 @@ func TestBuildChildRunThreadsToolOutputMaxBytes(t *testing.T) {
 	deps := SubAgentHandlerDeps{
 		ParentReg:      parent,
 		SubAgentCfg:    config.SubAgentConfig{MaxFollowUps: 100},
-		Events:         output.NoopSink{},
+		Events:         evt.NoopSink{},
 		WorkDir:        "/tmp/work",
 		Provider:       stubProvider{},
 		Sandbox:        tool.Unsandboxed{},
@@ -1017,7 +1017,7 @@ func TestBuildChildRunDefaultToolOutputMaxBytesWhenUnset(t *testing.T) {
 	deps := SubAgentHandlerDeps{
 		ParentReg:   parent,
 		SubAgentCfg: config.SubAgentConfig{MaxFollowUps: 100},
-		Events:      output.NoopSink{},
+		Events:      evt.NoopSink{},
 		WorkDir:     "/tmp/work",
 		Provider:    stubProvider{},
 		Sandbox:     tool.Unsandboxed{},
@@ -1052,7 +1052,7 @@ func TestBuildChildRunThreadsPathsBlockedPaths(t *testing.T) {
 	deps := SubAgentHandlerDeps{
 		ParentReg:      parent,
 		SubAgentCfg:    config.SubAgentConfig{MaxFollowUps: 100},
-		Events:         output.NoopSink{},
+		Events:         evt.NoopSink{},
 		WorkDir:        workDir,
 		Provider:       stubProvider{},
 		ExecutorConfig: tool.ExecutorConfigFromConfig(config.Config{Paths: config.PathsConfig{BlockedPaths: []string{workDir + "/secrets"}}}),
@@ -1084,7 +1084,7 @@ func TestBuildChildRunThreadsContextManagement(t *testing.T) {
 	deps := SubAgentHandlerDeps{
 		ParentReg:         parent,
 		SubAgentCfg:       config.SubAgentConfig{MaxFollowUps: 100},
-		Events:            output.NoopSink{},
+		Events:            evt.NoopSink{},
 		WorkDir:           "/tmp/work",
 		Provider:          stubProvider{},
 		ContextManagement: config.ContextManagementConfig{ReadAnnotations: false},
@@ -1108,7 +1108,7 @@ func TestBuildChildRunIncludesModel(t *testing.T) {
 	deps := SubAgentHandlerDeps{
 		ParentReg:     parent,
 		SubAgentCfg:   config.SubAgentConfig{MaxFollowUps: 100},
-		Events:        output.NoopSink{},
+		Events:        evt.NoopSink{},
 		WorkDir:       "/tmp/work",
 		Provider:      stubProvider{},
 		ResolvedModel: provider.ResolvedModel{BackendModelID: "test-model"},
@@ -1132,7 +1132,7 @@ func TestBuildChildRunIncludesMaxTokens(t *testing.T) {
 	deps := SubAgentHandlerDeps{
 		ParentReg:   parent,
 		SubAgentCfg: config.SubAgentConfig{MaxFollowUps: 100},
-		Events:      output.NoopSink{},
+		Events:      evt.NoopSink{},
 		WorkDir:     "/tmp/work",
 		Provider:    stubProvider{},
 		MaxTokens:   &mt,
@@ -1158,7 +1158,7 @@ func TestBuildChildRunIncludesModelBudget(t *testing.T) {
 	deps := SubAgentHandlerDeps{
 		ParentReg:   parent,
 		SubAgentCfg: config.SubAgentConfig{MaxFollowUps: 100},
-		Events:      output.NoopSink{},
+		Events:      evt.NoopSink{},
 		WorkDir:     "/tmp/work",
 		Provider:    stubProvider{},
 		ResolvedModel: provider.ResolvedModel{
@@ -1198,7 +1198,7 @@ func TestBuildChildRunIncludesStreamingPreferred(t *testing.T) {
 	deps := SubAgentHandlerDeps{
 		ParentReg:          parent,
 		SubAgentCfg:        config.SubAgentConfig{},
-		Events:             output.NoopSink{},
+		Events:             evt.NoopSink{},
 		WorkDir:            "/tmp/work",
 		Provider:           stubProvider{},
 		StreamingPreferred: true,
@@ -1221,7 +1221,7 @@ func TestBuildChildRunIncludesTurnTimeout(t *testing.T) {
 	deps := SubAgentHandlerDeps{
 		ParentReg:   parent,
 		SubAgentCfg: config.SubAgentConfig{MaxFollowUps: 100},
-		Events:      output.NoopSink{},
+		Events:      evt.NoopSink{},
 		WorkDir:     "/tmp/work",
 		Provider:    stubProvider{},
 	}
@@ -1362,7 +1362,7 @@ func TestBuildChildRun(t *testing.T) {
 			deps := SubAgentHandlerDeps{
 				ParentReg:   parent,
 				SubAgentCfg: config.SubAgentConfig{MaxFollowUps: 100},
-				Events:      output.NoopSink{},
+				Events:      evt.NoopSink{},
 				WorkDir:     "/tmp/work",
 				Provider:    stubProvider{},
 			}
@@ -1395,7 +1395,7 @@ func TestBuildChildRunRecorderPropagation(t *testing.T) {
 		deps := SubAgentHandlerDeps{
 			ParentReg:     parent,
 			SubAgentCfg:   config.SubAgentConfig{MaxFollowUps: 100},
-			Events:        output.NoopSink{},
+			Events:        evt.NoopSink{},
 			WorkDir:       "/tmp/work",
 			Provider:      stubProvider{},
 			UsageRecorder: rec,
@@ -1413,7 +1413,7 @@ func TestBuildChildRunRecorderPropagation(t *testing.T) {
 		deps := SubAgentHandlerDeps{
 			ParentReg:     parent,
 			SubAgentCfg:   config.SubAgentConfig{MaxFollowUps: 100},
-			Events:        output.NoopSink{},
+			Events:        evt.NoopSink{},
 			WorkDir:       "/tmp/work",
 			Provider:      stubProvider{},
 			UsageRecorder: nil,
@@ -1440,7 +1440,7 @@ func TestBuildChildRunAgentScopePropagation(t *testing.T) {
 	deps := SubAgentHandlerDeps{
 		ParentReg:   parent,
 		SubAgentCfg: config.SubAgentConfig{MaxFollowUps: 100},
-		Events:      output.NoopSink{},
+		Events:      evt.NoopSink{},
 		WorkDir:     "/tmp/work",
 		Provider:    stubProvider{},
 	}
@@ -1471,7 +1471,7 @@ func TestBuildChildRunSandboxDisabled(t *testing.T) {
 	deps := SubAgentHandlerDeps{
 		ParentReg:      parent,
 		SubAgentCfg:    config.SubAgentConfig{MaxFollowUps: 100},
-		Events:         output.NoopSink{},
+		Events:         evt.NoopSink{},
 		WorkDir:        "/tmp/work",
 		Provider:       stubProvider{},
 		SandboxEnabled: false, // no sandbox
@@ -1501,7 +1501,7 @@ func TestBuildChildRunSandboxEnabled(t *testing.T) {
 	deps := SubAgentHandlerDeps{
 		ParentReg:             parent,
 		SubAgentCfg:           config.SubAgentConfig{MaxFollowUps: 100},
-		Events:                output.NoopSink{},
+		Events:                evt.NoopSink{},
 		WorkDir:               "/tmp/work",
 		Provider:              stubProvider{},
 		SandboxEnabled:        true,
@@ -1557,7 +1557,7 @@ func TestChildBashIsSandboxed(t *testing.T) {
 	deps := SubAgentHandlerDeps{
 		ParentReg:   parent,
 		SubAgentCfg: config.SubAgentConfig{MaxFollowUps: 100},
-		Events:      output.NoopSink{},
+		Events:      evt.NoopSink{},
 		WorkDir:     workDir,
 		Provider:    stubProvider{},
 		Sandbox:     wrapper,
@@ -1602,7 +1602,7 @@ func TestChildModeGetterAppliesReadOnlyProjectInPlanMode(t *testing.T) {
 	deps := SubAgentHandlerDeps{
 		ParentReg:   parent,
 		SubAgentCfg: config.SubAgentConfig{MaxFollowUps: 100},
-		Events:      output.NoopSink{},
+		Events:      evt.NoopSink{},
 		WorkDir:     workDir,
 		Provider:    stubProvider{},
 		Sandbox:     wrapper,
@@ -1655,7 +1655,7 @@ func TestChildReadOnlyBashContextByAgentType(t *testing.T) {
 			deps := SubAgentHandlerDeps{
 				ParentReg:      parent,
 				SubAgentCfg:    config.SubAgentConfig{MaxFollowUps: 100},
-				Events:         output.NoopSink{},
+				Events:         evt.NoopSink{},
 				WorkDir:        "/tmp/work",
 				Provider:       stubProvider{},
 				SandboxEnabled: true,
@@ -1895,7 +1895,7 @@ func TestBuildChildRunSandboxTmpDir(t *testing.T) {
 			deps := SubAgentHandlerDeps{
 				ParentReg:      parent,
 				SubAgentCfg:    config.SubAgentConfig{MaxFollowUps: 100},
-				Events:         output.NoopSink{},
+				Events:         evt.NoopSink{},
 				WorkDir:        workDir,
 				Provider:       stubProvider{},
 				ExecutorConfig: tool.ExecutorConfigFromConfig(config.Config{Paths: config.PathsConfig{ProjectRootOnly: true}}),

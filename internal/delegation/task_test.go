@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/luispabon/steiner/internal/agent"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/provider"
 )
 
@@ -178,7 +178,7 @@ func TestSpawnDelegate_DoesNotEmitStartedEvent(t *testing.T) {
 		t.Fatalf("SpawnDelegate error: %v", err)
 	}
 	for _, event := range sink.events {
-		if event.Type == output.EventTypeDelegationStarted {
+		if event.Type == evt.EventTypeDelegationStarted {
 			t.Error("SpawnDelegate emitted a DelegationStarted event")
 		}
 	}

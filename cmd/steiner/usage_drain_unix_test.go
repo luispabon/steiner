@@ -14,7 +14,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/usagestats"
 )
 
@@ -36,7 +36,7 @@ func TestCloseRuntimeDrainsUsageStatsWriter(t *testing.T) {
 	})
 	waitForUsageStatsClaim(t, path)
 
-	rt := cliRuntime{usageRecorder: rec, events: output.NoopSink{}}
+	rt := cliRuntime{usageRecorder: rec, events: evt.NoopSink{}}
 	closed := make(chan struct{})
 	go func() {
 		defer close(closed)
@@ -89,8 +89,8 @@ func TestCloseRuntimeWarnsWhenUsageStatsDrainExpires(t *testing.T) {
 	waitForUsageStatsClaim(t, path)
 
 	var mu sync.Mutex
-	var events []output.Event
-	sink := output.SinkFunc(func(event output.Event) {
+	var events []evt.Event
+	sink := evt.SinkFunc(func(event evt.Event) {
 		mu.Lock()
 		events = append(events, event)
 		mu.Unlock()
@@ -109,7 +109,7 @@ func TestCloseRuntimeWarnsWhenUsageStatsDrainExpires(t *testing.T) {
 	}
 
 	mu.Lock()
-	emitted := append([]output.Event(nil), events...)
+	emitted := append([]evt.Event(nil), events...)
 	mu.Unlock()
 	warned := false
 	for _, event := range emitted {
@@ -171,8 +171,8 @@ func TestCloseRuntimeWarnsWhenUsageStatsBatchIsDropped(t *testing.T) {
 	})
 
 	var mu sync.Mutex
-	var events []output.Event
-	sink := output.SinkFunc(func(event output.Event) {
+	var events []evt.Event
+	sink := evt.SinkFunc(func(event evt.Event) {
 		mu.Lock()
 		events = append(events, event)
 		mu.Unlock()
@@ -181,7 +181,7 @@ func TestCloseRuntimeWarnsWhenUsageStatsBatchIsDropped(t *testing.T) {
 	closeRuntime(&rt)
 
 	mu.Lock()
-	emitted := append([]output.Event(nil), events...)
+	emitted := append([]evt.Event(nil), events...)
 	mu.Unlock()
 	warned := false
 	for _, event := range emitted {

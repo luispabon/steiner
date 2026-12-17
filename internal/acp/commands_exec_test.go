@@ -8,8 +8,8 @@ import (
 	"testing"
 
 	"github.com/luispabon/steiner/internal/agent"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/interactive"
-	"github.com/luispabon/steiner/internal/output"
 )
 
 func TestRunControlCommand(t *testing.T) {
@@ -290,8 +290,8 @@ func TestOwnedCommandSubmissionFitsOwnershipAdmit(t *testing.T) {
 		if len(actions.invocations) != 1 || actions.invocations[0].SubmissionID != entry.id {
 			t.Fatalf("invocations = %#v, want one carrying submission id %q", actions.invocations, entry.id)
 		}
-		own.observe(output.NewUserInputEventWithSubmission("/plan go", "", nil, entry.id))
-		own.observe(output.NewConversationStateEvent("idle", false, 0, false))
+		own.observe(evt.NewUserInputEventWithSubmission("/plan go", "", nil, entry.id))
+		own.observe(evt.NewConversationStateEvent("idle", false, 0, false))
 		select {
 		case res := <-entry.done:
 			if res.err != nil || res.outcome != outcomeEndTurn {

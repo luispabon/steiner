@@ -10,8 +10,8 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/delegation"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/interactive"
-	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/session"
 	"github.com/luispabon/steiner/internal/tool"
@@ -392,7 +392,7 @@ func newDelegationEpochSession(t *testing.T, store *session.Store) *interactive.
 	cfg := testRuntimeConfig("test-model")
 	rt := cliRuntime{
 		cfg:          cfg,
-		events:       output.NoopSink{},
+		events:       evt.NoopSink{},
 		workDir:      t.TempDir(),
 		homeDir:      t.TempDir(),
 		sessionStore: store,
@@ -442,7 +442,7 @@ func TestInteractiveSessionWiresSubAgentOutputPersistence(t *testing.T) {
 	sup := delegation.NewSupervisor(delegation.SupervisorOptions{})
 	sess, err := buildInteractiveSession(cliRuntime{
 		cfg:                  testRuntimeConfig("test-model"),
-		events:               output.NoopSink{},
+		events:               evt.NoopSink{},
 		workDir:              t.TempDir(),
 		homeDir:              t.TempDir(),
 		sessionStore:         store,

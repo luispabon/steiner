@@ -5,7 +5,7 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 // appendModelCallStartedEvent opens a new attempt identity for a root model
@@ -21,7 +21,7 @@ import (
 // under the attempt that streamed it. Otherwise that text would be retagged
 // with the new attempt, and a reset inside the new call would discard output
 // the previous call owned.
-func (b *contentBuffer) appendModelCallStartedEvent(event output.Event) {
+func (b *contentBuffer) appendModelCallStartedEvent(event evt.Event) {
 	if event.Scope.AgentID != "" {
 		return
 	}
@@ -33,7 +33,7 @@ func (b *contentBuffer) appendModelCallStartedEvent(event output.Event) {
 // appendAPIResponseEvent ends the provider response: it always flushes the
 // pending stream, and closes the root discard window only for a root response.
 // A child response runs alongside the root call and must leave that window open.
-func (b *contentBuffer) appendAPIResponseEvent(event output.Event) {
+func (b *contentBuffer) appendAPIResponseEvent(event evt.Event) {
 	b.finishStreaming()
 	if event.Scope.AgentID == "" {
 		b.modelCallActive = false
@@ -123,20 +123,20 @@ func streamedSegmentKind(kind contentSegmentKind) bool {
 	return kind == segmentAssistantMarkdown || kind == segmentThinkingBlock
 }
 
-func (b *contentBuffer) appendThinkingChunkEvent(event output.Event) {
+func (b *contentBuffer) appendThinkingChunkEvent(event evt.Event) {
 	if b.compaction.SuppressThinking() {
 		return
 	}
-	if payload, ok := event.Payload.(output.ThinkingChunkEvent); ok {
+	if payload, ok := event.Payload.(evt.ThinkingChunkEvent); ok {
 		b.appendThinkingChunk(payload.Content, payload.Source, b.streamAttemptFor(event))
 	}
 }
 
-func (b *contentBuffer) appendAssistantChunkEvent(event output.Event) {
+func (b *contentBuffer) appendAssistantChunkEvent(event evt.Event) {
 	if b.compaction.SuppressThinking() {
 		return
 	}
-	if payload, ok := event.Payload.(output.AssistantChunkEvent); ok {
+	if payload, ok := event.Payload.(evt.AssistantChunkEvent); ok {
 		b.appendAssistantChunk(payload.Content, payload.Source, b.streamAttemptFor(event))
 	}
 }
@@ -145,18 +145,18 @@ func (b *contentBuffer) appendAssistantChunkEvent(event output.Event) {
 // root model call for a root event, and zero for a child event that no
 // delegation could bind. An unbound child chunk is not part of the root
 // response, so a root retry reset must not discard its text.
-func (b *contentBuffer) streamAttemptFor(event output.Event) uint64 {
+func (b *contentBuffer) streamAttemptFor(event evt.Event) uint64 {
 	if event.Scope.AgentID != "" {
 		return 0
 	}
 	return b.streamAttempt
 }
 
-func (b *contentBuffer) appendAssistantMessageEvent(event output.Event) {
+func (b *contentBuffer) appendAssistantMessageEvent(event evt.Event) {
 	if b.compaction.SuppressThinking() {
 		return
 	}
-	if payload, ok := event.Payload.(output.AssistantMessageEvent); ok && payload.Content != "" && !b.hadChunks {
+	if payload, ok := event.Payload.(evt.AssistantMessageEvent); ok && payload.Content != "" && !b.hadChunks {
 		b.finishStreaming()
 		b.appendMarkdownBlock(payload.Content)
 	}
@@ -211,7 +211,7 @@ func stripThinkingMarkers(text string) string {
 	return strings.ReplaceAll(text, "**", "")
 }
 
-func (b *contentBuffer) appendThinkingChunk(text string, source output.ChunkSource, attempt uint64) {
+func (b *contentBuffer) appendThinkingChunk(text string, source evt.ChunkSource, attempt uint64) {
 	if text == "" {
 		return
 	}
@@ -279,7 +279,7 @@ func (b *contentBuffer) finalizeThinkingBlock() {
 	}
 }
 
-func (b *contentBuffer) appendAssistantChunk(text string, source output.ChunkSource, attempt uint64) {
+func (b *contentBuffer) appendAssistantChunk(text string, source evt.ChunkSource, attempt uint64) {
 	if text == "" {
 		return
 	}

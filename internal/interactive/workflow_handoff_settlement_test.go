@@ -13,7 +13,7 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/session"
 	"github.com/luispabon/steiner/internal/skill"
@@ -60,8 +60,8 @@ func TestAcceptedWorkflowHandoffWaitRunsIncludesSettlementSave(t *testing.T) {
 	requested := make(chan struct{}, 1)
 	s := testNewSession(t, Dependencies{
 		SessionStore: store,
-		BaseEvents: output.SinkFunc(func(event output.Event) {
-			if event.Type == output.EventTypeWorkflowHandoffRequested {
+		BaseEvents: evt.SinkFunc(func(event evt.Event) {
+			if event.Type == evt.EventTypeWorkflowHandoffRequested {
 				requested <- struct{}{}
 			}
 		}),
@@ -86,7 +86,7 @@ func TestAcceptedWorkflowHandoffWaitRunsIncludesSettlementSave(t *testing.T) {
 		close(requestStarted)
 		// Fixture only: model the tool path's early stop event. Production
 		// StopReason ordering is not proven by this test.
-		s.EventSink().Emit(output.NewStopReasonEvent(1, "workflow_handoff", nil))
+		s.EventSink().Emit(evt.NewStopReasonEvent(1, "workflow_handoff", nil))
 		<-resumeRunner
 		final := append(append([]agent.Message(nil), conv...), agent.Message{Role: agent.MessageRoleAssistant, Content: "final handoff turn"})
 		return RunResult{Conversation: final, WorkflowHandoff: &returnTransition}, nil
@@ -247,8 +247,8 @@ func TestSettleWorkflowHandoffFullOrder(t *testing.T) {
 		}
 		return RunResult{Conversation: append(cloneMessages(conv), agent.Message{Role: agent.MessageRoleAssistant, Content: "answer"})}, nil
 	})
-	sink := output.SinkFunc(func(event output.Event) {
-		payload, ok := event.Payload.(output.UserInputEvent)
+	sink := evt.SinkFunc(func(event evt.Event) {
+		payload, ok := event.Payload.(evt.UserInputEvent)
 		if !ok {
 			return
 		}
@@ -477,8 +477,8 @@ func TestSettleWorkflowHandoffLiteralVersusSkill(t *testing.T) {
 				Runner:       runner,
 				SkillNames:   []string{"review"},
 				SkillLoader:  loader,
-				BaseEvents: output.SinkFunc(func(event output.Event) {
-					payload, ok := event.Payload.(output.UserInputEvent)
+				BaseEvents: evt.SinkFunc(func(event evt.Event) {
+					payload, ok := event.Payload.(evt.UserInputEvent)
 					if !ok {
 						return
 					}
@@ -752,7 +752,7 @@ func TestSettleWorkflowHandoffAcceptedSkillWarningIsNotLaunchFailure(t *testing.
 	t.Parallel()
 	loadErr := errors.New("skill body unreadable")
 	var mu sync.Mutex
-	var userInputs []output.UserInputEvent
+	var userInputs []evt.UserInputEvent
 	runner := &recordingRunner{}
 	s := testNewSession(t, Dependencies{
 		SessionStore: newMockSessionStore(),
@@ -760,8 +760,8 @@ func TestSettleWorkflowHandoffAcceptedSkillWarningIsNotLaunchFailure(t *testing.
 		Runner:       runner,
 		SkillNames:   []string{"review"},
 		SkillLoader:  &fakeSkillLoader{errs: map[string]error{"review": loadErr}},
-		BaseEvents: output.SinkFunc(func(event output.Event) {
-			payload, ok := event.Payload.(output.UserInputEvent)
+		BaseEvents: evt.SinkFunc(func(event evt.Event) {
+			payload, ok := event.Payload.(evt.UserInputEvent)
 			if !ok {
 				return
 			}

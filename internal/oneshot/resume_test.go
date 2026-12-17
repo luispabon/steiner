@@ -12,7 +12,7 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/session"
 	"github.com/luispabon/steiner/internal/tool"
 )
@@ -104,7 +104,7 @@ func TestOrchestratorResumeSkipsCompletedPhasesAndReclaimsStaleLock(t *testing.T
 		SessionStore:  sessionStore,
 		RunnerFactory: runnerFactory,
 		ManifestStore: store,
-		Events:        output.SinkFunc(func(output.Event) {}),
+		Events:        evt.SinkFunc(func(evt.Event) {}),
 	})
 	if err != nil {
 		t.Fatalf("NewOrchestrator failed: %v", err)
@@ -358,7 +358,7 @@ func setupResumeTestFixture(t *testing.T, projectRoot string, identity RunIdenti
 		SessionStore:  sessionStore,
 		RunnerFactory: runnerFactory,
 		ManifestStore: store,
-		Events:        output.SinkFunc(func(output.Event) {}),
+		Events:        evt.SinkFunc(func(evt.Event) {}),
 	})
 	if err != nil {
 		t.Fatalf("NewOrchestrator failed: %v", err)
@@ -417,7 +417,7 @@ func TestOrchestratorResumeRefusesLiveLock(t *testing.T) {
 		SessionStore:  sessionStore,
 		RunnerFactory: &recordingRunnerFactory{planningPath: planningPath, runners: map[Phase]*phaseRunnerStub{}},
 		ManifestStore: store,
-		Events:        output.SinkFunc(func(output.Event) {}),
+		Events:        evt.SinkFunc(func(evt.Event) {}),
 	})
 	if err != nil {
 		t.Fatalf("NewOrchestrator failed: %v", err)
@@ -493,7 +493,7 @@ func TestOrchestratorResumeReprovisionsMissingWorktreeFromStoredBase(t *testing.
 		SessionStore:  sessionStore,
 		RunnerFactory: runnerFactory,
 		ManifestStore: store,
-		Events:        output.SinkFunc(func(output.Event) {}),
+		Events:        evt.SinkFunc(func(evt.Event) {}),
 	})
 	if err != nil {
 		t.Fatalf("NewOrchestrator failed: %v", err)
@@ -689,8 +689,8 @@ func TestResumeReportsOrphanedWorktreesAndRestartsPhase(t *testing.T) {
 		}}},
 	}
 	var messages []string
-	orch.deps.Events = output.SinkFunc(func(event output.Event) {
-		if payload, ok := event.Payload.(output.PhaseIndicatorEvent); ok && payload.State == phaseIndicatorOrphaned {
+	orch.deps.Events = evt.SinkFunc(func(event evt.Event) {
+		if payload, ok := event.Payload.(evt.PhaseIndicatorEvent); ok && payload.State == phaseIndicatorOrphaned {
 			messages = append(messages, payload.Message)
 		}
 	})

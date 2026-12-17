@@ -10,7 +10,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 // freezeDelegationClock pins the delegation clock so live elapsed text, and the
@@ -43,9 +43,9 @@ func newJumpTestModel(t *testing.T) *Model {
 }
 
 func addJumpCard(m *Model, idx int, callID, group string) occurrenceKey {
-	m.content.AppendEvent(output.NewToolCallQueuedEvent(idx, "sub_agent", callID, subAgentArgs(group)))
-	m.content.AppendEvent(output.NewToolCallStartedEvent(idx, "sub_agent", callID, subAgentArgs(group)))
-	m.content.AppendEvent(output.NewDelegationAcceptedEvent(output.DelegationOccurrence{CallID: callID, BatchID: "batch"}, group))
+	m.content.AppendEvent(evt.NewToolCallQueuedEvent(idx, "sub_agent", callID, subAgentArgs(group)))
+	m.content.AppendEvent(evt.NewToolCallStartedEvent(idx, "sub_agent", callID, subAgentArgs(group)))
+	m.content.AppendEvent(evt.NewDelegationAcceptedEvent(evt.DelegationOccurrence{CallID: callID, BatchID: "batch"}, group))
 	return occurrenceKey{BatchID: "batch", CallID: callID}
 }
 

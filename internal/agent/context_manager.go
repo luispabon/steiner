@@ -4,7 +4,7 @@ import (
 	"context"
 
 	"github.com/luispabon/steiner/internal/config"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 // Compactor reduces an oversize conversation to fit the model token budget.
@@ -69,7 +69,7 @@ func (s *ContextStateManager) processAssistantResponse(_ int, content string) (s
 }
 
 // SetEventSink installs the sink used for context-management diagnostics.
-func (s *ContextStateManager) SetEventSink(sink output.EventSink) {
+func (s *ContextStateManager) SetEventSink(sink evt.EventSink) {
 	s.baseContextManager.SetEventSink(sink)
 }
 

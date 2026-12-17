@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/luispabon/steiner/internal/agent"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/provider"
 )
 
@@ -61,7 +61,7 @@ func TestManualCompactionSeedsNextRunHistoryCompacted(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			s := testNewSession(t, Dependencies{BaseEvents: output.SinkFunc(func(output.Event) {})})
+			s := testNewSession(t, Dependencies{BaseEvents: evt.SinkFunc(func(evt.Event) {})})
 			drv := agent.NewConversationDriver(agent.DriverOptions{}, conv, lineage)
 			var got []bool
 			capture := &inputRunner{run: func(_ context.Context, in RunInput) (RunResult, error) {

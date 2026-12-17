@@ -5,7 +5,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/provider"
 )
 
@@ -44,12 +44,12 @@ func buildModelResolverWithResolve(deps DelegateDeps, resolve func(string) (prov
 	}
 }
 
-func emitModelWarnings(events output.EventSink, model provider.ResolvedModel) {
+func emitModelWarnings(events evt.EventSink, model provider.ResolvedModel) {
 	if events == nil {
 		return
 	}
 	for _, warning := range model.Warnings {
-		events.Emit(output.NewConfigWarningEvent(warning))
+		events.Emit(evt.NewConfigWarningEvent(warning))
 	}
 }
 

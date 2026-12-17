@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 const driverTestTimeout = 5 * time.Second
@@ -509,7 +509,7 @@ type driverHarness struct {
 	bg     *fakeBackground
 	steers *SteerQueue
 	calls  chan *runCall
-	events chan output.Event
+	events chan evt.Event
 	clock  *fakeClock
 
 	mu    sync.Mutex
@@ -530,7 +530,7 @@ func newDriverHarnessOpts(t *testing.T, conv []Message, prepare func(context.Con
 		bg:     &fakeBackground{},
 		steers: NewSteerQueue(),
 		calls:  make(chan *runCall, 16),
-		events: make(chan output.Event, 1024),
+		events: make(chan evt.Event, 1024),
 	}
 	opts := DriverOptions{
 		Clock:       h.clock,
@@ -538,7 +538,7 @@ func newDriverHarnessOpts(t *testing.T, conv []Message, prepare func(context.Con
 		Background:  h.bg,
 		Steers:      h.steers,
 		Save:        h.save,
-		Events:      output.SinkFunc(func(e output.Event) { h.events <- e }),
+		Events:      evt.SinkFunc(func(e evt.Event) { h.events <- e }),
 		PrepareTurn: prepare,
 	}
 	if mutate != nil {
@@ -628,7 +628,7 @@ func (h *driverHarness) waitState(state DriverState, held bool) {
 	for {
 		select {
 		case e := <-h.events:
-			p, ok := e.Payload.(output.ConversationStateEvent)
+			p, ok := e.Payload.(evt.ConversationStateEvent)
 			if ok && p.State == string(state) && p.Held == held {
 				return
 			}
@@ -1109,9 +1109,9 @@ func TestConversationDriverSaveErrorDoesNotStopLoop(t *testing.T) {
 	h.closeDriver()
 	warnings := 0
 	for len(h.events) > 0 {
-		if e := <-h.events; e.Type == output.EventTypeConversationWarning {
+		if e := <-h.events; e.Type == evt.EventTypeConversationWarning {
 			warnings++
-			if p, ok := e.Payload.(output.ConversationWarningEvent); !ok || p.Kind != output.ConversationWarningKindSave {
+			if p, ok := e.Payload.(evt.ConversationWarningEvent); !ok || p.Kind != evt.ConversationWarningKindSave {
 				t.Errorf("warning payload = %#v, want kind save", e.Payload)
 			}
 		}
@@ -1173,7 +1173,7 @@ func TestConversationDriverRunOutcomes(t *testing.T) {
 			h.closeDriver()
 			warned := false
 			for len(h.events) > 0 {
-				if e := <-h.events; e.Type == output.EventTypeConversationWarning {
+				if e := <-h.events; e.Type == evt.EventTypeConversationWarning {
 					warned = true
 				}
 			}

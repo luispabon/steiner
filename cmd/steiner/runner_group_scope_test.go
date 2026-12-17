@@ -7,7 +7,7 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/delegation"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/provider"
 )
 
@@ -68,7 +68,7 @@ func newGroupScopeTestRunner(t *testing.T) (cliRunner, *delegation.Supervisor, s
 	workDir := t.TempDir()
 	rt := cliRuntime{
 		cfg: cfg, provider: script, registry: runtimeRegistryWithSinkAndMode(cfg, workDir, nil, true, nil, nil, nil, nil),
-		workDir: workDir, homeDir: t.TempDir(), events: output.NoopSink{},
+		workDir: workDir, homeDir: t.TempDir(), events: evt.NoopSink{},
 		delegationSupervisor:   supervisor,
 		providerFactory:        func(provider.ResolvedModel, string) (provider.Provider, error) { return script, nil },
 		delegationSessionStore: delegation.NewSessionStore(), delegationCacheKeyStore: delegation.NewCacheKeyStore(),

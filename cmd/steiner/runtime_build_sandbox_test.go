@@ -8,12 +8,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 func TestSandboxTmpWarningHandlerEmitsSessionHealthWarning(t *testing.T) {
-	var events []output.Event
-	handler := sandboxTmpWarningHandler(output.SinkFunc(func(event output.Event) {
+	var events []evt.Event
+	handler := sandboxTmpWarningHandler(evt.SinkFunc(func(event evt.Event) {
 		events = append(events, event)
 	}))
 
@@ -22,20 +22,20 @@ func TestSandboxTmpWarningHandlerEmitsSessionHealthWarning(t *testing.T) {
 	if len(events) != 1 {
 		t.Fatalf("events = %#v, want one session_health diagnostic", events)
 	}
-	if events[0].Type != output.EventTypeContextDiagnostics {
-		t.Errorf("event type = %q, want %q", events[0].Type, output.EventTypeContextDiagnostics)
+	if events[0].Type != evt.EventTypeContextDiagnostics {
+		t.Errorf("event type = %q, want %q", events[0].Type, evt.EventTypeContextDiagnostics)
 	}
-	payload, ok := events[0].Payload.(output.ContextSessionHealthEvent)
+	payload, ok := events[0].Payload.(evt.ContextSessionHealthEvent)
 	if !ok {
 		t.Fatalf("payload = %T, want ContextSessionHealthEvent", events[0].Payload)
 	}
-	if got := output.ContextDiagnosticKind(payload); got != "session_health" {
+	if got := evt.ContextDiagnosticKind(payload); got != "session_health" {
 		t.Errorf("kind = %q, want session_health", got)
 	}
-	if payload.Scope != output.SessionHealthScopeSandboxTmp {
-		t.Errorf("scope = %q, want %q", payload.Scope, output.SessionHealthScopeSandboxTmp)
+	if payload.Scope != evt.SessionHealthScopeSandboxTmp {
+		t.Errorf("scope = %q, want %q", payload.Scope, evt.SessionHealthScopeSandboxTmp)
 	}
-	if got := output.ContextDiagnosticSeverity(payload); got != "warning" {
+	if got := evt.ContextDiagnosticSeverity(payload); got != "warning" {
 		t.Errorf("severity = %q, want warning", got)
 	}
 	if len(payload.Notes) != 1 || payload.Notes[0] != "sandbox /tmp was lost" {

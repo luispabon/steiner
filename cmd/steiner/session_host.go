@@ -9,9 +9,9 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/interactive"
 	"github.com/luispabon/steiner/internal/modelcatalog"
-	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/provider"
 )
 
@@ -38,7 +38,7 @@ func buildSessionHost(ctx context.Context, flags *cliFlags, opts runtimeOptions)
 	// The host owns no terminal output; an exec event stream would write to it.
 	flagsCopy.exec = false
 	if opts.Events == nil {
-		opts.Events = output.NoopSink{}
+		opts.Events = evt.NoopSink{}
 	}
 
 	cmd := &cobra.Command{Use: "session-host"}

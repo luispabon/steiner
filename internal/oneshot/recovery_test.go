@@ -12,7 +12,7 @@ import (
 	"testing"
 
 	"github.com/luispabon/steiner/internal/config"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/tool"
 )
 
@@ -28,8 +28,8 @@ func allPhasesDone() map[Phase]PhaseStatus {
 // through the orchestrator's event sink.
 func capturePhaseIndicatorMessages(orch *Orchestrator) *[]string {
 	messages := &[]string{}
-	orch.deps.Events = output.SinkFunc(func(event output.Event) {
-		if payload, ok := event.Payload.(output.PhaseIndicatorEvent); ok {
+	orch.deps.Events = evt.SinkFunc(func(event evt.Event) {
+		if payload, ok := event.Payload.(evt.PhaseIndicatorEvent); ok {
 			*messages = append(*messages, payload.Message)
 		}
 	})

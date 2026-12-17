@@ -8,7 +8,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/tui/prefs"
 	"github.com/luispabon/steiner/internal/update"
 )
@@ -468,7 +468,7 @@ func TestReleaseNotesAutomaticResultDroppedWhileRunning(t *testing.T) {
 type releaseNotesStreamSnapshot struct {
 	streaming bool
 	phase     string
-	source    output.ChunkSource
+	source    evt.ChunkSource
 	buffer    string
 	hadChunks bool
 	segments  int
@@ -540,7 +540,7 @@ func TestReleaseNotesBusyResultsLeaveStreamUntouched(t *testing.T) {
 				tt.busy(m)
 			}
 			if tt.stream {
-				m = updateModel(t, m, runtimeEventMsg{Event: output.NewAssistantChunkEventWithSource(1, "partial answer", output.ChunkSourceAssistant)})
+				m = updateModel(t, m, runtimeEventMsg{Event: evt.NewAssistantChunkEventWithSource(1, "partial answer", evt.ChunkSourceAssistant)})
 				if !m.content.streaming || m.content.streamingPhase == "" {
 					t.Fatalf("stream not live before the result: streaming=%v phase=%q", m.content.streaming, m.content.streamingPhase)
 				}
@@ -577,7 +577,7 @@ func TestReleaseNotesBusyResultsLeaveStreamUntouched(t *testing.T) {
 func TestReleaseNotesHeldWaitingExemption(t *testing.T) {
 	heldWaiting := func(m *Model) {
 		m.convStateSeen = true
-		m.convState = output.ConversationStateEvent{State: conversationStateWaiting, Held: true, Pending: 2}
+		m.convState = evt.ConversationStateEvent{State: conversationStateWaiting, Held: true, Pending: 2}
 	}
 	notes := update.ReleaseNotes{Title: "v1.2.3", Body: "body", URL: "https://example.test/release"}
 
@@ -614,7 +614,7 @@ func TestReleaseNotesHeldWaitingExemption(t *testing.T) {
 		}, AutoReleaseNotes: true})
 		calls := captureReleaseNotesAppends(m)
 		heldWaiting(m)
-		m = updateModel(t, m, runtimeEventMsg{Event: output.NewAssistantChunkEventWithSource(1, "partial answer", output.ChunkSourceAssistant)})
+		m = updateModel(t, m, runtimeEventMsg{Event: evt.NewAssistantChunkEventWithSource(1, "partial answer", evt.ChunkSourceAssistant)})
 
 		if !m.releaseNotesBusy() {
 			t.Fatal("held waiting state with a live stream did not count as busy")

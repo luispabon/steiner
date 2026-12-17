@@ -5,7 +5,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 // applySubAgentEvent applies an event scoped to a sub-agent. Sub-agent events
@@ -13,9 +13,9 @@ import (
 // agent's sidebar, status bar, or activity state. Approval events are the
 // exception: they reach the same tray and coordinator FIFO as parent approvals,
 // keyed by their scope-qualified identity.
-func (m *Model) applySubAgentEvent(event output.Event) tea.Cmd {
-	if event.Type == output.EventTypeDelegationWorktreeDisposal {
-		if payload, ok := event.Payload.(output.DelegationWorktreeDisposalEvent); ok {
+func (m *Model) applySubAgentEvent(event evt.Event) tea.Cmd {
+	if event.Type == evt.EventTypeDelegationWorktreeDisposal {
+		if payload, ok := event.Payload.(evt.DelegationWorktreeDisposalEvent); ok {
 			// Unscoped legacy events name no agent type, so the wording stays
 			// generic.
 			worktreeLabel := "worktree"
@@ -35,11 +35,11 @@ func (m *Model) applySubAgentEvent(event output.Event) tea.Cmd {
 			return tea.Batch(gitRefreshCmd(m.git), syncDebounceCmd(m.syncDebounceSeq))
 		}
 	}
-	if event.Type != output.EventTypeHistoryLoaded {
+	if event.Type != evt.EventTypeHistoryLoaded {
 		m.syncApprovalHead()
 		m.content.AppendEvent(event)
 	}
-	if payload, ok := event.Payload.(output.ApprovalEvent); ok {
+	if payload, ok := event.Payload.(evt.ApprovalEvent); ok {
 		m.applyApprovalEvent(event, payload)
 		m.syncInputChrome()
 	}
@@ -47,7 +47,7 @@ func (m *Model) applySubAgentEvent(event output.Event) tea.Cmd {
 	if shouldRefreshGit(event) {
 		cmds = append(cmds, gitRefreshCmd(m.git))
 	}
-	if event.Type != output.EventTypeAssistantChunk && event.Type != output.EventTypeThinkingChunk {
+	if event.Type != evt.EventTypeAssistantChunk && event.Type != evt.EventTypeThinkingChunk {
 		m.contentDirty = true
 		m.syncDebounceSeq++
 		cmds = append(cmds, syncDebounceCmd(m.syncDebounceSeq))

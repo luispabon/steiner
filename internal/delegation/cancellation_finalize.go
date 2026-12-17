@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/tool"
 )
 
@@ -33,7 +33,7 @@ func pruneCodeWorktreeWithHostGit(projectRoot string, worktree CodeWorktree, opt
 	return PruneCodeWorktreeWithHostGit(cleanupCtx, root, relID, options)
 }
 
-func applyFinalizeCancellationHost(events output.EventSink, store *SessionStore, controller *ActiveController, projectRoot, agentID string, result *tool.ExecutionResult, options HostGitOptions) {
+func applyFinalizeCancellationHost(events evt.EventSink, store *SessionStore, controller *ActiveController, projectRoot, agentID string, result *tool.ExecutionResult, options HostGitOptions) {
 	dr, ok := result.Value.(Result)
 	if !ok {
 		return
@@ -46,7 +46,7 @@ func applyFinalizeCancellationHost(events output.EventSink, store *SessionStore,
 // after its runner has returned. It never derives cleanup from the child context.
 // An explicit discard request is authoritative even when the returned result is
 // complete because cancellation and completion are linearized by the controller.
-func finalizeDelegateCancellationHost(events output.EventSink, store *SessionStore, controller *ActiveController, projectRoot, agentID string, result *Result, options HostGitOptions) {
+func finalizeDelegateCancellationHost(events evt.EventSink, store *SessionStore, controller *ActiveController, projectRoot, agentID string, result *Result, options HostGitOptions) {
 	if result == nil || controller == nil || !controller.DiscardRequested(agentID) {
 		return
 	}
@@ -63,10 +63,10 @@ func finalizeDelegateCancellationHost(events output.EventSink, store *SessionSto
 		if events == nil {
 			return
 		}
-		event := output.NewDelegationWorktreeDisposalEvent(agentID, removed, errMsg)
-		event = output.WithAgentScope(event, agentID)
+		event := evt.NewDelegationWorktreeDisposalEvent(agentID, removed, errMsg)
+		event = evt.WithAgentScope(event, agentID)
 		if agentType, ok := controller.TypeFor(agentID); ok {
-			event = output.WithAgentTypeScope(event, string(agentType))
+			event = evt.WithAgentTypeScope(event, string(agentType))
 		}
 		events.Emit(event)
 	}

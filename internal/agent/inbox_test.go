@@ -7,7 +7,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 )
@@ -71,7 +71,7 @@ func TestRunnerInboxWakeControlsContinuation(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			stub := &fakeProvider{responses: []provider.ChatResponse{completeResponse("a"), completeResponse("b")}}
 			drained := 0
-			var events []output.Event
+			var events []evt.Event
 			req := inboxRunRequest(stub, func() InboxDrain {
 				drained++
 				if drained > 1 {
@@ -80,7 +80,7 @@ func TestRunnerInboxWakeControlsContinuation(t *testing.T) {
 				msg := Message{Role: MessageRoleUser, Content: "delivered", Source: MessageSourceSubAgentResult}
 				return InboxDrain{Message: &msg, Wake: tt.wake}
 			})
-			req.Events = output.SinkFunc(func(e output.Event) { events = append(events, e) })
+			req.Events = evt.SinkFunc(func(e evt.Event) { events = append(events, e) })
 			state, err := NewRunner().Run(context.Background(), req)
 			if err != nil {
 				t.Fatalf("Run() error = %v", err)
@@ -96,7 +96,7 @@ func TestRunnerInboxWakeControlsContinuation(t *testing.T) {
 				t.Fatal("delivered message missing from conversation")
 			}
 			for _, e := range events {
-				if _, ok := e.Payload.(output.SteerReceivedEvent); ok {
+				if _, ok := e.Payload.(evt.SteerReceivedEvent); ok {
 					t.Fatalf("SteerReceived emitted for a drain without UserText")
 				}
 			}
@@ -116,8 +116,8 @@ func TestRunnerInboxSteerEventCarriesOnlyUserText(t *testing.T) {
 		msg := Message{Role: MessageRoleUser, Content: "notice\n\ntyped"}
 		return InboxDrain{Message: &msg, Wake: true, UserText: "typed"}
 	})
-	req.Events = output.SinkFunc(func(e output.Event) {
-		if p, ok := e.Payload.(output.SteerReceivedEvent); ok {
+	req.Events = evt.SinkFunc(func(e evt.Event) {
+		if p, ok := e.Payload.(evt.SteerReceivedEvent); ok {
 			payloads = append(payloads, p.Text)
 		}
 	})
@@ -149,7 +149,7 @@ func TestRunnerInboxDrainAnnouncesSubmissionIDs(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			stub := &fakeProvider{responses: []provider.ChatResponse{completeResponse("a"), completeResponse("b")}}
 			drained := 0
-			var payloads []output.SteerReceivedEvent
+			var payloads []evt.SteerReceivedEvent
 			req := inboxRunRequest(stub, func() InboxDrain {
 				drained++
 				if drained > 1 {
@@ -158,8 +158,8 @@ func TestRunnerInboxDrainAnnouncesSubmissionIDs(t *testing.T) {
 				msg := Message{Role: MessageRoleUser, Content: "delivered", Images: tt.images}
 				return InboxDrain{Message: &msg, Wake: true, UserText: tt.userText, Images: tt.images, SubmissionIDs: tt.ids}
 			})
-			req.Events = output.SinkFunc(func(e output.Event) {
-				if p, ok := e.Payload.(output.SteerReceivedEvent); ok {
+			req.Events = evt.SinkFunc(func(e evt.Event) {
+				if p, ok := e.Payload.(evt.SteerReceivedEvent); ok {
 					payloads = append(payloads, p)
 				}
 			})

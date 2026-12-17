@@ -4,12 +4,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 )
 
 func TestEmitRequestTokenDiagnosticIncludesCompactionThresholdTokens(t *testing.T) {
-	var events []output.Event
+	var events []evt.Event
 	fit := prompt.RequestTokenBudget{
 		EstimatedPromptTokens:     4200,
 		RawEstimatedPromptTokens:  4100,
@@ -22,14 +22,14 @@ func TestEmitRequestTokenDiagnosticIncludesCompactionThresholdTokens(t *testing.
 		Fits:                      true,
 	}
 
-	emitRequestTokenDiagnostic(output.SinkFunc(func(event output.Event) {
+	emitRequestTokenDiagnostic(evt.SinkFunc(func(event evt.Event) {
 		events = append(events, event)
 	}), 3, fit, false)
 
 	if len(events) != 1 {
 		t.Fatalf("events = %d, want 1", len(events))
 	}
-	payload, ok := events[0].Payload.(output.ContextBudgetEvent)
+	payload, ok := events[0].Payload.(evt.ContextBudgetEvent)
 	if !ok {
 		t.Fatalf("payload type = %T, want ContextBudgetEvent", events[0].Payload)
 	}

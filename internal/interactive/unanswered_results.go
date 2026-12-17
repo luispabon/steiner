@@ -4,7 +4,7 @@ import (
 	"time"
 
 	"github.com/luispabon/steiner/internal/agent"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 )
 
@@ -79,5 +79,5 @@ func (s *Session) emitUnansweredResults(conv []agent.Message, reason string) {
 		ids[i] = e.result.AgentID
 	}
 	timestamp := envelopes[len(envelopes)-1].timestamp
-	s.events.Emit(eventWithTimestamp(output.NewSubAgentResultsUnansweredEvent(ids, reason), timestamp))
+	s.events.Emit(eventWithTimestamp(evt.NewSubAgentResultsUnansweredEvent(ids, reason), timestamp))
 }

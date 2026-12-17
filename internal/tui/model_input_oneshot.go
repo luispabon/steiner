@@ -7,19 +7,19 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/interactive"
 	"github.com/luispabon/steiner/internal/oneshot"
-	"github.com/luispabon/steiner/internal/output"
 )
 
 // oneshotSessionStoreOrEmit casts sessionStore to oneshot.SessionStore,
 // emitting the standard "not configured" failure events on the sink when it
 // does not implement the interface.
-func oneshotSessionStoreOrEmit(sessionStore SessionLister, sink output.EventSink, runID string) (oneshot.SessionStore, bool) {
+func oneshotSessionStoreOrEmit(sessionStore SessionLister, sink evt.EventSink, runID string) (oneshot.SessionStore, bool) {
 	oneshotSessionStore, ok := sessionStore.(oneshot.SessionStore)
 	if !ok {
-		sink.Emit(output.NewOverlayReportEvent("Oneshot Report", "session store does not implement required oneshot interface"))
-		sink.Emit(output.NewOneshotFinishedEvent(runID, nil))
+		sink.Emit(evt.NewOverlayReportEvent("Oneshot Report", "session store does not implement required oneshot interface"))
+		sink.Emit(evt.NewOneshotFinishedEvent(runID, nil))
 		return nil, false
 	}
 	return oneshotSessionStore, true
@@ -27,15 +27,15 @@ func oneshotSessionStoreOrEmit(sessionStore SessionLister, sink output.EventSink
 
 // runOrchestratorAndReport runs run (Orchestrator.Run or Orchestrator.Resume)
 // and emits the standard failed/report/finished event sequence.
-func runOrchestratorAndReport(sink output.EventSink, runID, failureLabel string, run func() (oneshot.Manifest, error)) {
+func runOrchestratorAndReport(sink evt.EventSink, runID, failureLabel string, run func() (oneshot.Manifest, error)) {
 	manifest, err := run()
 	if err != nil {
-		sink.Emit(output.NewOverlayReportEvent("Context Report", fmt.Sprintf("%s: %v", failureLabel, err)))
+		sink.Emit(evt.NewOverlayReportEvent("Context Report", fmt.Sprintf("%s: %v", failureLabel, err)))
 	}
 	if manifest.ReportPath != "" {
-		sink.Emit(output.NewOverlayReportEvent("Context Report", fmt.Sprintf("oneshot report: %s", manifest.ReportPath)))
+		sink.Emit(evt.NewOverlayReportEvent("Context Report", fmt.Sprintf("oneshot report: %s", manifest.ReportPath)))
 	}
-	sink.Emit(output.NewOneshotFinishedEvent(runID, err))
+	sink.Emit(evt.NewOneshotFinishedEvent(runID, err))
 }
 
 // routeControlToOneshot points the session's prompt, steer, stop and cancel
@@ -177,8 +177,8 @@ func (m *Model) executeResumeOneshotAction(runID string) (tea.Model, tea.Cmd) {
 		defer releaseControl()
 		manifest, err := oneshot.ListRuns(projectRoot)
 		if err != nil {
-			sess.EventSink().Emit(output.NewOverlayReportEvent("Context Report", fmt.Sprintf("resume oneshot failed: %v", err)))
-			sess.EventSink().Emit(output.NewOneshotFinishedEvent(runID, err))
+			sess.EventSink().Emit(evt.NewOverlayReportEvent("Context Report", fmt.Sprintf("resume oneshot failed: %v", err)))
+			sess.EventSink().Emit(evt.NewOneshotFinishedEvent(runID, err))
 			return
 		}
 
@@ -191,8 +191,8 @@ func (m *Model) executeResumeOneshotAction(runID string) (tea.Model, tea.Cmd) {
 		}
 
 		if targetRun == nil {
-			sess.EventSink().Emit(output.NewOverlayReportEvent("Context Report", fmt.Sprintf("oneshot run %q not found", runID)))
-			sess.EventSink().Emit(output.NewOneshotFinishedEvent(runID, nil))
+			sess.EventSink().Emit(evt.NewOverlayReportEvent("Context Report", fmt.Sprintf("oneshot run %q not found", runID)))
+			sess.EventSink().Emit(evt.NewOneshotFinishedEvent(runID, nil))
 			return
 		}
 
@@ -221,8 +221,8 @@ func (m *Model) executeResumeOneshotAction(runID string) (tea.Model, tea.Cmd) {
 
 		orchestrator, err := oneshot.NewOrchestrator(deps)
 		if err != nil {
-			sess.EventSink().Emit(output.NewOverlayReportEvent("Context Report", fmt.Sprintf("oneshot resume failed: %v", err)))
-			sess.EventSink().Emit(output.NewOneshotFinishedEvent(identity.ID, err))
+			sess.EventSink().Emit(evt.NewOverlayReportEvent("Context Report", fmt.Sprintf("oneshot resume failed: %v", err)))
+			sess.EventSink().Emit(evt.NewOneshotFinishedEvent(identity.ID, err))
 			return
 		}
 

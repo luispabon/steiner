@@ -6,7 +6,7 @@ import (
 
 	"github.com/luispabon/steiner/internal/config"
 	"github.com/luispabon/steiner/internal/diagnostics"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/usagestats"
@@ -39,7 +39,7 @@ type RunRequest struct {
 	ResolvedModel  provider.ResolvedModel
 	MaxTokens      *int
 	Limits         Limits
-	Events         output.EventSink
+	Events         evt.EventSink
 	ContextManager *ContextStateManager
 
 	// HistoryCompacted seeds the run's compaction signal: an accepted manual or

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/tool"
@@ -167,7 +167,7 @@ func TestRunnerEmitsContextDiagnosticsForBudgetPressureAndCompaction(t *testing.
 		},
 	}
 
-	var events []output.Event
+	var events []evt.Event
 	_, err := NewRunner().Run(context.Background(), RunRequest{
 		Provider: providerStub,
 		Executor: executor,
@@ -175,7 +175,7 @@ func TestRunnerEmitsContextDiagnosticsForBudgetPressureAndCompaction(t *testing.
 			Conversation: []provider.Message{{Role: provider.MessageRoleUser, Content: "start"}},
 		},
 		Limits: Limits{MaxTurns: 6, MaxTokens: 100},
-		Events: output.SinkFunc(func(event output.Event) { events = append(events, event) }),
+		Events: evt.SinkFunc(func(event evt.Event) { events = append(events, event) }),
 	})
 	if err != nil {
 		t.Fatalf("Run() error = %v", err)
@@ -183,10 +183,10 @@ func TestRunnerEmitsContextDiagnosticsForBudgetPressureAndCompaction(t *testing.
 
 	var kinds []string
 	for _, event := range events {
-		if event.Type != output.EventTypeContextDiagnostics {
+		if event.Type != evt.EventTypeContextDiagnostics {
 			continue
 		}
-		kinds = append(kinds, output.ContextDiagnosticKind(event.Payload))
+		kinds = append(kinds, evt.ContextDiagnosticKind(event.Payload))
 	}
 	if !containsString(kinds, "budget") {
 		t.Fatalf("diagnostic kinds = %v, want budget event", kinds)
@@ -239,7 +239,7 @@ func TestRunnerRecompactsUntilTheBudgetFits(t *testing.T) {
 	}
 	executor := &fakeExecutor{}
 
-	var events []output.Event
+	var events []evt.Event
 	state, err := NewRunner().Run(context.Background(), RunRequest{
 		Provider: providerStub,
 		Executor: executor,
@@ -263,7 +263,7 @@ func TestRunnerRecompactsUntilTheBudgetFits(t *testing.T) {
 			},
 		},
 		Limits: Limits{MaxTurns: 3},
-		Events: output.SinkFunc(func(event output.Event) { events = append(events, event) }),
+		Events: evt.SinkFunc(func(event evt.Event) { events = append(events, event) }),
 	})
 	if err != nil {
 		t.Fatalf("Run() error = %v", err)
@@ -290,12 +290,12 @@ func TestRunnerRecompactsUntilTheBudgetFits(t *testing.T) {
 	var budgetCount int
 	var compactionCounts []int
 	for _, event := range events {
-		if event.Type != output.EventTypeContextDiagnostics {
+		if event.Type != evt.EventTypeContextDiagnostics {
 			continue
 		}
-		switch output.ContextDiagnosticKind(event.Payload) {
+		switch evt.ContextDiagnosticKind(event.Payload) {
 		case "compaction":
-			payload, ok := output.AsContextCompactionEvent(event.Payload)
+			payload, ok := evt.AsContextCompactionEvent(event.Payload)
 			if !ok {
 				t.Fatalf("diagnostic payload type = %T, want output.ContextCompactionEvent", event.Payload)
 			}
@@ -323,7 +323,7 @@ func TestRunnerRecompactsUntilTheBudgetFits(t *testing.T) {
 				t.Fatalf("compaction after occupancy = calibrated=%d/%d raw=%d/%d, want event snapshot to match after fit", payload.PromptTokens, payload.AfterPromptTokens, payload.RawPromptTokens, payload.AfterRawPromptTokens)
 			}
 		case "session_health":
-			payload, ok := output.AsContextSessionHealthEvent(event.Payload)
+			payload, ok := evt.AsContextSessionHealthEvent(event.Payload)
 			if !ok {
 				t.Fatalf("diagnostic payload type = %T, want output.ContextSessionHealthEvent", event.Payload)
 			}
@@ -338,7 +338,7 @@ func TestRunnerRecompactsUntilTheBudgetFits(t *testing.T) {
 				t.Fatalf("session health payload = %#v, want severity", payload)
 			}
 		case "budget":
-			payload, ok := output.AsContextBudgetEvent(event.Payload)
+			payload, ok := evt.AsContextBudgetEvent(event.Payload)
 			if !ok {
 				t.Fatalf("diagnostic payload type = %T, want output.ContextBudgetEvent", event.Payload)
 			}

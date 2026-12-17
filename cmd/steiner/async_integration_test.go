@@ -12,8 +12,8 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/delegation"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/interactive"
-	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/provider"
 )
 
@@ -199,26 +199,26 @@ func subAgentResultMessages(conv []agent.Message) []agent.Message {
 // supervisor, delegation registry and runner, over the scripted provider.
 type asyncEventRecorder struct {
 	mu     sync.Mutex
-	events []output.Event
+	events []evt.Event
 }
 
 func newAsyncEventRecorder() *asyncEventRecorder {
 	return &asyncEventRecorder{}
 }
 
-func (r *asyncEventRecorder) Emit(event output.Event) {
+func (r *asyncEventRecorder) Emit(event evt.Event) {
 	r.mu.Lock()
 	r.events = append(r.events, event)
 	r.mu.Unlock()
 }
 
-func (r *asyncEventRecorder) snapshot() []output.Event {
+func (r *asyncEventRecorder) snapshot() []evt.Event {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return append([]output.Event(nil), r.events...)
+	return append([]evt.Event(nil), r.events...)
 }
 
-func (r *asyncEventRecorder) waitFor(t *testing.T, match func(output.Event) bool) {
+func (r *asyncEventRecorder) waitFor(t *testing.T, match func(evt.Event) bool) {
 	t.Helper()
 	deadline := time.NewTimer(10 * time.Second)
 	defer deadline.Stop()
@@ -401,12 +401,12 @@ func recvStartedSet(t *testing.T, p *asyncScript, wants ...string) {
 	}
 }
 
-func acceptedAgentFor(events []output.Event, callID string) string {
+func acceptedAgentFor(events []evt.Event, callID string) string {
 	for _, event := range events {
-		if event.Type != output.EventTypeDelegationAccepted {
+		if event.Type != evt.EventTypeDelegationAccepted {
 			continue
 		}
-		payload, ok := event.Payload.(output.DelegationAcceptedEvent)
+		payload, ok := event.Payload.(evt.DelegationAcceptedEvent)
 		if ok && payload.CallID == callID {
 			return payload.AgentID
 		}
@@ -414,26 +414,26 @@ func acceptedAgentFor(events []output.Event, callID string) string {
 	return ""
 }
 
-func acceptedDelegationFor(events []output.Event, callID string) (output.DelegationAcceptedEvent, bool) {
+func acceptedDelegationFor(events []evt.Event, callID string) (evt.DelegationAcceptedEvent, bool) {
 	for _, event := range events {
-		if event.Type != output.EventTypeDelegationAccepted {
+		if event.Type != evt.EventTypeDelegationAccepted {
 			continue
 		}
-		payload, ok := event.Payload.(output.DelegationAcceptedEvent)
+		payload, ok := event.Payload.(evt.DelegationAcceptedEvent)
 		if ok && payload.CallID == callID {
 			return payload, true
 		}
 	}
-	return output.DelegationAcceptedEvent{}, false
+	return evt.DelegationAcceptedEvent{}, false
 }
 
 func waitForDelegationComplete(t *testing.T, h *asyncHarness, agentID string) {
 	t.Helper()
-	h.events.waitFor(t, func(event output.Event) bool {
-		if event.Type != output.EventTypeDelegationComplete {
+	h.events.waitFor(t, func(event evt.Event) bool {
+		if event.Type != evt.EventTypeDelegationComplete {
 			return false
 		}
-		payload, ok := event.Payload.(output.DelegationCompleteEvent)
+		payload, ok := event.Payload.(evt.DelegationCompleteEvent)
 		return ok && payload.AgentID == agentID
 	})
 	deadline := time.NewTimer(10 * time.Second)
@@ -751,14 +751,14 @@ func TestAsyncSubAgentsThroughInteractiveWiring(t *testing.T) {
 			t.Fatalf("omitted follow-up admission = %+v, want accepted current ungrouped membership", admission)
 		}
 		prov.release("warm-omitted")
-		h.events.waitFor(t, func(event output.Event) bool {
+		h.events.waitFor(t, func(event evt.Event) bool {
 			count := 0
 			for _, emitted := range h.events.snapshot() {
-				if emitted.Type == output.EventTypeSubAgentsDelivered {
+				if emitted.Type == evt.EventTypeSubAgentsDelivered {
 					count++
 				}
 			}
-			return event.Type == output.EventTypeSubAgentsDelivered && count >= 2
+			return event.Type == evt.EventTypeSubAgentsDelivered && count >= 2
 		})
 		waitRuns(t, h.session)
 		results := subAgentResultMessages(h.session.Conversation())
@@ -840,12 +840,12 @@ func sameGroupLedger(a, b agent.DelegationGroupLedger) bool {
 	return a.Version == b.Version && slices.Equal(a.Names, b.Names)
 }
 
-func delegationFinishedFor(events []output.Event, callID string) *output.ToolCallFinishedEvent {
+func delegationFinishedFor(events []evt.Event, callID string) *evt.ToolCallFinishedEvent {
 	for _, event := range events {
-		if event.Type != output.EventTypeToolCallFinished {
+		if event.Type != evt.EventTypeToolCallFinished {
 			continue
 		}
-		payload, ok := event.Payload.(output.ToolCallFinishedEvent)
+		payload, ok := event.Payload.(evt.ToolCallFinishedEvent)
 		if ok && payload.CallID == callID {
 			return &payload
 		}
@@ -853,30 +853,30 @@ func delegationFinishedFor(events []output.Event, callID string) *output.ToolCal
 	return nil
 }
 
-func hasDelegationAcceptedFor(events []output.Event, callID string) bool {
+func hasDelegationAcceptedFor(events []evt.Event, callID string) bool {
 	for _, event := range events {
-		payload, ok := event.Payload.(output.DelegationAcceptedEvent)
-		if event.Type == output.EventTypeDelegationAccepted && ok && payload.CallID == callID {
+		payload, ok := event.Payload.(evt.DelegationAcceptedEvent)
+		if event.Type == evt.EventTypeDelegationAccepted && ok && payload.CallID == callID {
 			return true
 		}
 	}
 	return false
 }
 
-func hasDelegationStartedFor(events []output.Event, callID string) bool {
+func hasDelegationStartedFor(events []evt.Event, callID string) bool {
 	for _, event := range events {
-		payload, ok := event.Payload.(output.DelegationStartedEvent)
-		if event.Type == output.EventTypeDelegationStarted && ok && payload.CallID == callID {
+		payload, ok := event.Payload.(evt.DelegationStartedEvent)
+		if event.Type == evt.EventTypeDelegationStarted && ok && payload.CallID == callID {
 			return true
 		}
 	}
 	return false
 }
 
-func hasDelegationQueuedFor(events []output.Event, callID string) bool {
+func hasDelegationQueuedFor(events []evt.Event, callID string) bool {
 	for _, event := range events {
-		payload, ok := event.Payload.(output.DelegationQueuedEvent)
-		if event.Type == output.EventTypeDelegationQueued && ok && payload.CallID == callID {
+		payload, ok := event.Payload.(evt.DelegationQueuedEvent)
+		if event.Type == evt.EventTypeDelegationQueued && ok && payload.CallID == callID {
 			return true
 		}
 	}

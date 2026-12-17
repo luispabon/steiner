@@ -4,7 +4,7 @@ import (
 	"context"
 	"slices"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 // Submit queues a user prompt. It lifts a hold and wakes the loop; the prompt
@@ -146,7 +146,7 @@ func (d *ConversationDriver) processSteersLocked(steers []SteerMessage) []SteerM
 	}
 	processed, warnings := d.opts.ProcessSteers(steers)
 	for _, warning := range warnings {
-		d.warnLocked(output.ConversationWarningKindRun, warning)
+		d.warnLocked(evt.ConversationWarningKindRun, warning)
 	}
 	return processed
 }
@@ -313,9 +313,9 @@ func (d *ConversationDriver) appendDeliveredCompletions(completions []SubAgentCo
 	if len(completions) == 0 {
 		return
 	}
-	delivered := make([]output.DeliveredSubAgent, len(completions))
+	delivered := make([]evt.DeliveredSubAgent, len(completions))
 	for i, c := range completions {
-		delivered[i] = output.DeliveredSubAgent{
+		delivered[i] = evt.DeliveredSubAgent{
 			AgentID:      c.AgentID,
 			AgentType:    c.AgentType,
 			Status:       c.Status,
@@ -324,7 +324,7 @@ func (d *ConversationDriver) appendDeliveredCompletions(completions []SubAgentCo
 			DurationMs:   c.Duration.Milliseconds(),
 		}
 	}
-	d.pendingEvents = append(d.pendingEvents, output.NewSubAgentsDeliveredEvent(delivered))
+	d.pendingEvents = append(d.pendingEvents, evt.NewSubAgentsDeliveredEvent(delivered))
 }
 
 // mergedSteerMessage merges the steers this drain consumed for the

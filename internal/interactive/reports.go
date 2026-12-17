@@ -10,7 +10,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/luispabon/steiner/internal/config"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 // emitContextReport emits the context report for the request scope identified
@@ -44,16 +44,16 @@ func (s *Session) contextReportSnapshot(agentID string) (RequestContextSnapshot,
 
 // emitContextReportEvent emits a context report event marked with its agent scope.
 func (s *Session) emitContextReportEvent(agentID, content string) {
-	s.events.Emit(output.WithContextReportAgent(output.NewOverlayReportEvent("Context Report", content), agentID))
+	s.events.Emit(evt.WithContextReportAgent(evt.NewOverlayReportEvent("Context Report", content), agentID))
 }
 
 func (s *Session) emitConfigReport() {
 	report, err := buildConfigReport(s.deps.Config)
 	if err != nil {
-		s.events.Emit(output.NewOverlayReportEvent("Config", "Resolved config unavailable.\n\n"+err.Error()))
+		s.events.Emit(evt.NewOverlayReportEvent("Config", "Resolved config unavailable.\n\n"+err.Error()))
 		return
 	}
-	s.events.Emit(output.NewOverlayReportEvent("Config", report))
+	s.events.Emit(evt.NewOverlayReportEvent("Config", report))
 }
 
 const (
@@ -67,19 +67,19 @@ const (
 // error.
 func (s *Session) emitHistoryRecall() {
 	if s.deps.SessionStore == nil {
-		s.events.Emit(output.NewInlineReportEvent(historyReportTitle, noHistoryReportText))
+		s.events.Emit(evt.NewInlineReportEvent(historyReportTitle, noHistoryReportText))
 		return
 	}
 	content, err := s.deps.SessionStore.ReadHistory(s.SessionID())
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		s.events.Emit(output.NewInlineReportEvent(historyReportTitle, fmt.Sprintf("Could not read conversation history: %v", err)))
+		s.events.Emit(evt.NewInlineReportEvent(historyReportTitle, fmt.Sprintf("Could not read conversation history: %v", err)))
 		return
 	}
 	if errors.Is(err, os.ErrNotExist) || strings.TrimSpace(content) == "" {
-		s.events.Emit(output.NewInlineReportEvent(historyReportTitle, noHistoryReportText))
+		s.events.Emit(evt.NewInlineReportEvent(historyReportTitle, noHistoryReportText))
 		return
 	}
-	s.events.Emit(output.NewOverlayReportEventAtEnd(historyReportTitle, content))
+	s.events.Emit(evt.NewOverlayReportEventAtEnd(historyReportTitle, content))
 }
 
 func buildConfigReport(cfg config.Config) (string, error) {

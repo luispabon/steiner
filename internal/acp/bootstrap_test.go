@@ -15,15 +15,15 @@ import (
 	sdk "github.com/caelis-labs/acp-go-sdk"
 
 	"github.com/luispabon/steiner/internal/config"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/interactive"
 	"github.com/luispabon/steiner/internal/oauth"
-	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/session"
 )
 
 type bootstrapTestEventSink struct{}
 
-func (*bootstrapTestEventSink) Emit(output.Event) {}
+func (*bootstrapTestEventSink) Emit(evt.Event) {}
 
 type bootstrapScriptedFactory struct {
 	mu    sync.Mutex
@@ -131,7 +131,7 @@ func newBootstrapSession(t *testing.T, id string) (*acpSession, string) {
 
 func newBootstrapInteractiveSession(t *testing.T) *interactive.Session {
 	t.Helper()
-	live, err := interactive.NewSession(interactive.Dependencies{BaseEvents: output.NoopSink{}})
+	live, err := interactive.NewSession(interactive.Dependencies{BaseEvents: evt.NoopSink{}})
 	if err != nil {
 		t.Fatalf("interactive.NewSession() error = %v", err)
 	}
@@ -239,7 +239,7 @@ func TestEnsureHostLazyAndBuildsExactSpec(t *testing.T) {
 	if spec.ToolEnvOptions != nil {
 		t.Errorf("ToolEnvOptions = %v, want nil", spec.ToolEnvOptions)
 	}
-	if spec.Events != output.EventSink(sink) {
+	if spec.Events != evt.EventSink(sink) {
 		t.Errorf("Events = %v, want the supplied sink", spec.Events)
 	}
 	if spec.ThreadID != sess.id {

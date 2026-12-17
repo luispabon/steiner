@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 )
@@ -28,10 +28,10 @@ func requireImagesRequest(prov provider.Provider, caps *VisionCapabilities) RunR
 	}
 }
 
-func diagnosticKinds(events []output.Event) map[string]int {
+func diagnosticKinds(events []evt.Event) map[string]int {
 	kinds := make(map[string]int)
 	for _, event := range events {
-		payload, ok := event.Payload.(output.ProviderDiagnosticEvent)
+		payload, ok := event.Payload.(evt.ProviderDiagnosticEvent)
 		if !ok {
 			continue
 		}
@@ -44,13 +44,13 @@ func TestCompleteModelCallRequireImagesRejectsIncapableBeforeCall(t *testing.T) 
 	t.Parallel()
 	caps := NewVisionCapabilities(false)
 	caps.SetDerived("test-model", VisionIncapable)
-	var events []output.Event
+	var events []evt.Event
 	prov := &fakeProvider{chatFn: func(context.Context, provider.ChatRequest) (provider.ChatResponse, error) {
 		t.Fatal("provider called for a known vision-incapable model")
 		return provider.ChatResponse{}, nil
 	}}
 	req := requireImagesRequest(prov, caps)
-	req.Events = output.SinkFunc(func(event output.Event) { events = append(events, event) })
+	req.Events = evt.SinkFunc(func(event evt.Event) { events = append(events, event) })
 
 	_, _, err := completeModelCall(context.Background(), req, 1, provider.ChatRequest{
 		Model:    "test-model",
@@ -70,12 +70,12 @@ func TestCompleteModelCallRequireImagesRejectsIncapableBeforeCall(t *testing.T) 
 func TestCompleteModelCallRequireImagesDoesNotRetryAfterImageRejection(t *testing.T) {
 	t.Parallel()
 	caps := NewVisionCapabilities(false)
-	var events []output.Event
+	var events []evt.Event
 	prov := &fakeProvider{chatFn: func(context.Context, provider.ChatRequest) (provider.ChatResponse, error) {
 		return provider.ChatResponse{}, &provider.HTTPError{StatusCode: 400, Status: "400 Bad Request", Body: "image input is not supported for this model"}
 	}}
 	req := requireImagesRequest(prov, caps)
-	req.Events = output.SinkFunc(func(event output.Event) { events = append(events, event) })
+	req.Events = evt.SinkFunc(func(event evt.Event) { events = append(events, event) })
 
 	_, _, err := completeModelCall(context.Background(), req, 1, provider.ChatRequest{
 		Model:    "test-model",

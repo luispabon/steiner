@@ -12,8 +12,8 @@ import (
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
 	"github.com/luispabon/steiner/internal/delegation"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/oneshot"
-	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/sandbox"
@@ -133,7 +133,7 @@ func (r cliRunner) run(ctx context.Context, conversation []agent.Message, skillN
 		return runResult{}, err
 	}
 	setup.delegationGroupScope = hooks.delegationGroupScope
-	r.runtime.events.Emit(output.NewRunStartedEvent(
+	r.runtime.events.Emit(evt.NewRunStartedEvent(
 		setup.runMode,
 		setup.resolvedModel.BackendModelID,
 		lastUserPrompt(conversation),
@@ -144,7 +144,7 @@ func (r cliRunner) run(ctx context.Context, conversation []agent.Message, skillN
 	events, diagnostics := retainDiagnosticEvents(r.runtime.events)
 	activeRegistry, err := r.activeParentRegistry(setup, events)
 	if err != nil {
-		r.runtime.events.Emit(output.NewRunFinishedEvent(
+		r.runtime.events.Emit(evt.NewRunFinishedEvent(
 			0,
 			string(agent.StopReasonError),
 			"",
@@ -159,7 +159,7 @@ func (r cliRunner) run(ctx context.Context, conversation []agent.Message, skillN
 	if reason == "" && err != nil {
 		reason = string(agent.StopReasonError)
 	}
-	r.runtime.events.Emit(output.NewRunFinishedEvent(
+	r.runtime.events.Emit(evt.NewRunFinishedEvent(
 		state.TurnCount,
 		reason,
 		agent.LastAssistantReply(state.Conversation),
@@ -219,11 +219,11 @@ func toProviderConversation(messages []agent.Message) []provider.Message {
 	return agent.ToReplaySafeProviderMessages(messages)
 }
 
-func cloneEvents(events []output.Event) []output.Event {
+func cloneEvents(events []evt.Event) []evt.Event {
 	if len(events) == 0 {
 		return nil
 	}
-	out := make([]output.Event, len(events))
+	out := make([]evt.Event, len(events))
 	for i, event := range events {
 		out[i] = cloneEvent(event)
 	}
@@ -250,7 +250,7 @@ func (r cliRunner) resolveModelFor(cfg config.Config) func(string) (provider.Res
 	}
 }
 
-func (r cliRunner) newDelegateDeps(setup runnerSetup, events output.EventSink, searcher web.Searcher, extraAllowedTools map[delegation.AgentType][]string, sandboxTmpDir string) delegation.DelegateDeps {
+func (r cliRunner) newDelegateDeps(setup runnerSetup, events evt.EventSink, searcher web.Searcher, extraAllowedTools map[delegation.AgentType][]string, sandboxTmpDir string) delegation.DelegateDeps {
 	cfg := r.liveConfig()
 	return delegation.DelegateDeps{
 		HostGitOptions:                   delegation.HostGitOptions{Env: append([]string(nil), r.hostGitEnv...), DisableHooksAndFSMonitor: r.disableHostGitHooks},
@@ -296,21 +296,21 @@ func (r cliRunner) newDelegateDeps(setup runnerSetup, events output.EventSink, s
 	}
 }
 
-func cloneEvent(event output.Event) output.Event {
+func cloneEvent(event evt.Event) evt.Event {
 	cloned := event
 	switch payload := event.Payload.(type) {
-	case output.ContextDiagnosticsEvent:
+	case evt.ContextDiagnosticsEvent:
 		payload.Notes = append([]string(nil), payload.Notes...)
 		cloned.Payload = payload
-	case output.StopReasonEvent:
+	case evt.StopReasonEvent:
 		cloned.Payload = payload
 	}
 	return cloned
 }
 
-func isRetainedDiagnosticEvent(event output.Event) bool {
+func isRetainedDiagnosticEvent(event evt.Event) bool {
 	switch event.Type {
-	case output.EventTypeContextDiagnostics, output.EventTypeStopReason:
+	case evt.EventTypeContextDiagnostics, evt.EventTypeStopReason:
 		return true
 	default:
 		return false
@@ -319,13 +319,13 @@ func isRetainedDiagnosticEvent(event output.Event) bool {
 
 type loggingProvider struct {
 	inner provider.Provider
-	sink  output.EventSink
+	sink  evt.EventSink
 }
 
 func (p loggingProvider) ChatCompletion(ctx context.Context, req provider.ChatRequest) (provider.ChatResponse, error) {
 	resp, err := p.inner.ChatCompletion(ctx, req)
 	if p.sink != nil {
-		p.sink.Emit(output.NewAPIResponseEvent(resp.Message, resp.Usage, resp.FinishReason, err))
+		p.sink.Emit(evt.NewAPIResponseEvent(resp.Message, resp.Usage, resp.FinishReason, err))
 	}
 	return resp, err
 }
@@ -350,7 +350,7 @@ func (p loggingProvider) SupportsStatefulCompaction() bool {
 
 // WithEventSink implements delegation.EventSinkScoper so child runs can tag
 // provider events with their agent scope without mutating the parent's provider.
-func (p loggingProvider) WithEventSink(wrap func(output.EventSink) output.EventSink) provider.Provider {
+func (p loggingProvider) WithEventSink(wrap func(evt.EventSink) evt.EventSink) provider.Provider {
 	if p.sink == nil {
 		return p
 	}

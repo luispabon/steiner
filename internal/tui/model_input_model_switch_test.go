@@ -8,8 +8,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/luispabon/steiner/internal/agent"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/interactive"
-	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/provider"
 )
 
@@ -205,7 +205,7 @@ func TestRequestModelSwitchConfirmGate(t *testing.T) {
 			ctrl := &conversationTestController{conversation: tc.conversation}
 			m := newSwitchTestModel(t, Config{Controller: ctrl})
 			if tc.busy {
-				m.applyEvent(output.NewRunStartedEvent("interactive", "small", "", 4, 256))
+				m.applyEvent(evt.NewRunStartedEvent("interactive", "small", "", 4, 256))
 			}
 
 			m.requestModelSwitch(tc.target, tc.reasoning)
@@ -277,7 +277,7 @@ func TestModelSwitchBusyConfirmReportsNextRun(t *testing.T) {
 	t.Parallel()
 	ctrl := &conversationTestController{conversation: []agent.Message{{Role: "user"}}}
 	m := newSwitchTestModel(t, Config{Controller: ctrl})
-	m.applyEvent(output.NewRunStartedEvent("interactive", "small", "", 4, 256))
+	m.applyEvent(evt.NewRunStartedEvent("interactive", "small", "", 4, 256))
 
 	m.requestModelSwitch("large", nil)
 	m = pressKeys(t, m, keyRight, keyEnter)
@@ -577,7 +577,7 @@ func TestOneshotModelSwitchRestoresNewOrdinaryAlias(t *testing.T) {
 		t.Fatal("pendingVisionChangeDuringTurn = false, want latched during oneshot")
 	}
 
-	m.applyEvent(output.NewOneshotFinishedEvent("run-x", nil))
+	m.applyEvent(evt.NewOneshotFinishedEvent("run-x", nil))
 	if m.oneshotRunning {
 		t.Fatal("oneshotRunning = true after OneshotFinishedEvent")
 	}

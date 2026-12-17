@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/luispabon/steiner/internal/config"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/tool"
 )
 
@@ -107,8 +107,8 @@ func TestEmitSandboxStatusMessage(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var events []output.Event
-			orch := &Orchestrator{deps: Dependencies{Events: output.SinkFunc(func(event output.Event) {
+			var events []evt.Event
+			orch := &Orchestrator{deps: Dependencies{Events: evt.SinkFunc(func(event evt.Event) {
 				events = append(events, event)
 			})}}
 
@@ -117,7 +117,7 @@ func TestEmitSandboxStatusMessage(t *testing.T) {
 			if len(events) != 1 {
 				t.Fatalf("sandbox status events = %d, want 1", len(events))
 			}
-			payload, ok := events[0].Payload.(output.SandboxStatusEvent)
+			payload, ok := events[0].Payload.(evt.SandboxStatusEvent)
 			if !ok {
 				t.Fatalf("payload = %#v, want output.SandboxStatusEvent", events[0].Payload)
 			}
@@ -129,7 +129,7 @@ func TestEmitSandboxStatusMessage(t *testing.T) {
 }
 
 func TestEmitSandboxStatusSkipsActiveSandbox(t *testing.T) {
-	orch := &Orchestrator{deps: Dependencies{Events: output.SinkFunc(func(output.Event) {
+	orch := &Orchestrator{deps: Dependencies{Events: evt.SinkFunc(func(evt.Event) {
 		t.Error("active sandbox without a notice emitted a status event")
 	})}}
 
@@ -138,10 +138,10 @@ func TestEmitSandboxStatusSkipsActiveSandbox(t *testing.T) {
 
 func TestEmitSandboxStatusEmitsActiveNotice(t *testing.T) {
 	const notice = "sandbox active (Microsoft MXC). MXC documents required diagnostic events that exclude commands, paths and output; see docs/user/sandboxing.md#windows Docker access is not restricted on Windows."
-	var events []output.Event
+	var events []evt.Event
 	orch := &Orchestrator{deps: Dependencies{
 		SandboxActiveNotice: notice,
-		Events: output.SinkFunc(func(event output.Event) {
+		Events: evt.SinkFunc(func(event evt.Event) {
 			events = append(events, event)
 		}),
 	}}
@@ -151,7 +151,7 @@ func TestEmitSandboxStatusEmitsActiveNotice(t *testing.T) {
 	if len(events) != 1 {
 		t.Fatalf("sandbox status events = %d, want 1", len(events))
 	}
-	payload, ok := events[0].Payload.(output.SandboxStatusEvent)
+	payload, ok := events[0].Payload.(evt.SandboxStatusEvent)
 	if !ok {
 		t.Fatalf("payload = %#v, want output.SandboxStatusEvent", events[0].Payload)
 	}
@@ -174,7 +174,7 @@ func TestOrchestratorRunEmitsActiveNoticeOnce(t *testing.T) {
 			PhaseReview:    {writePlan: true},
 		},
 	}
-	var events []output.Event
+	var events []evt.Event
 	orch, err := NewOrchestrator(Dependencies{
 		ProjectRoot:         projectRoot,
 		SandboxStatus:       "active",
@@ -185,7 +185,7 @@ func TestOrchestratorRunEmitsActiveNoticeOnce(t *testing.T) {
 		SessionStore:        &recordingSessionStore{},
 		RunnerFactory:       runnerFactory,
 		ManifestStore:       NewManifestStore(identity.ManifestPath(projectRoot)),
-		Events:              output.SinkFunc(func(event output.Event) { events = append(events, event) }),
+		Events:              evt.SinkFunc(func(event evt.Event) { events = append(events, event) }),
 	})
 	if err != nil {
 		t.Fatalf("NewOrchestrator failed: %v", err)
@@ -210,7 +210,7 @@ func TestOrchestratorRunEmitsCLISetSandboxBypassMessage(t *testing.T) {
 			PhaseReview:    {writePlan: true},
 		},
 	}
-	var events []output.Event
+	var events []evt.Event
 	orch, err := NewOrchestrator(Dependencies{
 		ProjectRoot:   projectRoot,
 		SandboxStatus: "bypassed",
@@ -221,7 +221,7 @@ func TestOrchestratorRunEmitsCLISetSandboxBypassMessage(t *testing.T) {
 		SessionStore:  &recordingSessionStore{},
 		RunnerFactory: runnerFactory,
 		ManifestStore: NewManifestStore(identity.ManifestPath(projectRoot)),
-		Events:        output.SinkFunc(func(event output.Event) { events = append(events, event) }),
+		Events:        evt.SinkFunc(func(event evt.Event) { events = append(events, event) }),
 	})
 	if err != nil {
 		t.Fatalf("NewOrchestrator failed: %v", err)
@@ -237,10 +237,10 @@ func TestOrchestratorResumeEmitsCLISetSandboxBypassMessage(t *testing.T) {
 	projectRoot := setupGitRepo(t)
 	identity := RunIdentity{ID: "cli-set-resume", Slug: "cli-set-resume"}
 	_, _, _, orch := setupResumeTestFixture(t, projectRoot, identity)
-	var events []output.Event
+	var events []evt.Event
 	orch.deps.SandboxStatus = "bypassed"
 	orch.deps.SandboxDetail = config.SandboxDisabledByCLISet
-	orch.deps.Events = output.SinkFunc(func(event output.Event) { events = append(events, event) })
+	orch.deps.Events = evt.SinkFunc(func(event evt.Event) { events = append(events, event) })
 
 	if _, err := orch.Resume(context.Background()); err != nil {
 		t.Fatalf("Resume failed: %v", err)
@@ -250,21 +250,21 @@ func TestOrchestratorResumeEmitsCLISetSandboxBypassMessage(t *testing.T) {
 
 // requireCLISetSandboxBypassEvent asserts the orchestrator emitted exactly one
 // sandbox status event naming the --set assignment that disabled the sandbox.
-func requireCLISetSandboxBypassEvent(t *testing.T, events []output.Event) {
+func requireCLISetSandboxBypassEvent(t *testing.T, events []evt.Event) {
 	t.Helper()
 	requireSandboxStatusMessages(t, events, []string{"sandbox bypassed by --set sandbox.enabled=false. Bash and subprocess tools run unsandboxed."})
 }
 
 // requireSandboxStatusMessages asserts the sandbox status events carry exactly
 // want, in order, so a route shows its notice once and phases add none.
-func requireSandboxStatusMessages(t *testing.T, events []output.Event, want []string) {
+func requireSandboxStatusMessages(t *testing.T, events []evt.Event, want []string) {
 	t.Helper()
 	var messages []string
 	for _, event := range events {
-		if event.Type != output.EventTypeSandboxStatus {
+		if event.Type != evt.EventTypeSandboxStatus {
 			continue
 		}
-		payload, ok := event.Payload.(output.SandboxStatusEvent)
+		payload, ok := event.Payload.(evt.SandboxStatusEvent)
 		if !ok {
 			t.Fatalf("sandbox event payload = %#v, want output.SandboxStatusEvent", event.Payload)
 		}

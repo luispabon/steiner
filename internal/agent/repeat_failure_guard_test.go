@@ -8,7 +8,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/tool"
@@ -265,7 +265,7 @@ func failureGuardCalls(prefix string, modes ...string) []provider.ToolCall {
 }
 
 func failureGuardProgressor(ex *failureGuardExecutor, parallel bool) *turnProgressor {
-	req := RunRequest{Executor: ex, Events: output.NoopSink{}}
+	req := RunRequest{Executor: ex, Events: evt.NoopSink{}}
 	if parallel {
 		req.ParallelClassOf = func(string) ParallelClass { return ParallelClassTool }
 		req.MaxParallelTools = 4
@@ -474,7 +474,7 @@ func TestRunnerStopsAfterRepeatedToolFailures(t *testing.T) {
 		Prompt:        prompt.AssemblyOptions{Conversation: []provider.Message{{Role: provider.MessageRoleUser, Content: "fix the bug"}}},
 		ResolvedModel: provider.ResolvedModel{BackendModelID: "test-model"},
 		Limits:        Limits{MaxTurns: 10, MaxTokens: 100},
-		Events:        output.NoopSink{},
+		Events:        evt.NoopSink{},
 	})
 	var reported *ReportedError
 	if !errors.As(err, &reported) {

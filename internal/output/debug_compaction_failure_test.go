@@ -1,6 +1,7 @@
 package output
 
 import (
+	"github.com/luispabon/steiner/internal/evt"
 	"slices"
 	"testing"
 )
@@ -13,17 +14,17 @@ func summaryTokens(n int) *int { return &n }
 func TestCompactionSummaryAttemptString(t *testing.T) {
 	tests := []struct {
 		name    string
-		attempt CompactionSummaryAttempt
+		attempt evt.CompactionSummaryAttempt
 		want    string
 	}{
 		{
 			name:    "reported zero tokens and every field",
-			attempt: CompactionSummaryAttempt{Attempt: 2, FinishReason: "stop", CompletionTokens: summaryTokens(0), ToolCalls: 1, ReasoningContent: true, Reason: "tool_calls"},
+			attempt: evt.CompactionSummaryAttempt{Attempt: 2, FinishReason: "stop", CompletionTokens: summaryTokens(0), ToolCalls: 1, ReasoningContent: true, Reason: "tool_calls"},
 			want:    "attempt=2 finish_reason=stop completion_tokens=0 tool_calls=1 reasoning_content=true reason=tool_calls",
 		},
 		{
 			name:    "unreported usage and empty fields are omitted",
-			attempt: CompactionSummaryAttempt{Attempt: 1},
+			attempt: evt.CompactionSummaryAttempt{Attempt: 1},
 			want:    "attempt=1 tool_calls=0 reasoning_content=false",
 		},
 	}
@@ -39,17 +40,17 @@ func TestCompactionSummaryAttemptString(t *testing.T) {
 func TestFormatCompactionSummaryDetailsFlags(t *testing.T) {
 	tests := []struct {
 		name    string
-		payload ContextDiagnosticsEvent
+		payload evt.ContextDiagnosticsEvent
 		want    []string
 	}{
 		{
 			name:    "unset flags are omitted",
-			payload: ContextDiagnosticsEvent{SummaryBytes: 120},
+			payload: evt.ContextDiagnosticsEvent{SummaryBytes: 120},
 			want:    []string{"summary 120 bytes"},
 		},
 		{
 			name:    "truncated and condensed summaries are reported",
-			payload: ContextDiagnosticsEvent{SummaryBytes: 120, SummaryTruncated: true, SummaryCondensed: true},
+			payload: evt.ContextDiagnosticsEvent{SummaryBytes: 120, SummaryTruncated: true, SummaryCondensed: true},
 			want:    []string{"summary 120 bytes", "summary_truncated=true", "summary_condensed=true"},
 		},
 	}
@@ -65,27 +66,27 @@ func TestFormatCompactionSummaryDetailsFlags(t *testing.T) {
 func TestFormatCompactionFailure(t *testing.T) {
 	tests := []struct {
 		name    string
-		payload ContextDiagnosticsEvent
+		payload evt.ContextDiagnosticsEvent
 		want    []string
 	}{
 		{
 			name:    "failed empty summary reports result, attempts, reason and tool calls",
-			payload: ContextDiagnosticsEvent{CompactionResult: CompactionResultFailed, SummaryAttempts: 3, SummaryFailureReason: "tool_calls", SummaryToolCalls: 2},
+			payload: evt.ContextDiagnosticsEvent{CompactionResult: evt.CompactionResultFailed, SummaryAttempts: 3, SummaryFailureReason: "tool_calls", SummaryToolCalls: 2},
 			want:    []string{"compaction_result=failed", "summary_attempts=3", "summary_failure_reason=tool_calls", "summary_tool_calls=2"},
 		},
 		{
 			name:    "failed attempts list each reply",
-			payload: ContextDiagnosticsEvent{CompactionResult: CompactionResultFailed, SummaryAttempts: 1, SummaryFailureReason: "length", SummaryAttemptDetails: []CompactionSummaryAttempt{{Attempt: 1, FinishReason: "length", CompletionTokens: summaryTokens(4096), Reason: "length"}}},
+			payload: evt.ContextDiagnosticsEvent{CompactionResult: evt.CompactionResultFailed, SummaryAttempts: 1, SummaryFailureReason: "length", SummaryAttemptDetails: []evt.CompactionSummaryAttempt{{Attempt: 1, FinishReason: "length", CompletionTokens: summaryTokens(4096), Reason: "length"}}},
 			want:    []string{"compaction_result=failed", "summary_attempts=1", "summary_failure_reason=length", "summary_attempt attempt=1 finish_reason=length completion_tokens=4096 tool_calls=0 reasoning_content=false reason=length"},
 		},
 		{
 			name:    "failed summary reports the provider error class and HTTP status",
-			payload: ContextDiagnosticsEvent{CompactionResult: CompactionResultFailed, SummaryFailureReason: "no_text", ProviderErrorClass: "http_4xx", HTTPStatus: 429},
+			payload: evt.ContextDiagnosticsEvent{CompactionResult: evt.CompactionResultFailed, SummaryFailureReason: "no_text", ProviderErrorClass: "http_4xx", HTTPStatus: 429},
 			want:    []string{"compaction_result=failed", "summary_failure_reason=no_text", "provider_error_class=http_4xx", "http_status=429"},
 		},
 		{
 			name:    "zero fields are omitted",
-			payload: ContextDiagnosticsEvent{},
+			payload: evt.ContextDiagnosticsEvent{},
 			want:    []string{},
 		},
 	}

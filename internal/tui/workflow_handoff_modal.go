@@ -8,8 +8,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/interactive"
-	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/tui/theme"
 )
 
@@ -29,7 +29,7 @@ type workflowHandoffModalState struct {
 	selectedAction int
 }
 
-func openWorkflowHandoffModal(width, height int, payload output.WorkflowHandoffEvent, selection interactive.WorkflowHandoffModelSelection) workflowHandoffModalState {
+func openWorkflowHandoffModal(width, height int, payload evt.WorkflowHandoffEvent, selection interactive.WorkflowHandoffModelSelection) workflowHandoffModalState {
 	shell := OverlayShell{}.WithPreferredWidth(72)
 	shell = shell.WithDimensions(width, height).WithTitle("workflow handoff").openShell()
 	return workflowHandoffModalState{

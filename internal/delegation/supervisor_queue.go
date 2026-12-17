@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/luispabon/steiner/internal/agent"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/tool"
 )
 
@@ -79,10 +79,10 @@ func (s *Supervisor) enqueue(handlerCtx context.Context, job ChildJob, blocking 
 	// Accepted has this single producer: it fires after registration and before
 	// queueing or preparation, so it precedes every other lifecycle event.
 	if events != nil {
-		events.Emit(output.NewDelegationAcceptedEvent(jobOccurrence(job), groupName))
+		events.Emit(evt.NewDelegationAcceptedEvent(jobOccurrence(job), groupName))
 		// Queued precedes publication: an unpublished job cannot start.
 		if state.wasQueued {
-			events.Emit(output.NewDelegationQueuedEvent(jobOccurrence(job), string(job.AgentType), job.ObjectivePreview))
+			events.Emit(evt.NewDelegationQueuedEvent(jobOccurrence(job), string(job.AgentType), job.ObjectivePreview))
 		}
 	}
 

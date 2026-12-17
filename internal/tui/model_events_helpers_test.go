@@ -7,25 +7,25 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 func TestApplyDeferredHandoffContract(t *testing.T) {
 	t.Parallel()
-	chunk := output.NewAssistantChunkEventWithSource(2, "chunk", output.ChunkSourceAssistant)
-	state := output.NewConversationStateEvent(conversationStateWaiting, false, 1, false)
+	chunk := evt.NewAssistantChunkEventWithSource(2, "chunk", evt.ChunkSourceAssistant)
+	state := evt.NewConversationStateEvent(conversationStateWaiting, false, 1, false)
 	cases := []struct {
 		name         string
 		pending      bool
 		interrupt    bool
-		event        output.Event
+		event        evt.Event
 		wantDeferred bool
 		wantQueued   int
 	}{
 		{name: "without pending settlement applies event", event: chunk},
 		{name: "pending settlement defers event", pending: true, event: chunk, wantDeferred: true, wantQueued: 1},
-		{name: "pending settlement defers handoff stop", pending: true, event: output.NewStopReasonEvent(1, "workflow_handoff", nil), wantDeferred: true, wantQueued: 1},
-		{name: "pending settlement applies non-handoff stop", pending: true, event: output.NewStopReasonEvent(1, "cancelled", nil)},
+		{name: "pending settlement defers handoff stop", pending: true, event: evt.NewStopReasonEvent(1, "workflow_handoff", nil), wantDeferred: true, wantQueued: 1},
+		{name: "pending settlement applies non-handoff stop", pending: true, event: evt.NewStopReasonEvent(1, "cancelled", nil)},
 		{name: "pending settlement drops interrupted event", pending: true, interrupt: true, event: chunk, wantDeferred: true},
 		{name: "pending settlement keeps conversation state during interrupt", pending: true, interrupt: true, event: state, wantDeferred: true, wantQueued: 1},
 	}
@@ -53,17 +53,17 @@ func TestApplyDeferredHandoffContract(t *testing.T) {
 
 func TestShouldDropInterruptedEventContract(t *testing.T) {
 	t.Parallel()
-	chunk := output.NewAssistantChunkEventWithSource(1, "chunk", output.ChunkSourceAssistant)
+	chunk := evt.NewAssistantChunkEventWithSource(1, "chunk", evt.ChunkSourceAssistant)
 	cases := []struct {
 		name      string
 		interrupt bool
 		flushing  bool
-		event     output.Event
+		event     evt.Event
 		want      bool
 	}{
 		{name: "no interrupt pending keeps event", event: chunk},
 		{name: "interrupt pending drops ordinary event", interrupt: true, event: chunk, want: true},
-		{name: "interrupt pending keeps exempt stop reason", interrupt: true, event: output.NewStopReasonEvent(1, "complete", nil)},
+		{name: "interrupt pending keeps exempt stop reason", interrupt: true, event: evt.NewStopReasonEvent(1, "complete", nil)},
 		{name: "deferred flush keeps ordinary event", interrupt: true, flushing: true, event: chunk},
 	}
 	for _, tc := range cases {
@@ -84,11 +84,11 @@ func TestApplyContextReportEventContract(t *testing.T) {
 	t.Run("agent report without sidebar is consumed and dropped", func(t *testing.T) {
 		t.Parallel()
 		m := newModel(Config{}, nil)
-		payload := output.ContextReportEvent{
+		payload := evt.ContextReportEvent{
 			Title:   "Context Report",
 			Content: "agent report",
-			Display: output.ContextReportDisplayOverlay,
-			Agent:   &output.ContextReportAgent{ID: "agent-1"},
+			Display: evt.ContextReportDisplayOverlay,
+			Agent:   &evt.ContextReportAgent{ID: "agent-1"},
 		}
 		if !m.applyContextReportEvent(payload) {
 			t.Fatal("applyContextReportEvent = false, want consumed")
@@ -103,11 +103,11 @@ func TestApplyContextReportEventContract(t *testing.T) {
 		m := contextAgentRosterModel(t, 130, map[string]*rosterEntry{
 			"agent-1": rosterAgent("agent-1", "review", rosterRunning, 10, 0, 1),
 		})
-		payload := output.ContextReportEvent{
+		payload := evt.ContextReportEvent{
 			Title:   "Context Report",
 			Content: "agent report",
-			Display: output.ContextReportDisplayOverlay,
-			Agent:   &output.ContextReportAgent{ID: "agent-1"},
+			Display: evt.ContextReportDisplayOverlay,
+			Agent:   &evt.ContextReportAgent{ID: "agent-1"},
 		}
 		if !m.applyContextReportEvent(payload) {
 			t.Fatal("applyContextReportEvent = false, want consumed")
@@ -125,11 +125,11 @@ func TestApplyContextReportEventContract(t *testing.T) {
 		m := contextAgentRosterModel(t, 130, map[string]*rosterEntry{
 			"agent-1": rosterAgent("agent-1", "review", rosterRunning, 10, 0, 1),
 		})
-		payload := output.ContextReportEvent{
+		payload := evt.ContextReportEvent{
 			Title:   "Context Report",
 			Content: "orchestrator report",
-			Display: output.ContextReportDisplayOverlay,
-			Agent:   &output.ContextReportAgent{},
+			Display: evt.ContextReportDisplayOverlay,
+			Agent:   &evt.ContextReportAgent{},
 		}
 		if !m.applyContextReportEvent(payload) {
 			t.Fatal("applyContextReportEvent = false, want consumed")
@@ -143,10 +143,10 @@ func TestApplyContextReportEventContract(t *testing.T) {
 		t.Parallel()
 		m := newModel(Config{}, nil)
 		m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
-		payload := output.ContextReportEvent{
+		payload := evt.ContextReportEvent{
 			Title:   "Context Report",
 			Content: "line one\nline two",
-			Display: output.ContextReportDisplayOverlay,
+			Display: evt.ContextReportDisplayOverlay,
 		}
 		if !m.applyContextReportEvent(payload) {
 			t.Fatal("applyContextReportEvent = false, want consumed")
@@ -162,10 +162,10 @@ func TestApplyContextReportEventContract(t *testing.T) {
 	t.Run("inline display falls through", func(t *testing.T) {
 		t.Parallel()
 		m := newModel(Config{}, nil)
-		payload := output.ContextReportEvent{
+		payload := evt.ContextReportEvent{
 			Title:   "Context Report",
 			Content: "short",
-			Display: output.ContextReportDisplayInline,
+			Display: evt.ContextReportDisplayInline,
 		}
 		if m.applyContextReportEvent(payload) {
 			t.Fatal("applyContextReportEvent = true, want false for inline report")
@@ -180,18 +180,18 @@ func TestCancelSupersededWorkflowHandoffContract(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
 		name          string
-		event         output.Event
+		event         evt.Event
 		waiting       bool
 		wantCancelled bool
 	}{
-		{name: "agent scoped stop is ignored", event: output.WithAgentScope(output.NewStopReasonEvent(1, "complete", nil), "child-1")},
-		{name: "agent scoped stop is ignored for a waiting settlement", event: output.WithAgentScope(output.NewStopReasonEvent(1, "complete", nil), "child-1"), waiting: true},
-		{name: "non stop event is ignored", event: output.NewAssistantChunkEventWithSource(1, "chunk", output.ChunkSourceAssistant)},
-		{name: "handoff stop keeps the settlement", event: output.NewStopReasonEvent(1, "workflow_handoff", nil)},
-		{name: "handoff stop keeps a waiting settlement", event: output.NewStopReasonEvent(1, "workflow_handoff", nil), waiting: true},
-		{name: "other stop cancels the settlement", event: output.NewStopReasonEvent(1, "cancelled", nil), wantCancelled: true},
-		{name: "stop with unexpected payload cancels", event: output.Event{Type: output.EventTypeStopReason, Payload: output.ConversationStateEvent{}}, wantCancelled: true},
-		{name: "other stop cancels a waiting settlement and keeps it attached", event: output.NewStopReasonEvent(1, "cancelled", nil), waiting: true, wantCancelled: true},
+		{name: "agent scoped stop is ignored", event: evt.WithAgentScope(evt.NewStopReasonEvent(1, "complete", nil), "child-1")},
+		{name: "agent scoped stop is ignored for a waiting settlement", event: evt.WithAgentScope(evt.NewStopReasonEvent(1, "complete", nil), "child-1"), waiting: true},
+		{name: "non stop event is ignored", event: evt.NewAssistantChunkEventWithSource(1, "chunk", evt.ChunkSourceAssistant)},
+		{name: "handoff stop keeps the settlement", event: evt.NewStopReasonEvent(1, "workflow_handoff", nil)},
+		{name: "handoff stop keeps a waiting settlement", event: evt.NewStopReasonEvent(1, "workflow_handoff", nil), waiting: true},
+		{name: "other stop cancels the settlement", event: evt.NewStopReasonEvent(1, "cancelled", nil), wantCancelled: true},
+		{name: "stop with unexpected payload cancels", event: evt.Event{Type: evt.EventTypeStopReason, Payload: evt.ConversationStateEvent{}}, wantCancelled: true},
+		{name: "other stop cancels a waiting settlement and keeps it attached", event: evt.NewStopReasonEvent(1, "cancelled", nil), waiting: true, wantCancelled: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -226,24 +226,24 @@ func TestApplyPayloadEventDoneContract(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
 		name        string
-		event       output.Event
+		event       evt.Event
 		wantDone    bool
 		wantCmd     bool
 		wantHandoff bool
 		check       func(t *testing.T, m *Model)
 	}{
-		{name: "history loaded returns done without command", event: output.NewHistoryLoadedEvent([]string{"first"}), wantDone: true},
-		{name: "workflow handoff request returns done without command", event: output.NewWorkflowHandoffRequestedEvent("build", "build", "", ""), wantDone: true, wantHandoff: true},
-		{name: "workflow handoff accepted falls through", event: output.NewWorkflowHandoffAcceptedEvent("build", "build", ""), wantDone: false},
-		{name: "phase transition completed returns done without command", event: output.NewPhaseTransitionEvent(output.PhaseTransitionEventParams{
+		{name: "history loaded returns done without command", event: evt.NewHistoryLoadedEvent([]string{"first"}), wantDone: true},
+		{name: "workflow handoff request returns done without command", event: evt.NewWorkflowHandoffRequestedEvent("build", "build", "", ""), wantDone: true, wantHandoff: true},
+		{name: "workflow handoff accepted falls through", event: evt.NewWorkflowHandoffAcceptedEvent("build", "build", ""), wantDone: false},
+		{name: "phase transition completed returns done without command", event: evt.NewPhaseTransitionEvent(evt.PhaseTransitionEventParams{
 			RunID: "run-1", From: "plan", To: "build", Status: "completed",
 		}), wantDone: true},
-		{name: "phase transition starting returns done with command", event: output.NewPhaseTransitionEvent(output.PhaseTransitionEventParams{
+		{name: "phase transition starting returns done with command", event: evt.NewPhaseTransitionEvent(evt.PhaseTransitionEventParams{
 			RunID: "run-1", From: "plan", To: "build", Status: "starting",
 		}), wantDone: true, wantCmd: true},
 		{
 			name:     "activity payload is consumed before the switch",
-			event:    output.NewModelCallStartedEvent(1, "model", 0),
+			event:    evt.NewModelCallStartedEvent(1, "model", 0),
 			wantDone: false,
 			check: func(t *testing.T, m *Model) {
 				if m.activity.label != "waiting" {
@@ -253,7 +253,7 @@ func TestApplyPayloadEventDoneContract(t *testing.T) {
 		},
 		{
 			name:     "diagnostic payload is consumed before the switch",
-			event:    output.NewProviderDiagnosticEvent(output.ProviderDiagnosticEvent{Kind: output.DiagnosticKindRetry, Message: "retrying", Attempt: 2, MaxAttempts: 5}),
+			event:    evt.NewProviderDiagnosticEvent(evt.ProviderDiagnosticEvent{Kind: evt.DiagnosticKindRetry, Message: "retrying", Attempt: 2, MaxAttempts: 5}),
 			wantDone: false,
 			check: func(t *testing.T, m *Model) {
 				if want := retryLabel(2, 5); m.activity.retry != want {
@@ -261,7 +261,7 @@ func TestApplyPayloadEventDoneContract(t *testing.T) {
 				}
 			},
 		},
-		{name: "unrelated payload falls through the switch", event: output.NewUserInputEvent("hello", "interactive", nil), wantDone: false},
+		{name: "unrelated payload falls through the switch", event: evt.NewUserInputEvent("hello", "interactive", nil), wantDone: false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -307,7 +307,7 @@ func TestApplyHistoryLoadedEventContract(t *testing.T) {
 				m.fileHistory = []string{"previous"}
 				m.fileHistoryIdx = 1
 
-				m.applyHistoryLoadedEvent(output.HistoryLoadedEvent{Prompts: tc.prompts})
+				m.applyHistoryLoadedEvent(evt.HistoryLoadedEvent{Prompts: tc.prompts})
 
 				if !reflect.DeepEqual(m.fileHistory, []string{"previous"}) {
 					t.Errorf("fileHistory = %v, want [previous]", m.fileHistory)
@@ -324,7 +324,7 @@ func TestApplyHistoryLoadedEventContract(t *testing.T) {
 		m := newModel(Config{}, nil)
 		prompts := []string{"one", "two", "three"}
 
-		m.applyHistoryLoadedEvent(output.HistoryLoadedEvent{Prompts: prompts})
+		m.applyHistoryLoadedEvent(evt.HistoryLoadedEvent{Prompts: prompts})
 
 		want := []string{"three", "two", "one"}
 		if !reflect.DeepEqual(m.fileHistory, want) {
@@ -388,13 +388,13 @@ func TestApplyActivityPayloadContract(t *testing.T) {
 		wantRetry    string
 		wantSpinning bool
 	}{
-		{name: "model call started", payload: output.ModelCallStartedEvent{Turn: 1}, wantHandled: true, wantLabel: "waiting", wantRetry: "retry", wantSpinning: true},
-		{name: "api request", payload: output.APIRequestEvent{Turn: 1}, wantHandled: true, wantLabel: "waiting", wantRetry: "retry", wantSpinning: true},
-		{name: "tool call started", payload: output.ToolCallStartedEvent{Turn: 1, Tool: "bash"}, wantHandled: true, wantLabel: "running tool", wantDetail: "bash", wantSpinning: true},
-		{name: "tool call finished", payload: output.ToolCallFinishedEvent{Turn: 1, Tool: " bash "}, wantHandled: true, wantLabel: "tool complete", wantDetail: "bash", wantRetry: "retry"},
-		{name: "assistant chunk clears retry", payload: output.AssistantChunkEvent{Turn: 1, Content: "hi"}, wantHandled: true, wantLabel: "before", wantDetail: "keep"},
-		{name: "thinking chunk clears retry", payload: output.ThinkingChunkEvent{Turn: 1, Content: "hm"}, wantHandled: true, wantLabel: "before", wantDetail: "keep"},
-		{name: "unrelated payload falls through", payload: output.ConfigWarningEvent{Message: "warn"}, wantLabel: "before", wantDetail: "keep", wantRetry: "retry"},
+		{name: "model call started", payload: evt.ModelCallStartedEvent{Turn: 1}, wantHandled: true, wantLabel: "waiting", wantRetry: "retry", wantSpinning: true},
+		{name: "api request", payload: evt.APIRequestEvent{Turn: 1}, wantHandled: true, wantLabel: "waiting", wantRetry: "retry", wantSpinning: true},
+		{name: "tool call started", payload: evt.ToolCallStartedEvent{Turn: 1, Tool: "bash"}, wantHandled: true, wantLabel: "running tool", wantDetail: "bash", wantSpinning: true},
+		{name: "tool call finished", payload: evt.ToolCallFinishedEvent{Turn: 1, Tool: " bash "}, wantHandled: true, wantLabel: "tool complete", wantDetail: "bash", wantRetry: "retry"},
+		{name: "assistant chunk clears retry", payload: evt.AssistantChunkEvent{Turn: 1, Content: "hi"}, wantHandled: true, wantLabel: "before", wantDetail: "keep"},
+		{name: "thinking chunk clears retry", payload: evt.ThinkingChunkEvent{Turn: 1, Content: "hm"}, wantHandled: true, wantLabel: "before", wantDetail: "keep"},
+		{name: "unrelated payload falls through", payload: evt.ConfigWarningEvent{Message: "warn"}, wantLabel: "before", wantDetail: "keep", wantRetry: "retry"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -423,12 +423,12 @@ func TestApplyDiagnosticPayloadContract(t *testing.T) {
 		wantRetry  string
 		wantOutput string
 	}{
-		{name: "retry diagnostic sets retry label", payload: output.ProviderDiagnosticEvent{Kind: output.DiagnosticKindRetry, Message: "retrying", Attempt: 2, MaxAttempts: 5}, want: true, wantRetry: retryLabel(2, 5)},
-		{name: "reset diagnostic without message keeps retry label", payload: output.ProviderDiagnosticEvent{Kind: output.DiagnosticKindRetry, Message: "", Attempt: 2, MaxAttempts: 5}, want: true, wantRetry: "retrying 1/3"},
-		{name: "config warning appends notice", payload: output.ConfigWarningEvent{Message: "config warning"}, want: true, wantRetry: "retrying 1/3", wantOutput: "⚠ config warning"},
-		{name: "skill truncated appends notice", payload: output.SkillTruncatedEvent{Name: "docs", SizeBytes: 2048, CapBytes: 1024}, want: true, wantRetry: "retrying 1/3", wantOutput: "warning: skill docs is 2048 bytes, over the 1024-byte skill cap; truncated to 1024 bytes"},
-		{name: "skill state appends status", payload: output.SkillStateEvent{Name: "docs", State: output.SkillStateDisabled}, want: true, wantRetry: "retrying 1/3", wantOutput: "skill docs disabled"},
-		{name: "unrelated payload falls through", payload: output.ModelCallStartedEvent{Turn: 1}, want: false, wantRetry: "retrying 1/3"},
+		{name: "retry diagnostic sets retry label", payload: evt.ProviderDiagnosticEvent{Kind: evt.DiagnosticKindRetry, Message: "retrying", Attempt: 2, MaxAttempts: 5}, want: true, wantRetry: retryLabel(2, 5)},
+		{name: "reset diagnostic without message keeps retry label", payload: evt.ProviderDiagnosticEvent{Kind: evt.DiagnosticKindRetry, Message: "", Attempt: 2, MaxAttempts: 5}, want: true, wantRetry: "retrying 1/3"},
+		{name: "config warning appends notice", payload: evt.ConfigWarningEvent{Message: "config warning"}, want: true, wantRetry: "retrying 1/3", wantOutput: "⚠ config warning"},
+		{name: "skill truncated appends notice", payload: evt.SkillTruncatedEvent{Name: "docs", SizeBytes: 2048, CapBytes: 1024}, want: true, wantRetry: "retrying 1/3", wantOutput: "warning: skill docs is 2048 bytes, over the 1024-byte skill cap; truncated to 1024 bytes"},
+		{name: "skill state appends status", payload: evt.SkillStateEvent{Name: "docs", State: evt.SkillStateDisabled}, want: true, wantRetry: "retrying 1/3", wantOutput: "skill docs disabled"},
+		{name: "unrelated payload falls through", payload: evt.ModelCallStartedEvent{Turn: 1}, want: false, wantRetry: "retrying 1/3"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

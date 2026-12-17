@@ -10,8 +10,8 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/mcp"
-	"github.com/luispabon/steiner/internal/output"
 )
 
 // TestSessionRunnerCompactWaitsForMCPInit proves a manual compaction waits for
@@ -68,7 +68,7 @@ func TestSessionRunnerCompactWaitsForMCPInit(t *testing.T) {
 		registry:   registry,
 		mcpManager: mgr,
 		mcpState:   &mcpStateProducer{},
-		events:     output.SinkFunc(func(output.Event) {}),
+		events:     evt.SinkFunc(func(evt.Event) {}),
 	}
 	sr := sessionRunner{runner: cliRunner{runtime: rt}, mcpInit: &mcpInitOnce{}}
 

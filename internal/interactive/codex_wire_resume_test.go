@@ -10,7 +10,7 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/session"
@@ -116,7 +116,7 @@ func codexResumeRequest(t *testing.T, homeDir, projectRoot string, source []agen
 			EffectiveTransport:    provider.TransportConfigured,
 		},
 		PromptCacheKey:     cacheKey,
-		Events:             output.NoopSink{},
+		Events:             evt.NoopSink{},
 		StreamingPreferred: false,
 	}
 	if _, err := agent.NewRunner().Run(context.Background(), run); err != nil {

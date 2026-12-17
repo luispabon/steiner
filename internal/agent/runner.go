@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 )
@@ -128,7 +128,7 @@ func drainTurnBoundary(req RunRequest, p *turnProgressor, state *RunState) (wake
 		}
 	}
 	if drain.UserText != "" || len(drain.SubmissionIDs) > 0 {
-		emitEvent(req.Events, output.NewSteerReceivedEventWithSubmissions(drain.UserText, outputImageBlocks(drain.Images), drain.SubmissionIDs))
+		emitEvent(req.Events, evt.NewSteerReceivedEventWithSubmissions(drain.UserText, outputImageBlocks(drain.Images), drain.SubmissionIDs))
 	}
 	return wake, false, nil
 }
@@ -308,7 +308,7 @@ func HighestTurn(messages []Message) int {
 	return maxTurn
 }
 
-func handleTransientProviderRetry(ctx context.Context, events output.EventSink, turn int, err error, retries *int) (shouldRetry bool, sleepErr error) {
+func handleTransientProviderRetry(ctx context.Context, events evt.EventSink, turn int, err error, retries *int) (shouldRetry bool, sleepErr error) {
 	delay, ok := provider.RetryableProviderError(err)
 	if !ok {
 		return false, nil
@@ -324,8 +324,8 @@ func handleTransientProviderRetry(ctx context.Context, events output.EventSink, 
 	if delay < 5*time.Second {
 		delay = 5 * time.Second
 	}
-	emitEvent(events, output.NewProviderDiagnosticEvent(output.ProviderDiagnosticEvent{
-		Kind:        output.DiagnosticKindRetry,
+	emitEvent(events, evt.NewProviderDiagnosticEvent(evt.ProviderDiagnosticEvent{
+		Kind:        evt.DiagnosticKindRetry,
 		Turn:        turn,
 		Severity:    "warning",
 		Message:     fmt.Sprintf("provider returned transient error, retrying turn in %s (attempt %d/%d): %s", delay, *retries, limit, err),

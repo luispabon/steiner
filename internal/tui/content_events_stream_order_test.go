@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/tui/theme"
 )
 
@@ -31,12 +31,12 @@ func newOrderBuffer() *contentBuffer {
 // emits after the stream, then optional tool calls.
 func streamedTurn(b *contentBuffer, turn int, chunks []string, message string, toolIDs ...string) {
 	for _, chunk := range chunks {
-		b.AppendEvent(output.NewAssistantChunkEventWithSource(turn, chunk, output.ChunkSourceAssistant))
+		b.AppendEvent(evt.NewAssistantChunkEventWithSource(turn, chunk, evt.ChunkSourceAssistant))
 	}
-	b.AppendEvent(output.NewAssistantMessageEvent(turn, "assistant", message))
+	b.AppendEvent(evt.NewAssistantMessageEvent(turn, "assistant", message))
 	for _, id := range toolIDs {
-		b.AppendEvent(output.NewToolCallStartedEvent(turn, "read", id, map[string]any{"path": "main.go"}))
-		b.AppendEvent(output.NewToolCallFinishedEvent(turn, "read", id, "ok", nil))
+		b.AppendEvent(evt.NewToolCallStartedEvent(turn, "read", id, map[string]any{"path": "main.go"}))
+		b.AppendEvent(evt.NewToolCallFinishedEvent(turn, "read", id, "ok", nil))
 	}
 }
 
@@ -86,7 +86,7 @@ func TestStreamedNarrationRendersBeforeToolCardWithoutDuplication(t *testing.T) 
 			t.Parallel()
 			b := newOrderBuffer()
 			tc.build(b)
-			b.AppendEvent(output.NewAPIResponseEvent(nil, nil, "", nil))
+			b.AppendEvent(evt.NewAPIResponseEvent(nil, nil, "", nil))
 			got := orderedSegments(b)
 			// Tool cards may regroup; compare after collapsing adjacent tools.
 			if !reflect.DeepEqual(collapseAdjacentTools(got), collapseAdjacentTools(tc.want)) {
@@ -115,8 +115,8 @@ func TestStreamedNarrationFlushesBeforeToolStartsWithoutFinalMessage(t *testing.
 	// A tool start arriving while chunks are still buffered must flush them
 	// first, so narration never lands below the card it announced.
 	b := newOrderBuffer()
-	b.AppendEvent(output.NewAssistantChunkEventWithSource(1, "About to read.", output.ChunkSourceAssistant))
-	b.AppendEvent(output.NewToolCallStartedEvent(1, "read", "call-1", map[string]any{"path": "main.go"}))
+	b.AppendEvent(evt.NewAssistantChunkEventWithSource(1, "About to read.", evt.ChunkSourceAssistant))
+	b.AppendEvent(evt.NewToolCallStartedEvent(1, "read", "call-1", map[string]any{"path": "main.go"}))
 	got := collapseAdjacentTools(orderedSegments(b))
 	want := []string{"text:About to read.", "tool"}
 	if !reflect.DeepEqual(got, want) {

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 )
@@ -35,7 +35,7 @@ func TestReportCompactionFailure(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			var rec eventRecorder
-			var sink output.EventSink
+			var sink evt.EventSink
 			if tt.withSink {
 				sink = rec.sink()
 			}
@@ -68,11 +68,11 @@ func TestCompactionFailureReportsEmptySummaryAttempts(t *testing.T) {
 	if len(events) != 1 {
 		t.Fatalf("events = %d, want exactly one failure event", len(events))
 	}
-	payload, ok := output.AsContextCompactionEvent(events[0].Payload)
+	payload, ok := evt.AsContextCompactionEvent(events[0].Payload)
 	if !ok {
 		t.Fatalf("payload type = %T, want output.ContextCompactionEvent", events[0].Payload)
 	}
-	if payload.Severity != "skipped" || payload.CompactionResult != output.CompactionResultFailed {
+	if payload.Severity != "skipped" || payload.CompactionResult != evt.CompactionResultFailed {
 		t.Errorf("Severity, CompactionResult = %q, %q, want skipped, failed", payload.Severity, payload.CompactionResult)
 	}
 	if payload.SummaryAttempts != 3 || payload.SummaryFailureReason != summaryFailNoText {
@@ -110,7 +110,7 @@ func TestHandleCompactionEmptySummaryStopsWithoutTurnRequest(t *testing.T) {
 	}
 	failures := 0
 	for _, ev := range rec.snapshot() {
-		if payload, ok := output.AsContextCompactionEvent(ev.Payload); ok && payload.Severity == "skipped" {
+		if payload, ok := evt.AsContextCompactionEvent(ev.Payload); ok && payload.Severity == "skipped" {
 			failures++
 		}
 	}
@@ -134,17 +134,17 @@ func TestCompactionFailureRecordsEachAttempt(t *testing.T) {
 	tests := []struct {
 		name      string
 		responses []provider.ChatResponse
-		want      []output.CompactionSummaryAttempt
+		want      []evt.CompactionSummaryAttempt
 	}{
 		{
 			name:      "length stops at once",
 			responses: []provider.ChatResponse{lengthReply},
-			want:      []output.CompactionSummaryAttempt{{Attempt: 1, FinishReason: "length", Reason: summaryFailLength}},
+			want:      []evt.CompactionSummaryAttempt{{Attempt: 1, FinishReason: "length", Reason: summaryFailLength}},
 		},
 		{
 			name:      "mixed replies over three attempts",
 			responses: mixed,
-			want: []output.CompactionSummaryAttempt{
+			want: []evt.CompactionSummaryAttempt{
 				{Attempt: 1, FinishReason: "stop", CompletionTokens: &zero, ReasoningContent: true, Reason: summaryFailNoText},
 				{Attempt: 2, FinishReason: "tool_calls", ToolCalls: 1, Reason: summaryFailToolCalls},
 				{Attempt: 3, FinishReason: "stop", CompletionTokens: &fortyTwo, Reason: summaryFailNoText},
@@ -171,7 +171,7 @@ func TestCompactionFailureRecordsEachAttempt(t *testing.T) {
 			if len(events) != 1 {
 				t.Fatalf("events = %d, want one failure event", len(events))
 			}
-			payload, ok := output.AsContextCompactionEvent(events[0].Payload)
+			payload, ok := evt.AsContextCompactionEvent(events[0].Payload)
 			if !ok || !reflect.DeepEqual(payload.SummaryAttemptDetails, tt.want) {
 				t.Errorf("event SummaryAttemptDetails = %+v, want %+v", payload.SummaryAttemptDetails, tt.want)
 			}
@@ -200,7 +200,7 @@ func TestCompactionFitErrorIsReported(t *testing.T) {
 	}
 	failures := 0
 	for _, ev := range rec.snapshot() {
-		if payload, ok := output.AsContextCompactionEvent(ev.Payload); ok && payload.Severity == "skipped" {
+		if payload, ok := evt.AsContextCompactionEvent(ev.Payload); ok && payload.Severity == "skipped" {
 			failures++
 		}
 	}
@@ -302,7 +302,7 @@ func TestEmitCompactionFailedDiagnosticsProviderErrorFields(t *testing.T) {
 	if len(events) != 1 {
 		t.Fatalf("events = %d, want 1", len(events))
 	}
-	payload, ok := output.AsContextCompactionEvent(events[0].Payload)
+	payload, ok := evt.AsContextCompactionEvent(events[0].Payload)
 	if !ok {
 		t.Fatalf("payload type = %T, want output.ContextCompactionEvent", events[0].Payload)
 	}
@@ -325,7 +325,7 @@ func TestReportCompactionFailureDeadlineIsTimeout(t *testing.T) {
 	if len(events) != 1 {
 		t.Fatalf("events = %d, want 1", len(events))
 	}
-	payload, ok := output.AsContextCompactionEvent(events[0].Payload)
+	payload, ok := evt.AsContextCompactionEvent(events[0].Payload)
 	if !ok {
 		t.Fatalf("payload type = %T, want output.ContextCompactionEvent", events[0].Payload)
 	}
@@ -340,9 +340,9 @@ func TestReportCompactionFailureDeadlineIsTimeout(t *testing.T) {
 func TestCompactionSummaryErrorIsNotRetriedByRunLoop(t *testing.T) {
 	t.Parallel()
 	summaryErr := &compactionSummaryError{Reason: summaryFailNoText, Attempts: 3}
-	for _, err := range []error{summaryErr, reportCompactionFailure(output.NoopSink{}, 1, nil, summaryErr)} {
+	for _, err := range []error{summaryErr, reportCompactionFailure(evt.NoopSink{}, 1, nil, summaryErr)} {
 		retries := 0
-		shouldRetry, sleepErr := handleTransientProviderRetry(context.Background(), output.NoopSink{}, 1, err, &retries)
+		shouldRetry, sleepErr := handleTransientProviderRetry(context.Background(), evt.NoopSink{}, 1, err, &retries)
 		if shouldRetry || sleepErr != nil || retries != 0 {
 			t.Errorf("handleTransientProviderRetry(%v) = %t, %v, retries %d, want no retry", err, shouldRetry, sleepErr, retries)
 		}

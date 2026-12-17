@@ -11,8 +11,8 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/interactive"
-	"github.com/luispabon/steiner/internal/output"
 )
 
 // TestProtocolHandoffSettlementFailureResolvesPrompt covers B1: a settlement
@@ -52,7 +52,7 @@ func TestProtocolHandoffSettlementFailureResolvesPrompt(t *testing.T) {
 				if !resp.Accepted {
 					return interactive.RunResult{}, fmt.Errorf("workflow handoff accepted = false, want true")
 				}
-				live.EventSink().Emit(output.NewStopReasonEvent(1, string(agent.StopReasonWorkflowHandoff), nil))
+				live.EventSink().Emit(evt.NewStopReasonEvent(1, string(agent.StopReasonWorkflowHandoff), nil))
 				return interactive.RunResult{Conversation: in.Conversation, StopReason: agent.StopReasonWorkflowHandoff}, nil
 			},
 		}

@@ -11,7 +11,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/glamour/v2"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 var sidebarToggleKey = tea.KeyPressMsg{Code: 'b', Mod: tea.ModCtrl}
@@ -60,19 +60,19 @@ func (s *widthCacheScenario) op() func(m *Model) {
 		tool := "mcp__srv__" + id
 		s.mcpTools = append(s.mcpTools, tool)
 		s.openTools = append(s.openTools, id)
-		return sendMsg(runtimeEventMsg{Event: output.NewToolCallStartedEvent(1, tool, id, map[string]any{"q": id})})
+		return sendMsg(runtimeEventMsg{Event: evt.NewToolCallStartedEvent(1, tool, id, map[string]any{"q": id})})
 	case 7:
-		origins := map[string]output.MCPToolOrigin{}
+		origins := map[string]evt.MCPToolOrigin{}
 		for _, tool := range s.mcpTools {
-			origins[tool] = output.MCPToolOrigin{Server: "srv", Tool: "remote_" + tool}
+			origins[tool] = evt.MCPToolOrigin{Server: "srv", Tool: "remote_" + tool}
 		}
-		return sendMsg(runtimeEventMsg{Event: output.NewMCPStatusEvent(true, nil, origins)})
+		return sendMsg(runtimeEventMsg{Event: evt.NewMCPStatusEvent(true, nil, origins)})
 	case 8:
 		if len(s.openTools) == 0 {
 			return s.op()
 		}
 		call := s.openTools[len(s.openTools)-1]
-		return sendMsg(runtimeEventMsg{Event: output.NewApprovalRequestedEvent(output.ApprovalEventParams{Turn: 1, Tool: "read", CallID: call, RequestID: call, Mode: "ask", Preview: "preview " + call})})
+		return sendMsg(runtimeEventMsg{Event: evt.NewApprovalRequestedEvent(evt.ApprovalEventParams{Turn: 1, Tool: "read", CallID: call, RequestID: call, Mode: "ask", Preview: "preview " + call})})
 	default:
 		return s.bgFormatScenario.op()
 	}
@@ -150,7 +150,7 @@ func TestWidthRenderCacheMatchesFreshRender(t *testing.T) {
 	revisits := 0
 	for seed := range seeds {
 		s := &widthCacheScenario{bgFormatScenario: bgFormatScenario{r: rand.New(rand.NewPCG(seed, 11))}}
-		run := sendMsg(runtimeEventMsg{Event: output.NewRunStartedEvent("interactive", "bench-model", "", 4, 256)})
+		run := sendMsg(runtimeEventMsg{Event: evt.NewRunStartedEvent("interactive", "bench-model", "", 4, 256)})
 		cached, single, fresh := newBgFormatTwinModel(clock, run), newBgFormatTwinModel(clock, run), newBgFormatTwinModel(clock, run)
 		seen := map[int]bool{cached.viewport.Width(): true}
 		for step := range 90 {
@@ -199,17 +199,17 @@ func stripWidthRenders(m *Model) {
 func widthCacheFixture(t *testing.T) *Model {
 	t.Helper()
 	m := populateLongTranscript(newContentBenchModel(), 2)
-	for _, ev := range []output.Event{
-		output.NewDelegationStartedEvent(agentOcc("done_fixture"), "investigate", "", ""),
-		output.NewDelegationCompleteEvent(output.DelegationCompleteParams{
+	for _, ev := range []evt.Event{evt.
+		NewDelegationStartedEvent(agentOcc("done_fixture"), "investigate", "", ""), evt.
+		NewDelegationCompleteEvent(evt.DelegationCompleteParams{
 			DelegationOccurrence: agentOcc("done_fixture"), Status: "complete", TurnCount: 3, TokenCount: 900, ToolCallCount: 4,
 			Output: strings.Repeat("finding about the module. ", 20),
-		}),
-		output.NewToolCallStartedEvent(1, "mcp__srv__lookup", "call_mcp", map[string]any{"q": "x"}),
-		output.NewToolCallFinishedEvent(1, "mcp__srv__lookup", "call_mcp", "result", nil),
-		output.NewAssistantMessageEvent(1, "assistant", "Now building."),
-		output.NewToolCallStartedEvent(1, "bash", "call_live", map[string]any{"command": "make"}),
-		output.NewThinkingChunkEventWithSource(1, "weighing the options. ", output.ChunkSourceAssistant),
+		}), evt.
+		NewToolCallStartedEvent(1, "mcp__srv__lookup", "call_mcp", map[string]any{"q": "x"}), evt.
+		NewToolCallFinishedEvent(1, "mcp__srv__lookup", "call_mcp", "result", nil), evt.
+		NewAssistantMessageEvent(1, "assistant", "Now building."), evt.
+		NewToolCallStartedEvent(1, "bash", "call_live", map[string]any{"command": "make"}), evt.
+		NewThinkingChunkEventWithSource(1, "weighing the options. ", evt.ChunkSourceAssistant),
 	} {
 		m = updateModelDirect(m, runtimeEventMsg{Event: ev})
 	}
@@ -233,13 +233,13 @@ func lastSegmentOfKind(m *Model, kind contentSegmentKind) *contentSegment {
 // transcript is longer than the viewport-derived body cap.
 func expandLongDelegation(m *Model) {
 	occ := callOcc("call_long", "long")
-	updateModelDirect(m, runtimeEventMsg{Event: output.WithAgentScope(output.NewDelegationStartedEvent(occ, "explore", "", "explore"), "long")})
+	updateModelDirect(m, runtimeEventMsg{Event: evt.WithAgentScope(evt.NewDelegationStartedEvent(occ, "explore", "", "explore"), "long")})
 	for i := range 30 {
 		call := fmt.Sprintf("long_%d", i)
-		updateModelDirect(m, runtimeEventMsg{Event: output.WithAgentScope(output.NewToolCallStartedEvent(1, "read", call, map[string]any{"file_path": "/a.go"}), "long")})
-		updateModelDirect(m, runtimeEventMsg{Event: output.WithAgentScope(output.NewToolCallFinishedEvent(1, "read", call, "package a\n", nil), "long")})
+		updateModelDirect(m, runtimeEventMsg{Event: evt.WithAgentScope(evt.NewToolCallStartedEvent(1, "read", call, map[string]any{"file_path": "/a.go"}), "long")})
+		updateModelDirect(m, runtimeEventMsg{Event: evt.WithAgentScope(evt.NewToolCallFinishedEvent(1, "read", call, "package a\n", nil), "long")})
 	}
-	updateModelDirect(m, runtimeEventMsg{Event: output.NewDelegationCompleteEvent(output.DelegationCompleteParams{
+	updateModelDirect(m, runtimeEventMsg{Event: evt.NewDelegationCompleteEvent(evt.DelegationCompleteParams{
 		DelegationOccurrence: occ, Status: "complete", TurnCount: 1, Output: "done",
 	})})
 	seg := lastSegmentOfKind(m, segmentDelegation)
@@ -293,18 +293,18 @@ func TestWidthRenderCacheEvictsOnMutation(t *testing.T) {
 		{
 			name:    "stream into thinking block",
 			prepare: sendMsg(toggleThinkingMsg{}),
-			mutate:  sendMsg(runtimeEventMsg{Event: output.NewThinkingChunkEventWithSource(1, strings.Repeat("more reasoning ", 30), output.ChunkSourceAssistant)}),
+			mutate:  sendMsg(runtimeEventMsg{Event: evt.NewThinkingChunkEventWithSource(1, strings.Repeat("more reasoning ", 30), evt.ChunkSourceAssistant)}),
 		},
 		{
 			name:    "collapse thinking block",
 			prepare: sendMsg(toggleThinkingMsg{}),
 			mutate:  clickKind(segmentThinkingBlock),
 		},
-		{name: "finish tool call", mutate: sendMsg(runtimeEventMsg{Event: output.NewToolCallFinishedEvent(1, "bash", "call_live", "ok", nil)})},
+		{name: "finish tool call", mutate: sendMsg(runtimeEventMsg{Event: evt.NewToolCallFinishedEvent(1, "bash", "call_live", "ok", nil)})},
 		{name: "accent change", mutate: sendMsg(setAccentMsg{preset: "violet"})},
 		{
 			name: "mcp origins arrive",
-			mutate: sendMsg(runtimeEventMsg{Event: output.NewMCPStatusEvent(true, nil, map[string]output.MCPToolOrigin{
+			mutate: sendMsg(runtimeEventMsg{Event: evt.NewMCPStatusEvent(true, nil, map[string]evt.MCPToolOrigin{
 				"mcp__srv__lookup": {Server: "srv", Tool: "lookup"},
 			})}),
 		},

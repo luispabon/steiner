@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/toolpreview"
 )
 
@@ -22,13 +22,13 @@ func startRegroupCards(b *contentBuffer, batch string, group string, n int) []st
 	ids := make([]string, n)
 	for i := range n {
 		ids[i] = fmt.Sprintf("%s-call-%d", batch, i)
-		b.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", ids[i], subAgentArgs(group)))
+		b.AppendEvent(evt.NewToolCallStartedEvent(1, "sub_agent", ids[i], subAgentArgs(group)))
 	}
 	return ids
 }
 
 func acceptRegroupCard(b *contentBuffer, batch, group, callID string) {
-	b.AppendEvent(output.NewDelegationAcceptedEvent(output.DelegationOccurrence{CallID: callID, BatchID: batch, AgentID: "agent-" + callID}, group))
+	b.AppendEvent(evt.NewDelegationAcceptedEvent(evt.DelegationOccurrence{CallID: callID, BatchID: batch, AgentID: "agent-" + callID}, group))
 }
 
 // warmRegroupBuffer renders every segment, then forces a prefix rebuild so the
@@ -55,7 +55,7 @@ func BenchmarkRegroupLongTranscript(b *testing.B) {
 }
 
 func rejectRegroupCard(b *contentBuffer, callID string) {
-	b.appendToolCallFinishedEvent(output.NewToolCallFinishedEventWithAdmission(1, "sub_agent", callID, "", nil, toolpreview.Preview{}, &output.DelegationAdmission{Status: "rejected"}))
+	b.appendToolCallFinishedEvent(evt.NewToolCallFinishedEventWithAdmission(1, "sub_agent", callID, "", nil, toolpreview.Preview{}, &evt.DelegationAdmission{Status: "rejected"}))
 }
 
 // fullRegroup rebuilds every segment of b the way a whole-buffer rewrite does.
@@ -79,7 +79,7 @@ type regroupStep struct {
 func regroupScenarios() map[string][]regroupStep {
 	start := func(call, group string) regroupStep {
 		return regroupStep{"start " + call, func(b *contentBuffer) {
-			b.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", call, subAgentArgs(group)))
+			b.AppendEvent(evt.NewToolCallStartedEvent(1, "sub_agent", call, subAgentArgs(group)))
 		}}
 	}
 	accept := func(batch, call, group string) regroupStep {
@@ -89,7 +89,7 @@ func regroupScenarios() map[string][]regroupStep {
 		return regroupStep{"reject " + call, func(b *contentBuffer) { rejectRegroupCard(b, call) }}
 	}
 	text := regroupStep{"assistant text", func(b *contentBuffer) {
-		b.AppendEvent(output.NewAssistantMessageEvent(1, "assistant", "between cards"))
+		b.AppendEvent(evt.NewAssistantMessageEvent(1, "assistant", "between cards"))
 	}}
 	return map[string][]regroupStep{
 		"group at end of long transcript": {

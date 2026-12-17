@@ -18,26 +18,26 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/interactive"
-	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/session"
 )
 
 type sessionHostEventSink struct {
 	mu     sync.Mutex
-	events []output.Event
+	events []evt.Event
 }
 
-func (s *sessionHostEventSink) Emit(event output.Event) {
+func (s *sessionHostEventSink) Emit(event evt.Event) {
 	s.mu.Lock()
 	s.events = append(s.events, event)
 	s.mu.Unlock()
 }
 
-func (s *sessionHostEventSink) snapshot() []output.Event {
+func (s *sessionHostEventSink) snapshot() []evt.Event {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return append([]output.Event(nil), s.events...)
+	return append([]evt.Event(nil), s.events...)
 }
 
 func prepareSessionHostEnvironment(t *testing.T) string {
@@ -242,7 +242,7 @@ func assertSessionHostEventsIsolated(t *testing.T, sink *sessionHostEventSink, o
 			t.Fatalf("marshal event %s: %v", event.Type, err)
 		}
 		text := string(data)
-		if event.Type == output.EventTypeHistoryLoaded {
+		if event.Type == evt.EventTypeHistoryLoaded {
 			// Prompt history is shared by every session under one home, so this
 			// event lists prompts from all hosts; it is not host transcript state.
 			continue

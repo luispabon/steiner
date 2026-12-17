@@ -8,7 +8,7 @@ import (
 
 	"golang.org/x/sync/semaphore"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/tool"
 )
@@ -165,7 +165,7 @@ func (p *turnProgressor) invokeParallel(ctx context.Context, state RunState, tur
 			}
 		}
 		results[i].started = true
-		emitEvent(p.request.Events, output.NewToolCallStartedEvent(turn, call.Name, call.ID, cloneInput(call.Arguments)))
+		emitEvent(p.request.Events, evt.NewToolCallStartedEvent(turn, call.Name, call.ID, cloneInput(call.Arguments)))
 		p.markDelegationStarted(call.ID)
 		wg.Add(1)
 		go func(i int, call provider.ToolCall) {
@@ -181,7 +181,7 @@ func (p *turnProgressor) invokeParallel(ctx context.Context, state RunState, tur
 }
 
 func (p *turnProgressor) executeSingleToolCall(ctx context.Context, state RunState, turn int, call provider.ToolCall) (RunState, turnOutcome) {
-	emitEvent(p.request.Events, output.NewToolCallStartedEvent(turn, call.Name, call.ID, cloneInput(call.Arguments)))
+	emitEvent(p.request.Events, evt.NewToolCallStartedEvent(turn, call.Name, call.ID, cloneInput(call.Arguments)))
 	p.markDelegationStarted(call.ID)
 	ctx = WithConversationSnapshot(ctx, liveConversationSnapshot(state))
 	result, err := p.invokeTool(ctx, turn, call)
@@ -231,7 +231,7 @@ func (p *turnProgressor) applyToolResult(ctx context.Context, state RunState, tu
 		state.StopReason = StopReasonWorkflowHandoff
 		// Already-executed parallel siblings are intentionally not retained because workflow handoff abandons the source transcript (see internal/interactive/run_flow.go conversation adoption guard).
 		state.WorkflowHandoff = transition
-		emitEvent(p.request.Events, output.NewToolCallFinishedEvent(turn, call.Name, call.ID, "", nil))
+		emitEvent(p.request.Events, evt.NewToolCallFinishedEvent(turn, call.Name, call.ID, "", nil))
 		p.drainQueuedDelegations(turn)
 		emitStop(p.request.Events, state, nil)
 		return state, turnOutcome{State: state, Stop: true}

@@ -3,7 +3,7 @@ package tui
 import (
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/session"
 )
 
@@ -17,8 +17,8 @@ func (listOnlySessionStore) Load(string) (session.Session, error) { return sessi
 
 func TestOneshotSessionStoreOrEmitFailureEmitsOneshotReport(t *testing.T) {
 	t.Parallel()
-	var events []output.Event
-	sink := output.SinkFunc(func(ev output.Event) { events = append(events, ev) })
+	var events []evt.Event
+	sink := evt.SinkFunc(func(ev evt.Event) { events = append(events, ev) })
 
 	store, ok := oneshotSessionStoreOrEmit(listOnlySessionStore{}, sink, "run-1")
 	if ok || store != nil {
@@ -28,7 +28,7 @@ func TestOneshotSessionStoreOrEmitFailureEmitsOneshotReport(t *testing.T) {
 		t.Fatalf("emitted %d events, want 2", len(events))
 	}
 
-	report, isReport := events[0].Payload.(output.ContextReportEvent)
+	report, isReport := events[0].Payload.(evt.ContextReportEvent)
 	if !isReport {
 		t.Fatalf("first event payload = %T, want output.ContextReportEvent", events[0].Payload)
 	}
@@ -38,7 +38,7 @@ func TestOneshotSessionStoreOrEmitFailureEmitsOneshotReport(t *testing.T) {
 	if report.Content != "session store does not implement required oneshot interface" {
 		t.Errorf("overlay content = %q", report.Content)
 	}
-	if events[1].Type != output.EventTypeOneshotFinished {
-		t.Errorf("second event type = %q, want %q", events[1].Type, output.EventTypeOneshotFinished)
+	if events[1].Type != evt.EventTypeOneshotFinished {
+		t.Errorf("second event type = %q, want %q", events[1].Type, evt.EventTypeOneshotFinished)
 	}
 }

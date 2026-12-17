@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 const (
@@ -59,7 +59,7 @@ func (o *Orchestrator) cleanupMergedDelegatedBranches(ctx context.Context, colle
 	defer cancel()
 	for _, branch := range collector.snapshot() {
 		if err := deleteMergedDelegatedBranch(cleanupCtx, runRoot, targetBranch, branch); err != nil && o.deps.Events != nil {
-			o.deps.Events.Emit(output.NewConfigWarningEvent(fmt.Sprintf("oneshot delegated branch cleanup skipped: %s", boundedGitError(err))))
+			o.deps.Events.Emit(evt.NewConfigWarningEvent(fmt.Sprintf("oneshot delegated branch cleanup skipped: %s", boundedGitError(err))))
 		}
 	}
 }

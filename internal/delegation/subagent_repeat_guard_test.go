@@ -10,7 +10,7 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/tool"
@@ -109,7 +109,7 @@ func TestSubAgentRepeatedChildFailureDoesNotTripParentGuard(t *testing.T) {
 		Provider:     prov,
 		Config:       config.Config{},
 		WorkDir:      "/tmp",
-		Events:       output.NoopSink{},
+		Events:       evt.NoopSink{},
 	})
 	if err != nil {
 		t.Fatalf("BuildDelegateRegistry() error = %v", err)
@@ -123,7 +123,7 @@ func TestSubAgentRepeatedChildFailureDoesNotTripParentGuard(t *testing.T) {
 			{Role: provider.MessageRoleUser, Content: "start"},
 		}},
 		Limits: agent.Limits{MaxTurns: 10},
-		Events: output.NoopSink{},
+		Events: evt.NoopSink{},
 	})
 	if err != nil {
 		t.Fatalf("parent Run() error = %v, want nil: the parent guard tripped", err)

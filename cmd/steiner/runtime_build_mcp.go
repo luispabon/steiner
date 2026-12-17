@@ -8,9 +8,9 @@ import (
 	"os/exec"
 
 	"github.com/luispabon/steiner/internal/config"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/lsp"
 	"github.com/luispabon/steiner/internal/mcp"
-	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/sandbox"
 )
 
@@ -23,7 +23,7 @@ import (
 // tool defs, then arm the producer for full snapshots. The returned producer
 // forwards pre-arm state changes as states-only snapshots (no registry origins)
 // until armed, then switches to full snapshots with origins.
-func connectRuntimeMCP(ctx context.Context, cfg config.Config, sb *sandbox.Sandbox, asyncMCP bool, events output.EventSink, stderr io.Writer) (*mcp.Manager, *mcpStateProducer) {
+func connectRuntimeMCP(ctx context.Context, cfg config.Config, sb *sandbox.Sandbox, asyncMCP bool, events evt.EventSink, stderr io.Writer) (*mcp.Manager, *mcpStateProducer) {
 	var wrap mcp.WrapFn
 	var release func(*exec.Cmd)
 	if sb != nil {
@@ -36,7 +36,7 @@ func connectRuntimeMCP(ctx context.Context, cfg config.Config, sb *sandbox.Sandb
 	}
 	diagnose := func(severity string) func(string) {
 		return func(msg string) {
-			events.Emit(output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
+			events.Emit(evt.NewContextDiagnosticsEvent(evt.ContextDiagnosticsEvent{
 				Kind:     "session_health",
 				Severity: severity,
 				Notes:    []string{msg},
@@ -92,7 +92,7 @@ func mergeRuntimeMCPServers(cfg config.Config, extra map[string]config.MCPServer
 // Unlike MCP there is no WaitInit — language servers start lazily on first tool call,
 // so this never blocks CLI startup. Server warnings are routed through the same
 // session_health diagnostic channel as MCP.
-func connectRuntimeLSP(cfg config.Config, sb *sandbox.Sandbox, workDir string, events output.EventSink, stderr io.Writer) *lsp.Manager {
+func connectRuntimeLSP(cfg config.Config, sb *sandbox.Sandbox, workDir string, events evt.EventSink, stderr io.Writer) *lsp.Manager {
 	var wrap lsp.WrapFn
 	var release func(*exec.Cmd)
 	if sb != nil {
@@ -100,7 +100,7 @@ func connectRuntimeLSP(cfg config.Config, sb *sandbox.Sandbox, workDir string, e
 		release = sb.ReleaseCommandResources
 	}
 	warnFn := func(msg string) {
-		events.Emit(output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
+		events.Emit(evt.NewContextDiagnosticsEvent(evt.ContextDiagnosticsEvent{
 			Kind:     "session_health",
 			Severity: "warning",
 			Notes:    []string{msg},

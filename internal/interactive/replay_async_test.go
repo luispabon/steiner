@@ -10,15 +10,15 @@ import (
 	"time"
 
 	"github.com/luispabon/steiner/internal/agent"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/tool"
 )
 
-func replayEvents(t *testing.T, msgs []agent.Message) []output.Event {
+func replayEvents(t *testing.T, msgs []agent.Message) []evt.Event {
 	t.Helper()
-	var events []output.Event
+	var events []evt.Event
 	s := testNewSession(t, Dependencies{
-		BaseEvents: output.SinkFunc(func(e output.Event) { events = append(events, e) }),
+		BaseEvents: evt.SinkFunc(func(e evt.Event) { events = append(events, e) }),
 	})
 	s.replaySessionMessages(msgs, nil)
 	return events
@@ -80,8 +80,8 @@ func resultEnvelope(t *testing.T, callID, status, result string, seq uint64) str
 	})
 }
 
-func eventsOfType(events []output.Event, typ string) []output.Event {
-	var out []output.Event
+func eventsOfType(events []evt.Event, typ string) []evt.Event {
+	var out []evt.Event
 	for _, e := range events {
 		if e.Type == typ {
 			out = append(out, e)
@@ -90,10 +90,10 @@ func eventsOfType(events []output.Event, typ string) []output.Event {
 	return out
 }
 
-func assertNoEnvelopeInUserInput(t *testing.T, events []output.Event) {
+func assertNoEnvelopeInUserInput(t *testing.T, events []evt.Event) {
 	t.Helper()
-	for _, e := range eventsOfType(events, output.EventTypeUserInput) {
-		p := e.Payload.(output.UserInputEvent)
+	for _, e := range eventsOfType(events, evt.EventTypeUserInput) {
+		p := e.Payload.(evt.UserInputEvent)
 		if strings.Contains(p.Content, "steiner-sub-agent") {
 			t.Errorf("user input contains envelope tag: %q", p.Content)
 		}
@@ -110,25 +110,25 @@ func TestReplayAsyncResultsOnlyMessage(t *testing.T) {
 	})
 
 	assertNoEnvelopeInUserInput(t, events)
-	if n := len(eventsOfType(events, output.EventTypeUserInput)); n != 0 {
+	if n := len(eventsOfType(events, evt.EventTypeUserInput)); n != 0 {
 		t.Errorf("user input events = %d, want 0", n)
 	}
-	started := eventsOfType(events, output.EventTypeDelegationStarted)
+	started := eventsOfType(events, evt.EventTypeDelegationStarted)
 	if len(started) != 1 {
 		t.Fatalf("started events = %d, want 1", len(started))
 	}
-	if p := started[0].Payload.(output.DelegationStartedEvent); p.AgentID != "agent-a" || p.TaskPreview != "find bug" {
+	if p := started[0].Payload.(evt.DelegationStartedEvent); p.AgentID != "agent-a" || p.TaskPreview != "find bug" {
 		t.Errorf("started = %+v", p)
 	}
-	complete := eventsOfType(events, output.EventTypeDelegationComplete)
+	complete := eventsOfType(events, evt.EventTypeDelegationComplete)
 	if len(complete) != 1 {
 		t.Fatalf("complete events = %d, want 1", len(complete))
 	}
-	p := complete[0].Payload.(output.DelegationCompleteEvent)
+	p := complete[0].Payload.(evt.DelegationCompleteEvent)
 	if p.AgentID != "agent-a" || p.Output != "found it" || p.TurnCount != 3 || p.TokenCount != 120 {
 		t.Errorf("complete = %+v", p)
 	}
-	if n := len(eventsOfType(events, output.EventTypeDelegationFailed)); n != 0 {
+	if n := len(eventsOfType(events, evt.EventTypeDelegationFailed)); n != 0 {
 		t.Errorf("failed events = %d, want 0 (ack resolved)", n)
 	}
 }
@@ -143,14 +143,14 @@ func TestReplayAsyncResultsWithResidualText(t *testing.T) {
 	})
 
 	assertNoEnvelopeInUserInput(t, events)
-	inputs := eventsOfType(events, output.EventTypeUserInput)
+	inputs := eventsOfType(events, evt.EventTypeUserInput)
 	if len(inputs) != 1 {
 		t.Fatalf("user input events = %d, want 1", len(inputs))
 	}
-	if got := inputs[0].Payload.(output.UserInputEvent).Content; got != "please continue" {
+	if got := inputs[0].Payload.(evt.UserInputEvent).Content; got != "please continue" {
 		t.Errorf("user input text = %q, want %q", got, "please continue")
 	}
-	if n := len(eventsOfType(events, output.EventTypeDelegationComplete)); n != 1 {
+	if n := len(eventsOfType(events, evt.EventTypeDelegationComplete)); n != 1 {
 		t.Errorf("complete events = %d, want 1", n)
 	}
 }
@@ -177,16 +177,16 @@ func TestReplayAsyncGroupedResultsInSeqOrder(t *testing.T) {
 	})
 
 	assertNoEnvelopeInUserInput(t, events)
-	complete := eventsOfType(events, output.EventTypeDelegationComplete)
+	complete := eventsOfType(events, evt.EventTypeDelegationComplete)
 	if len(complete) != 2 {
 		t.Fatalf("complete events = %d, want 2", len(complete))
 	}
-	first := complete[0].Payload.(output.DelegationCompleteEvent)
-	second := complete[1].Payload.(output.DelegationCompleteEvent)
+	first := complete[0].Payload.(evt.DelegationCompleteEvent)
+	second := complete[1].Payload.(evt.DelegationCompleteEvent)
 	if first.AgentID != "agent-a" || first.Output != "first" || second.AgentID != "agent-b" || second.Output != "second" {
 		t.Errorf("complete order = %+v, %+v", first, second)
 	}
-	if n := len(eventsOfType(events, output.EventTypeDelegationFailed)); n != 0 {
+	if n := len(eventsOfType(events, evt.EventTypeDelegationFailed)); n != 0 {
 		t.Errorf("failed events = %d, want 0", n)
 	}
 }
@@ -202,15 +202,15 @@ func TestReplayAsyncLostEnvelope(t *testing.T) {
 		{Role: agent.MessageRoleUser, Source: agent.MessageSourceSubAgentResult, Content: env},
 	})
 
-	failed := eventsOfType(events, output.EventTypeDelegationFailed)
+	failed := eventsOfType(events, evt.EventTypeDelegationFailed)
 	if len(failed) != 1 {
 		t.Fatalf("failed events = %d, want 1", len(failed))
 	}
-	p := failed[0].Payload.(output.DelegationFailedEvent)
+	p := failed[0].Payload.(evt.DelegationFailedEvent)
 	if p.AgentID != "agent-a" || p.TaskPreview != "find bug" || !strings.Contains(p.Error, "lost") {
 		t.Errorf("failed = %+v", p)
 	}
-	if n := len(eventsOfType(events, output.EventTypeDelegationComplete)); n != 0 {
+	if n := len(eventsOfType(events, evt.EventTypeDelegationComplete)); n != 0 {
 		t.Errorf("complete events = %d, want 0", n)
 	}
 }
@@ -226,15 +226,15 @@ func TestReplayAsyncFollowUpReusingAgentIDCorrelatesByCallID(t *testing.T) {
 		{Role: agent.MessageRoleUser, Source: agent.MessageSourceSubAgentResult, Content: resultEnvelope(t, "call-2", "failed", "second broke", 2)},
 	})
 
-	failed := eventsOfType(events, output.EventTypeDelegationFailed)
+	failed := eventsOfType(events, evt.EventTypeDelegationFailed)
 	if len(failed) != 1 {
 		t.Fatalf("failed events = %d, want 1", len(failed))
 	}
-	if p := failed[0].Payload.(output.DelegationFailedEvent); p.TaskPreview != "second task" || p.Error != "second broke" {
+	if p := failed[0].Payload.(evt.DelegationFailedEvent); p.TaskPreview != "second task" || p.Error != "second broke" {
 		t.Errorf("failed = %+v, want second task/second broke", p)
 	}
-	complete := eventsOfType(events, output.EventTypeDelegationComplete)
-	if len(complete) != 1 || complete[0].Payload.(output.DelegationCompleteEvent).Output != "first done" {
+	complete := eventsOfType(events, evt.EventTypeDelegationComplete)
+	if len(complete) != 1 || complete[0].Payload.(evt.DelegationCompleteEvent).Output != "first done" {
 		t.Errorf("complete events = %+v", complete)
 	}
 }
@@ -247,24 +247,24 @@ func TestReplayAsyncUnresolvedAckShownAsNoResult(t *testing.T) {
 		{Role: agent.MessageRoleAssistant, Content: "waiting"},
 	})
 
-	queued := eventsOfType(events, output.EventTypeDelegationQueued)
+	queued := eventsOfType(events, evt.EventTypeDelegationQueued)
 	if len(queued) != 1 {
 		t.Fatalf("queued events = %d, want 1", len(queued))
 	}
-	if p := queued[0].Payload.(output.DelegationQueuedEvent); p.AgentID != "agent-a" || p.CallID != "call-1" {
+	if p := queued[0].Payload.(evt.DelegationQueuedEvent); p.AgentID != "agent-a" || p.CallID != "call-1" {
 		t.Errorf("queued = %+v", p)
 	}
-	if n := len(eventsOfType(events, output.EventTypeDelegationStarted)); n != 0 {
+	if n := len(eventsOfType(events, evt.EventTypeDelegationStarted)); n != 0 {
 		t.Errorf("started events = %d, want 0 for a queued ack", n)
 	}
-	if n := len(eventsOfType(events, output.EventTypeDelegationComplete)); n != 0 {
+	if n := len(eventsOfType(events, evt.EventTypeDelegationComplete)); n != 0 {
 		t.Errorf("complete events = %d, want 0", n)
 	}
-	failed := eventsOfType(events, output.EventTypeDelegationFailed)
+	failed := eventsOfType(events, evt.EventTypeDelegationFailed)
 	if len(failed) != 1 {
 		t.Fatalf("failed events = %d, want 1", len(failed))
 	}
-	if p := failed[0].Payload.(output.DelegationFailedEvent); p.AgentID != "agent-a" || p.Error != "no result" {
+	if p := failed[0].Payload.(evt.DelegationFailedEvent); p.AgentID != "agent-a" || p.Error != "no result" {
 		t.Errorf("failed = %+v", p)
 	}
 }
@@ -283,17 +283,17 @@ func TestReplayDuplicateIDRejectedThenLedgerOrphanEventSequence(t *testing.T) {
 	var sequence []string
 	for _, event := range events {
 		switch event.Type {
-		case output.EventTypeToolCallStarted:
-			p := event.Payload.(output.ToolCallStartedEvent)
+		case evt.EventTypeToolCallStarted:
+			p := event.Payload.(evt.ToolCallStartedEvent)
 			sequence = append(sequence, "tool-start:"+p.CallID+":"+taskFromArgs(p.Arguments))
-		case output.EventTypeDelegationAccepted:
-			p := event.Payload.(output.DelegationAcceptedEvent)
+		case evt.EventTypeDelegationAccepted:
+			p := event.Payload.(evt.DelegationAcceptedEvent)
 			sequence = append(sequence, "accepted:"+p.CallID+":"+p.AgentID+":"+p.BatchID+":"+p.Group)
-		case output.EventTypeDelegationStarted:
-			p := event.Payload.(output.DelegationStartedEvent)
+		case evt.EventTypeDelegationStarted:
+			p := event.Payload.(evt.DelegationStartedEvent)
 			sequence = append(sequence, "started:"+p.CallID+":"+p.AgentID+":"+p.TaskPreview)
-		case output.EventTypeToolCallFinished:
-			p := event.Payload.(output.ToolCallFinishedEvent)
+		case evt.EventTypeToolCallFinished:
+			p := event.Payload.(evt.ToolCallFinishedEvent)
 			if p.DelegationAdmission == nil || p.DelegationAdmission.Status != "rejected" {
 				t.Fatalf("finish admission = %#v, want rejected", p.DelegationAdmission)
 			}
@@ -333,16 +333,16 @@ func TestReplayDelegationBundlesEmitInAssistantOrder(t *testing.T) {
 	var sequence []string
 	for _, event := range events {
 		switch event.Type {
-		case output.EventTypeToolCallStarted:
-			sequence = append(sequence, "tool-start:"+event.Payload.(output.ToolCallStartedEvent).CallID)
-		case output.EventTypeDelegationAccepted:
-			p := event.Payload.(output.DelegationAcceptedEvent)
+		case evt.EventTypeToolCallStarted:
+			sequence = append(sequence, "tool-start:"+event.Payload.(evt.ToolCallStartedEvent).CallID)
+		case evt.EventTypeDelegationAccepted:
+			p := event.Payload.(evt.DelegationAcceptedEvent)
 			sequence = append(sequence, "accepted:"+p.AgentID+":"+p.CallID+":"+p.BatchID+":"+p.Group)
-		case output.EventTypeDelegationStarted:
-			p := event.Payload.(output.DelegationStartedEvent)
+		case evt.EventTypeDelegationStarted:
+			p := event.Payload.(evt.DelegationStartedEvent)
 			sequence = append(sequence, "started:"+p.AgentID+":"+p.CallID)
-		case output.EventTypeDelegationQueued:
-			p := event.Payload.(output.DelegationQueuedEvent)
+		case evt.EventTypeDelegationQueued:
+			p := event.Payload.(evt.DelegationQueuedEvent)
 			sequence = append(sequence, "queued:"+p.AgentID+":"+p.CallID)
 		}
 	}
@@ -379,19 +379,19 @@ func TestReplayAuthoritativeBundleFullyPrecedesNextOccurrence(t *testing.T) {
 	var sequence []string
 	for _, event := range events {
 		switch event.Type {
-		case output.EventTypeToolCallStarted:
-			sequence = append(sequence, "tool-start:"+event.Payload.(output.ToolCallStartedEvent).CallID)
-		case output.EventTypeDelegationAccepted:
-			p := event.Payload.(output.DelegationAcceptedEvent)
+		case evt.EventTypeToolCallStarted:
+			sequence = append(sequence, "tool-start:"+event.Payload.(evt.ToolCallStartedEvent).CallID)
+		case evt.EventTypeDelegationAccepted:
+			p := event.Payload.(evt.DelegationAcceptedEvent)
 			sequence = append(sequence, "accepted:"+p.AgentID+":"+p.CallID+":"+p.BatchID+":"+p.Group)
-		case output.EventTypeDelegationStarted:
-			p := event.Payload.(output.DelegationStartedEvent)
+		case evt.EventTypeDelegationStarted:
+			p := event.Payload.(evt.DelegationStartedEvent)
 			sequence = append(sequence, "started:"+p.AgentID+":"+p.CallID)
-		case output.EventTypeDelegationComplete:
-			p := event.Payload.(output.DelegationCompleteEvent)
+		case evt.EventTypeDelegationComplete:
+			p := event.Payload.(evt.DelegationCompleteEvent)
 			sequence = append(sequence, "complete:"+p.AgentID+":"+p.Output)
-		case output.EventTypeToolCallFinished:
-			sequence = append(sequence, "tool-finished:"+event.Payload.(output.ToolCallFinishedEvent).CallID)
+		case evt.EventTypeToolCallFinished:
+			sequence = append(sequence, "tool-finished:"+event.Payload.(evt.ToolCallFinishedEvent).CallID)
 		}
 	}
 	// The first occurrence's complete bundle, including its actual parent
@@ -425,10 +425,10 @@ func TestReplayDelegationBundleEmitsEachEventOnce(t *testing.T) {
 		name string
 		typ  string
 	}{
-		{"accepted", output.EventTypeDelegationAccepted},
-		{"started", output.EventTypeDelegationStarted},
-		{"complete", output.EventTypeDelegationComplete},
-		{"finished", output.EventTypeToolCallFinished},
+		{"accepted", evt.EventTypeDelegationAccepted},
+		{"started", evt.EventTypeDelegationStarted},
+		{"complete", evt.EventTypeDelegationComplete},
+		{"finished", evt.EventTypeToolCallFinished},
 	} {
 		if got := len(eventsOfType(events, tc.typ)); got != 1 {
 			t.Errorf("%s events = %d, want exactly 1", tc.name, got)
@@ -441,25 +441,25 @@ func TestReplayLedgerOrphanEmitsAcceptedAndStartedWithoutFinish(t *testing.T) {
 	msgs := []agent.Message{delegateCall("orphan", "sub_agent", "lost task")}
 	ledger := []agent.SubAgentLedgerEntry{{ParentCallID: "orphan", AgentID: "agent-lost", BatchID: "batch", Group: "group"}}
 	events := replayEventsWithLedger(t, msgs, ledger)
-	if got := len(eventsOfType(events, output.EventTypeToolCallFinished)); got != 0 {
+	if got := len(eventsOfType(events, evt.EventTypeToolCallFinished)); got != 0 {
 		t.Errorf("orphan fabricated %d tool finishes, want 0", got)
 	}
-	if got := len(eventsOfType(events, output.EventTypeDelegationComplete)); got != 0 {
+	if got := len(eventsOfType(events, evt.EventTypeDelegationComplete)); got != 0 {
 		t.Errorf("orphan fabricated %d completions, want 0", got)
 	}
-	if got := len(eventsOfType(events, output.EventTypeDelegationFailed)); got != 0 {
+	if got := len(eventsOfType(events, evt.EventTypeDelegationFailed)); got != 0 {
 		t.Errorf("orphan fabricated %d failures, want 0", got)
 	}
 	acceptedAt, startedAt := -1, -1
 	for i, event := range events {
 		switch event.Type {
-		case output.EventTypeDelegationAccepted:
+		case evt.EventTypeDelegationAccepted:
 			acceptedAt = i
-			want := output.DelegationOccurrence{CallID: "orphan", BatchID: "batch", AgentID: "agent-lost"}
-			if p := event.Payload.(output.DelegationAcceptedEvent); p.DelegationOccurrence != want || p.Group != "group" {
+			want := evt.DelegationOccurrence{CallID: "orphan", BatchID: "batch", AgentID: "agent-lost"}
+			if p := event.Payload.(evt.DelegationAcceptedEvent); p.DelegationOccurrence != want || p.Group != "group" {
 				t.Errorf("orphan accepted = %+v, want %+v in group", p, want)
 			}
-		case output.EventTypeDelegationStarted:
+		case evt.EventTypeDelegationStarted:
 			startedAt = i
 		}
 	}
@@ -477,24 +477,24 @@ func TestReplayAdmissionOccurrenceLocalAndTypedFinish(t *testing.T) {
 		{Role: agent.MessageRoleTool, ToolCallID: "same", Name: "sub_agent", Content: `{"ok":false,"error":{"message":"denied"}}`, DelegationAdmission: &tool.DelegationAdmission{Status: "rejected", PolicyNotice: true}},
 	}
 	events := replayEvents(t, msgs)
-	accepted := eventsOfType(events, output.EventTypeDelegationAccepted)
-	if len(accepted) != 1 || accepted[0].Payload.(output.DelegationAcceptedEvent).AgentID != "agent-a" {
+	accepted := eventsOfType(events, evt.EventTypeDelegationAccepted)
+	if len(accepted) != 1 || accepted[0].Payload.(evt.DelegationAcceptedEvent).AgentID != "agent-a" {
 		t.Fatalf("accepted events = %+v", accepted)
 	}
-	finished := eventsOfType(events, output.EventTypeToolCallFinished)
+	finished := eventsOfType(events, evt.EventTypeToolCallFinished)
 	if len(finished) != 2 {
 		t.Fatalf("finished events = %d, want 2", len(finished))
 	}
-	p := finished[1].Payload.(output.ToolCallFinishedEvent)
+	p := finished[1].Payload.(evt.ToolCallFinishedEvent)
 	if p.DelegationAdmission == nil || !p.DelegationAdmission.PolicyNotice || p.Result != msgs[3].Content || p.Error == "" {
 		t.Fatalf("rejected finish = %+v", p)
 	}
-	if got := len(eventsOfType(events, output.EventTypeDelegationStarted)); got != 1 {
+	if got := len(eventsOfType(events, evt.EventTypeDelegationStarted)); got != 1 {
 		t.Fatalf("delegation starts = %d, want accepted occurrence only", got)
 	}
 	for _, event := range events {
-		if event.Type == output.EventTypeToolCallFinished {
-			p := event.Payload.(output.ToolCallFinishedEvent)
+		if event.Type == evt.EventTypeToolCallFinished {
+			p := event.Payload.(evt.ToolCallFinishedEvent)
 			if p.CallID == "same" && p.DelegationAdmission != nil && p.DelegationAdmission.Status == "rejected" && p.Error == "" {
 				t.Fatalf("rejected projected error missing: %+v", p)
 			}
@@ -509,17 +509,17 @@ func TestReplayAcceptedPreparationFailureUsesAdmissionAgent(t *testing.T) {
 	events := replayEvents(t, msgs)
 	var sequence []string
 	for _, event := range events {
-		if event.Type == output.EventTypeDelegationAccepted {
+		if event.Type == evt.EventTypeDelegationAccepted {
 			sequence = append(sequence, "accepted")
 		}
-		if event.Type == output.EventTypeDelegationStarted {
+		if event.Type == evt.EventTypeDelegationStarted {
 			sequence = append(sequence, "started")
 		}
-		if event.Type == output.EventTypeDelegationFailed {
-			p := event.Payload.(output.DelegationFailedEvent)
+		if event.Type == evt.EventTypeDelegationFailed {
+			p := event.Payload.(evt.DelegationFailedEvent)
 			sequence = append(sequence, "failed:"+p.AgentID)
 		}
-		if event.Type == output.EventTypeToolCallFinished {
+		if event.Type == evt.EventTypeToolCallFinished {
 			sequence = append(sequence, "finished")
 		}
 	}
@@ -527,7 +527,7 @@ func TestReplayAcceptedPreparationFailureUsesAdmissionAgent(t *testing.T) {
 	if !reflect.DeepEqual(sequence, want) {
 		t.Fatalf("event order = %v, want %v", sequence, want)
 	}
-	finish := eventsOfType(events, output.EventTypeToolCallFinished)[0].Payload.(output.ToolCallFinishedEvent)
+	finish := eventsOfType(events, evt.EventTypeToolCallFinished)[0].Payload.(evt.ToolCallFinishedEvent)
 	if finish.Error != "child setup failed" {
 		t.Fatalf("finish error = %q", finish.Error)
 	}
@@ -547,25 +547,25 @@ func TestReplayLedgerEmptyRetentionKeepsRunningAndQueuedProgress(t *testing.T) {
 			var sequence []string
 			for _, event := range events {
 				switch event.Type {
-				case output.EventTypeDelegationAccepted:
-					p := event.Payload.(output.DelegationAcceptedEvent)
+				case evt.EventTypeDelegationAccepted:
+					p := event.Payload.(evt.DelegationAcceptedEvent)
 					if p.AgentID != "agent-a" || p.CallID != callID || p.BatchID != "batch-a" || p.Group != "group-a" {
 						t.Errorf("accepted = %+v", p)
 					}
 					sequence = append(sequence, "accepted")
-				case output.EventTypeDelegationStarted:
-					p := event.Payload.(output.DelegationStartedEvent)
+				case evt.EventTypeDelegationStarted:
+					p := event.Payload.(evt.DelegationStartedEvent)
 					if status != "running" || p.AgentID != "agent-a" || p.CallID != callID {
 						t.Errorf("started = %+v", p)
 					}
 					sequence = append(sequence, "started")
-				case output.EventTypeDelegationQueued:
-					p := event.Payload.(output.DelegationQueuedEvent)
+				case evt.EventTypeDelegationQueued:
+					p := event.Payload.(evt.DelegationQueuedEvent)
 					if status != "queued" || p.AgentID != "agent-a" || p.CallID != callID {
 						t.Errorf("queued = %+v", p)
 					}
 					sequence = append(sequence, "queued")
-				case output.EventTypeDelegationFailed, output.EventTypeDelegationComplete:
+				case evt.EventTypeDelegationFailed, evt.EventTypeDelegationComplete:
 					t.Errorf("unexpected terminal event: %s", event.Type)
 				}
 			}
@@ -583,21 +583,21 @@ func TestReplayLedgerEmptyRetentionKeepsRunningAndQueuedProgress(t *testing.T) {
 func TestReplayLedgerRunningDoesNotAddSyntheticTerminal(t *testing.T) {
 	t.Parallel()
 	msgs := []agent.Message{delegateCall("run", "sub_agent", "work"), ackResult(t, "run", "sub_agent", "agent-a", "running")}
-	var events []output.Event
-	s := testNewSession(t, Dependencies{BaseEvents: output.SinkFunc(func(e output.Event) { events = append(events, e) })})
+	var events []evt.Event
+	s := testNewSession(t, Dependencies{BaseEvents: evt.SinkFunc(func(e evt.Event) { events = append(events, e) })})
 	s.replaySessionMessages(msgs, []agent.SubAgentLedgerEntry{{ParentCallID: "run", AgentID: "agent-a", AgentType: "explore"}})
 	var sequence []string
 	for _, event := range events {
-		if event.Type == output.EventTypeDelegationAccepted {
+		if event.Type == evt.EventTypeDelegationAccepted {
 			sequence = append(sequence, "accepted")
 		}
-		if event.Type == output.EventTypeDelegationStarted {
+		if event.Type == evt.EventTypeDelegationStarted {
 			sequence = append(sequence, "started")
 		}
-		if event.Type == output.EventTypeDelegationQueued {
+		if event.Type == evt.EventTypeDelegationQueued {
 			sequence = append(sequence, "queued")
 		}
-		if event.Type == output.EventTypeDelegationFailed {
+		if event.Type == evt.EventTypeDelegationFailed {
 			sequence = append(sequence, "failed")
 		}
 	}
@@ -609,28 +609,28 @@ func TestReplayLedgerRunningDoesNotAddSyntheticTerminal(t *testing.T) {
 func TestReplayOrphanAcceptedFromLedgerThenLostOnce(t *testing.T) {
 	t.Parallel()
 	call := agent.Message{Role: agent.MessageRoleAssistant, ToolCalls: []agent.ToolCall{{ID: "orphan", Name: "sub_agent", Arguments: map[string]any{"task": "lost task"}}}}
-	var events []output.Event
-	s := testNewSession(t, Dependencies{BaseEvents: output.SinkFunc(func(e output.Event) { events = append(events, e) })})
+	var events []evt.Event
+	s := testNewSession(t, Dependencies{BaseEvents: evt.SinkFunc(func(e evt.Event) { events = append(events, e) })})
 	ledger := []agent.SubAgentLedgerEntry{{ParentCallID: "orphan", AgentID: "agent-lost", AgentType: "explore", BatchID: "batch", Group: "group"}}
 	s.replaySessionMessages([]agent.Message{call}, ledger)
-	if got := len(eventsOfType(events, output.EventTypeToolCallStarted)); got != 1 {
+	if got := len(eventsOfType(events, evt.EventTypeToolCallStarted)); got != 1 {
 		t.Fatalf("tool starts = %d, want 1", got)
 	}
-	if got := len(eventsOfType(events, output.EventTypeDelegationAccepted)); got != 1 {
+	if got := len(eventsOfType(events, evt.EventTypeDelegationAccepted)); got != 1 {
 		t.Fatalf("accepted = %d, want 1", got)
 	}
-	if got := len(eventsOfType(events, output.EventTypeDelegationStarted)); got != 1 {
+	if got := len(eventsOfType(events, evt.EventTypeDelegationStarted)); got != 1 {
 		t.Fatalf("delegation starts = %d, want 1", got)
 	}
-	if got := len(eventsOfType(events, output.EventTypeDelegationFailed)); got != 0 {
+	if got := len(eventsOfType(events, evt.EventTypeDelegationFailed)); got != 0 {
 		t.Fatalf("early failures = %d, want 0", got)
 	}
 	lost := agent.RenderSubAgentResultEnvelope(agent.LostSubAgentCompletion(ledger[0]))
 	s.replaySessionMessages([]agent.Message{{Role: agent.MessageRoleUser, Source: agent.MessageSourceSubAgentResult, Content: lost}}, nil)
-	if got := len(eventsOfType(events, output.EventTypeDelegationFailed)); got != 1 {
+	if got := len(eventsOfType(events, evt.EventTypeDelegationFailed)); got != 1 {
 		t.Fatalf("lost failures = %d, want 1", got)
 	}
-	if got := len(eventsOfType(events, output.EventTypeToolCallFinished)); got != 0 {
+	if got := len(eventsOfType(events, evt.EventTypeToolCallFinished)); got != 0 {
 		t.Fatalf("synthetic tool finishes = %d, want 0", got)
 	}
 }
@@ -681,10 +681,10 @@ func TestReplayLedgerOwnershipAmbiguityMatrix(t *testing.T) {
 			var accepted, started []string
 			for _, event := range events {
 				switch event.Type {
-				case output.EventTypeDelegationAccepted:
-					accepted = append(accepted, event.Payload.(output.DelegationAcceptedEvent).AgentID)
-				case output.EventTypeDelegationStarted:
-					started = append(started, event.Payload.(output.DelegationStartedEvent).AgentID)
+				case evt.EventTypeDelegationAccepted:
+					accepted = append(accepted, event.Payload.(evt.DelegationAcceptedEvent).AgentID)
+				case evt.EventTypeDelegationStarted:
+					started = append(started, event.Payload.(evt.DelegationStartedEvent).AgentID)
 				}
 			}
 			if !reflect.DeepEqual(accepted, tc.accept) || !reflect.DeepEqual(started, tc.started) {
@@ -727,18 +727,18 @@ func TestReplayMixedPairedAndLedgerOrphanPreservesCallOrder(t *testing.T) {
 			bStartedAt, bAcceptedAt, bLifecycleAt := -1, -1, -1
 			for i, event := range events {
 				switch event.Type {
-				case output.EventTypeToolCallStarted:
-					p := event.Payload.(output.ToolCallStartedEvent)
+				case evt.EventTypeToolCallStarted:
+					p := event.Payload.(evt.ToolCallStartedEvent)
 					started = append(started, p.CallID)
 					if p.CallID == "B" {
 						bStartedAt = i
 					}
-				case output.EventTypeDelegationAccepted:
-					if event.Payload.(output.DelegationAcceptedEvent).CallID == "B" {
+				case evt.EventTypeDelegationAccepted:
+					if event.Payload.(evt.DelegationAcceptedEvent).CallID == "B" {
 						bAcceptedAt = i
 					}
-				case output.EventTypeDelegationStarted:
-					if event.Payload.(output.DelegationStartedEvent).CallID == "B" {
+				case evt.EventTypeDelegationStarted:
+					if event.Payload.(evt.DelegationStartedEvent).CallID == "B" {
 						bLifecycleAt = i
 					}
 				}
@@ -753,10 +753,10 @@ func TestReplayMixedPairedAndLedgerOrphanPreservesCallOrder(t *testing.T) {
 	}
 }
 
-func replayEventsWithLedger(t *testing.T, msgs []agent.Message, ledger []agent.SubAgentLedgerEntry) []output.Event {
+func replayEventsWithLedger(t *testing.T, msgs []agent.Message, ledger []agent.SubAgentLedgerEntry) []evt.Event {
 	t.Helper()
-	var events []output.Event
-	s := testNewSession(t, Dependencies{BaseEvents: output.SinkFunc(func(e output.Event) { events = append(events, e) })})
+	var events []evt.Event
+	s := testNewSession(t, Dependencies{BaseEvents: evt.SinkFunc(func(e evt.Event) { events = append(events, e) })})
 	s.replaySessionMessages(msgs, ledger)
 	return events
 }
@@ -772,7 +772,7 @@ func TestReplayDuplicateCallsAndNoBackwardPair(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			events := replayEvents(t, tc.msgs)
-			if got := len(eventsOfType(events, output.EventTypeDelegationComplete)); got != tc.want {
+			if got := len(eventsOfType(events, evt.EventTypeDelegationComplete)); got != tc.want {
 				t.Fatalf("complete events = %d, want %d", got, tc.want)
 			}
 		})
@@ -783,10 +783,10 @@ func TestReplayAcceptedDuplicateIdentityAndAmbiguousExplicitEntries(t *testing.T
 	msgs := []agent.Message{delegateCall("same", "sub_agent", "one"), admissionResult("same", "agent-A", "batch", "group"), delegateCall("same", "sub_agent", "two"), admissionResult("same", "agent-A", "batch", "group")}
 	ledger := []agent.SubAgentLedgerEntry{{ParentCallID: "same", AgentID: "agent-A", BatchID: "batch", Group: "group"}, {ParentCallID: "same", AgentID: "agent-A", BatchID: "batch", Group: "group"}}
 	events := replayEventsWithLedger(t, msgs, ledger)
-	if got := len(eventsOfType(events, output.EventTypeDelegationAccepted)); got != 2 {
+	if got := len(eventsOfType(events, evt.EventTypeDelegationAccepted)); got != 2 {
 		t.Fatalf("accepted events = %d, want 2 explicit admissions", got)
 	}
-	if got := len(eventsOfType(events, output.EventTypeDelegationComplete)); got != 0 {
+	if got := len(eventsOfType(events, evt.EventTypeDelegationComplete)); got != 0 {
 		t.Fatalf("complete events = %d, ambiguous ledger entries fabricated results: %d", got, got)
 	}
 }
@@ -794,14 +794,14 @@ func TestReplayAcceptedDuplicateIdentityAndAmbiguousExplicitEntries(t *testing.T
 func TestReplayLedgerDoesNotFinishUnownedDuplicateResult(t *testing.T) {
 	msgs := []agent.Message{delegateCall("same", "sub_agent", "completed"), admissionResult("same", "agent-A", "", ""), {Role: agent.MessageRoleTool, ToolCallID: "same", Name: "sub_agent", Content: `{"output":"finished"}`}, delegateCall("same", "sub_agent", "orphan"), {Role: agent.MessageRoleTool, ToolCallID: "same", Name: "sub_agent", Content: `{"output":"extra"}`}}
 	events := replayEventsWithLedger(t, msgs, []agent.SubAgentLedgerEntry{{ParentCallID: "same", AgentID: "agent-A"}})
-	if got := len(eventsOfType(events, output.EventTypeDelegationComplete)); got != 1 {
+	if got := len(eventsOfType(events, evt.EventTypeDelegationComplete)); got != 1 {
 		t.Fatalf("completion events = %d, want paired result only", got)
 	}
-	if got := len(eventsOfType(events, output.EventTypeDelegationFailed)); got != 0 {
+	if got := len(eventsOfType(events, evt.EventTypeDelegationFailed)); got != 0 {
 		t.Fatalf("orphan finish generated failures = %d, want 0", got)
 	}
-	finishes := eventsOfType(events, output.EventTypeToolCallFinished)
-	if len(finishes) != 1 || finishes[0].Payload.(output.ToolCallFinishedEvent).Result != msgs[1].Content {
+	finishes := eventsOfType(events, evt.EventTypeToolCallFinished)
+	if len(finishes) != 1 || finishes[0].Payload.(evt.ToolCallFinishedEvent).Result != msgs[1].Content {
 		t.Fatalf("tool finishes = %+v, want only accepted occurrence finish", finishes)
 	}
 }
@@ -809,15 +809,15 @@ func TestReplayLedgerDoesNotFinishUnownedDuplicateResult(t *testing.T) {
 func TestReplayExplicitIdentityWinsConflictingPayloadAndRetention(t *testing.T) {
 	msg := agent.Message{Role: agent.MessageRoleTool, ToolCallID: "identity", Name: "sub_agent", Content: `{"output":"","status":"failed","reason":"payload failure","continuation":{"agent_id":"payload-agent"}}`, Retention: &agent.MessageRetention{Status: "failed", AgentID: "retained-agent"}, DelegationAdmission: &tool.DelegationAdmission{Status: "accepted", AgentID: "authoritative-agent", BatchID: "batch", Group: "group"}}
 	events := replayEvents(t, []agent.Message{delegateCall("identity", "sub_agent", "task"), msg})
-	accepted := eventsOfType(events, output.EventTypeDelegationAccepted)
-	if len(accepted) != 1 || accepted[0].Payload.(output.DelegationAcceptedEvent).AgentID != "authoritative-agent" {
+	accepted := eventsOfType(events, evt.EventTypeDelegationAccepted)
+	if len(accepted) != 1 || accepted[0].Payload.(evt.DelegationAcceptedEvent).AgentID != "authoritative-agent" {
 		t.Fatalf("accepted identity = %+v", accepted)
 	}
-	failed := eventsOfType(events, output.EventTypeDelegationFailed)
+	failed := eventsOfType(events, evt.EventTypeDelegationFailed)
 	if len(failed) != 1 {
 		t.Fatalf("failed events = %d, want 1", len(failed))
 	}
-	p := failed[0].Payload.(output.DelegationFailedEvent)
+	p := failed[0].Payload.(evt.DelegationFailedEvent)
 	if p.AgentID != "authoritative-agent" || p.Error != "payload failure" {
 		t.Fatalf("failed identity/error = %+v", p)
 	}
@@ -826,10 +826,10 @@ func TestReplayExplicitIdentityWinsConflictingPayloadAndRetention(t *testing.T) 
 func TestReplayQueuedLedgerHasNoSyntheticTerminal(t *testing.T) {
 	msgs := []agent.Message{delegateCall("queued", "sub_agent", "task"), ackResult(t, "queued", "sub_agent", "agent-Q", "queued")}
 	events := replayEventsWithLedger(t, msgs, []agent.SubAgentLedgerEntry{{ParentCallID: "queued", AgentID: "agent-Q"}})
-	if got := len(eventsOfType(events, output.EventTypeDelegationQueued)); got != 1 {
+	if got := len(eventsOfType(events, evt.EventTypeDelegationQueued)); got != 1 {
 		t.Fatalf("queued lifecycle events = %d, want 1", got)
 	}
-	if got := len(eventsOfType(events, output.EventTypeDelegationFailed)) + len(eventsOfType(events, output.EventTypeDelegationComplete)); got != 0 {
+	if got := len(eventsOfType(events, evt.EventTypeDelegationFailed)) + len(eventsOfType(events, evt.EventTypeDelegationComplete)); got != 0 {
 		t.Fatalf("synthetic terminal events = %d, want 0", got)
 	}
 }
@@ -837,7 +837,7 @@ func TestReplayQueuedLedgerHasNoSyntheticTerminal(t *testing.T) {
 func TestReplayLegacyPreparationFailureWithoutStart(t *testing.T) {
 	bad := agent.Message{Role: agent.MessageRoleTool, ToolCallID: "prep", Name: "sub_agent", Content: `{"output":"","status":"failed","reason":"setup failed"}`, Retention: &agent.MessageRetention{Status: "failed", AgentID: "misleading"}}
 	events := replayEvents(t, []agent.Message{delegateCall("prep", "sub_agent", "setup"), bad})
-	for _, typ := range []string{output.EventTypeDelegationAccepted, output.EventTypeDelegationQueued, output.EventTypeDelegationStarted, output.EventTypeDelegationFailed, output.EventTypeDelegationComplete} {
+	for _, typ := range []string{evt.EventTypeDelegationAccepted, evt.EventTypeDelegationQueued, evt.EventTypeDelegationStarted, evt.EventTypeDelegationFailed, evt.EventTypeDelegationComplete} {
 		if got := len(eventsOfType(events, typ)); got != 0 {
 			t.Fatalf("%s events = %d, want 0 for a legacy setup failure", typ, got)
 		}
@@ -850,7 +850,7 @@ func TestReplayUnknownStatusIgnoresRetentionIdentity(t *testing.T) {
 	msg.Retention.AgentID = "retained-agent"
 	msg.Retention.Status = "unknown"
 	events := replayEvents(t, []agent.Message{delegateCall("status", "sub_agent", "task"), msg})
-	for _, typ := range []string{output.EventTypeDelegationAccepted, output.EventTypeDelegationQueued, output.EventTypeDelegationStarted, output.EventTypeDelegationFailed, output.EventTypeDelegationComplete} {
+	for _, typ := range []string{evt.EventTypeDelegationAccepted, evt.EventTypeDelegationQueued, evt.EventTypeDelegationStarted, evt.EventTypeDelegationFailed, evt.EventTypeDelegationComplete} {
 		if got := len(eventsOfType(events, typ)); got != 0 {
 			t.Fatalf("unknown status emitted %s (%d events)", typ, got)
 		}

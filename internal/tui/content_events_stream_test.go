@@ -3,7 +3,7 @@ package tui
 import (
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 // TestAssistantChunkOrderingAcrossThinkingChunk exercises the sequence the
@@ -20,10 +20,10 @@ func TestAssistantChunkOrderingAcrossThinkingChunk(t *testing.T) {
 		collapseState: make(map[int]bool),
 	}
 
-	buffer.AppendEvent(output.NewAssistantChunkEventWithSource(1, "waste", output.ChunkSourceAssistant))
-	buffer.AppendEvent(output.NewThinkingChunkEventWithSource(1, "considering options", output.ChunkSourceAssistant))
-	buffer.AppendEvent(output.NewAssistantChunkEventWithSource(1, "ful", output.ChunkSourceAssistant))
-	buffer.AppendEvent(output.NewAPIResponseEvent(nil, nil, "", nil))
+	buffer.AppendEvent(evt.NewAssistantChunkEventWithSource(1, "waste", evt.ChunkSourceAssistant))
+	buffer.AppendEvent(evt.NewThinkingChunkEventWithSource(1, "considering options", evt.ChunkSourceAssistant))
+	buffer.AppendEvent(evt.NewAssistantChunkEventWithSource(1, "ful", evt.ChunkSourceAssistant))
+	buffer.AppendEvent(evt.NewAPIResponseEvent(nil, nil, "", nil))
 
 	// Exact segment count: "waste" chunk, thinking block, "ful" chunk
 	if len(buffer.segments) != 3 {
@@ -66,8 +66,8 @@ func TestAssistantStreamPreservesParagraphSeparatorAcrossChunks(t *testing.T) {
 		collapseState: make(map[int]bool),
 	}
 
-	buffer.AppendEvent(output.NewAssistantChunkEventWithSource(1, "completion.", output.ChunkSourceAssistant))
-	buffer.AppendEvent(output.NewAssistantChunkEventWithSource(1, "\n\nVerification", output.ChunkSourceAssistant))
+	buffer.AppendEvent(evt.NewAssistantChunkEventWithSource(1, "completion.", evt.ChunkSourceAssistant))
+	buffer.AppendEvent(evt.NewAssistantChunkEventWithSource(1, "\n\nVerification", evt.ChunkSourceAssistant))
 	buffer.finishStreaming()
 
 	if len(buffer.segments) != 1 {
@@ -95,20 +95,20 @@ func TestThinkingChunkFlushesAssistantBufferEvenWithOpenThinkingSegment(t *testi
 	// answer would be lost into the stream buffer.
 
 	// Stream answer text
-	buffer.AppendEvent(output.NewAssistantChunkEventWithSource(1, "answer1", output.ChunkSourceAssistant))
+	buffer.AppendEvent(evt.NewAssistantChunkEventWithSource(1, "answer1", evt.ChunkSourceAssistant))
 	if buffer.streamingPhase != "answer" {
 		t.Fatalf("after answer chunk: phase=%q, want answer", buffer.streamingPhase)
 	}
 
 	// Stream thinking (creates thinking segment, phase -> thinking)
-	buffer.AppendEvent(output.NewThinkingChunkEventWithSource(1, "thinking1", output.ChunkSourceAssistant))
+	buffer.AppendEvent(evt.NewThinkingChunkEventWithSource(1, "thinking1", evt.ChunkSourceAssistant))
 	if buffer.streamingPhase != "thinking" {
 		t.Fatalf("after thinking chunk: phase=%q, want thinking", buffer.streamingPhase)
 	}
 
 	// Now DON'T finalize the thinking block; instead stream more answer
 	// (This simulates a turn where thinking and answer are interleaved)
-	buffer.AppendEvent(output.NewAssistantChunkEventWithSource(1, "answer2", output.ChunkSourceAssistant))
+	buffer.AppendEvent(evt.NewAssistantChunkEventWithSource(1, "answer2", evt.ChunkSourceAssistant))
 	if buffer.streamingPhase != "answer" {
 		t.Fatalf("after second answer chunk: phase=%q, want answer", buffer.streamingPhase)
 	}
@@ -119,7 +119,7 @@ func TestThinkingChunkFlushesAssistantBufferEvenWithOpenThinkingSegment(t *testi
 	// - streamBuffer has "answer2"
 
 	// Now stream ANOTHER thinking chunk while the old thinking segment is still open
-	buffer.AppendEvent(output.NewThinkingChunkEventWithSource(1, "thinking2", output.ChunkSourceAssistant))
+	buffer.AppendEvent(evt.NewThinkingChunkEventWithSource(1, "thinking2", evt.ChunkSourceAssistant))
 
 	// Finalize
 	buffer.finishStreaming()

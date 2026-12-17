@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 )
@@ -40,7 +40,7 @@ type contextReportItem struct {
 // requests fit with the compaction completion reserve so the rendered
 // occupancy/limit figures describe the actual request.
 func fitReportBudget(ctx context.Context, budget prompt.ModelTokenBudget, kind string, request provider.ChatRequest) (prompt.RequestTokenBudget, error) {
-	if kind == output.APIRequestKindCompaction {
+	if kind == evt.APIRequestKindCompaction {
 		return budget.FitCompactionRequest(ctx, request)
 	}
 	return budget.FitRequest(ctx, request)
@@ -159,7 +159,7 @@ func contextReportAgentLabel(snapshot RequestContextSnapshot) string {
 			label = fmt.Sprintf("sub-agent %s", snapshot.AgentID)
 		}
 	}
-	if snapshot.Kind == output.APIRequestKindCompaction {
+	if snapshot.Kind == evt.APIRequestKindCompaction {
 		label += " (compaction)"
 	}
 	return label

@@ -7,7 +7,7 @@ import (
 
 	"charm.land/lipgloss/v2"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/tui/theme"
 )
 
@@ -292,8 +292,8 @@ func approvalEventModel(t *testing.T) *Model {
 	return newModel(Config{}, nil)
 }
 
-func mutateApprovalRequest(requestID string, deniedPaths []string, count int) output.Event {
-	return output.NewApprovalRequestedEvent(output.ApprovalEventParams{
+func mutateApprovalRequest(requestID string, deniedPaths []string, count int) evt.Event {
+	return evt.NewApprovalRequestedEvent(evt.ApprovalEventParams{
 		Turn:            1,
 		Tool:            "mutate",
 		CallID:          "call-" + requestID,
@@ -328,7 +328,7 @@ func TestApprovalEmbeddedBlockListsOutsidePaths(t *testing.T) {
 	t.Parallel()
 	const width = 80
 	m := approvalEventModel(t)
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewToolCallStartedEvent(1, "mutate", "call-req-embedded", map[string]any{"path": "a.txt"})})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewToolCallStartedEvent(1, "mutate", "call-req-embedded", map[string]any{"path": "a.txt"})})
 	m = updateModel(t, m, runtimeEventMsg{Event: mutateApprovalRequest("req-embedded", []string{"/outside/one.txt", "/outside/two.txt"}, 4)})
 
 	rendered := m.content.String(width)
@@ -370,8 +370,8 @@ func TestApprovalGroupedEntryListsOutsidePaths(t *testing.T) {
 	t.Parallel()
 	const width = 80
 	m := approvalEventModel(t)
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewToolCallStartedEvent(1, "mutate", "call-first", map[string]any{"path": "first.txt"})})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewToolCallStartedEvent(1, "mutate", "call-req-group", map[string]any{"path": "second.txt"})})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewToolCallStartedEvent(1, "mutate", "call-first", map[string]any{"path": "first.txt"})})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewToolCallStartedEvent(1, "mutate", "call-req-group", map[string]any{"path": "second.txt"})})
 	// One path carries an SGR sequence and the other an OSC sequence: the
 	// grouped renderer strips both before the card reaches the terminal.
 	m = updateModel(t, m, runtimeEventMsg{Event: mutateApprovalRequest("req-group", []string{"/outside/\x1b[31mgroup-a\x1b[0m.txt", "\x1b]0;pwned\x07/outside/group-b.txt"}, 3)})
@@ -402,8 +402,8 @@ func TestApprovalWithoutOutsidePathsRendersNoBlock(t *testing.T) {
 	t.Run("non-path approval", func(t *testing.T) {
 		t.Parallel()
 		m := approvalEventModel(t)
-		m = updateModel(t, m, runtimeEventMsg{Event: output.NewToolCallStartedEvent(1, "bash", "call-bash", map[string]any{"command": "ls"})})
-		m = updateModel(t, m, runtimeEventMsg{Event: output.NewApprovalRequestedEvent(output.ApprovalEventParams{
+		m = updateModel(t, m, runtimeEventMsg{Event: evt.NewToolCallStartedEvent(1, "bash", "call-bash", map[string]any{"command": "ls"})})
+		m = updateModel(t, m, runtimeEventMsg{Event: evt.NewApprovalRequestedEvent(evt.ApprovalEventParams{
 			Turn: 1, Tool: "bash", CallID: "call-bash", RequestID: "req-bash", Mode: "prompt", Preview: `{"command":"ls"}`,
 		})})
 
@@ -423,7 +423,7 @@ func TestApprovalWithoutOutsidePathsRendersNoBlock(t *testing.T) {
 	t.Run("mcp pill", func(t *testing.T) {
 		t.Parallel()
 		m := approvalEventModel(t)
-		m = updateModel(t, m, runtimeEventMsg{Event: output.NewApprovalRequestedEvent(output.ApprovalEventParams{
+		m = updateModel(t, m, runtimeEventMsg{Event: evt.NewApprovalRequestedEvent(evt.ApprovalEventParams{
 			Turn: 1, Tool: "mcp__srv__search", CallID: "call-mcp", RequestID: "req-mcp", Mode: "prompt",
 			Preview:     `{"query":"x"}`,
 			Kind:        "mcp",
@@ -531,8 +531,8 @@ func TestPromoteNextApprovalKeepsOutsidePaths(t *testing.T) {
 func TestApprovalDecisionCarriesOutsidePaths(t *testing.T) {
 	t.Parallel()
 	m := approvalEventModel(t)
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewToolCallStartedEvent(1, "mutate", "call-decision", map[string]any{"path": "a.txt"})})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewApprovalRequestedEvent(output.ApprovalEventParams{
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewToolCallStartedEvent(1, "mutate", "call-decision", map[string]any{"path": "a.txt"})})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewApprovalRequestedEvent(evt.ApprovalEventParams{
 		Turn: 1, Tool: "mutate", CallID: "call-decision", RequestID: "req-decision", Mode: "paths outside the project root", Kind: "path",
 	})})
 
@@ -544,7 +544,7 @@ func TestApprovalDecisionCarriesOutsidePaths(t *testing.T) {
 		t.Fatalf("request paths = %v, want none before the decision", control.deniedPaths)
 	}
 
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewApprovalAcceptedEvent(output.ApprovalEventParams{
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewApprovalAcceptedEvent(evt.ApprovalEventParams{
 		Turn: 1, Tool: "mutate", CallID: "call-decision", RequestID: "req-decision", Mode: "paths outside the project root", Kind: "path",
 		Message:         "approved",
 		DeniedPaths:     []string{"/outside/decided.txt"},
@@ -570,9 +570,9 @@ func TestApprovalDecisionCarriesOutsidePaths(t *testing.T) {
 func TestApprovalGroupedDecisionCarriesOutsidePaths(t *testing.T) {
 	t.Parallel()
 	m := approvalEventModel(t)
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewToolCallStartedEvent(1, "mutate", "call-group-first", map[string]any{"path": "first.txt"})})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewToolCallStartedEvent(1, "mutate", "call-req-group-decided", map[string]any{"path": "second.txt"})})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewApprovalRequestedEvent(output.ApprovalEventParams{
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewToolCallStartedEvent(1, "mutate", "call-group-first", map[string]any{"path": "first.txt"})})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewToolCallStartedEvent(1, "mutate", "call-req-group-decided", map[string]any{"path": "second.txt"})})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewApprovalRequestedEvent(evt.ApprovalEventParams{
 		Turn: 1, Tool: "mutate", CallID: "call-req-group-decided", RequestID: "req-group-decided",
 		Mode: "paths outside the project root", Preview: `{"path":"second.txt"}`, Kind: "path",
 	})})
@@ -588,7 +588,7 @@ func TestApprovalGroupedDecisionCarriesOutsidePaths(t *testing.T) {
 		t.Fatalf("grouped request paths = %v/%d, want none before the decision", control.deniedPaths, control.deniedPathCount)
 	}
 
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewApprovalAcceptedEvent(output.ApprovalEventParams{
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewApprovalAcceptedEvent(evt.ApprovalEventParams{
 		Turn: 1, Tool: "mutate", CallID: "call-req-group-decided", RequestID: "req-group-decided",
 		Mode: "paths outside the project root", Kind: "path", Message: "approved",
 		DeniedPaths:     []string{"/outside/group-decided.txt"},
@@ -741,8 +741,8 @@ func TestApprovalCardsOrderOutsidePaths(t *testing.T) {
 	t.Run("embedded card", func(t *testing.T) {
 		t.Parallel()
 		m := approvalEventModel(t)
-		m = updateModel(t, m, runtimeEventMsg{Event: output.NewToolCallStartedEvent(1, "mutate", "call-order-embedded", map[string]any{"path": "a.txt"})})
-		m = updateModel(t, m, runtimeEventMsg{Event: output.NewApprovalRequestedEvent(output.ApprovalEventParams{
+		m = updateModel(t, m, runtimeEventMsg{Event: evt.NewToolCallStartedEvent(1, "mutate", "call-order-embedded", map[string]any{"path": "a.txt"})})
+		m = updateModel(t, m, runtimeEventMsg{Event: evt.NewApprovalRequestedEvent(evt.ApprovalEventParams{
 			Turn: 1, Tool: "mutate", CallID: "call-order-embedded", RequestID: "req-order-embedded",
 			Mode: "paths outside the project root", Preview: `{"note":"preview-anchor"}`, Kind: "path", NoPersist: true,
 			DeniedPaths: []string{"/outside/order-embedded.txt"}, DeniedPathCount: 1,
@@ -756,7 +756,7 @@ func TestApprovalCardsOrderOutsidePaths(t *testing.T) {
 	t.Run("standalone pill", func(t *testing.T) {
 		t.Parallel()
 		m := approvalEventModel(t)
-		m = updateModel(t, m, runtimeEventMsg{Event: output.NewApprovalRequestedEvent(output.ApprovalEventParams{
+		m = updateModel(t, m, runtimeEventMsg{Event: evt.NewApprovalRequestedEvent(evt.ApprovalEventParams{
 			Turn: 1, Tool: "mutate", CallID: "call-order-pill", RequestID: "req-order-pill",
 			Mode: "paths outside the project root", Preview: `{"path":"a.txt"}`, Kind: "path", NoPersist: true,
 			DeniedPaths: []string{"/outside/order-pill.txt"}, DeniedPathCount: 1,
@@ -779,7 +779,7 @@ func TestApprovalPillOutsidePathsFitNarrowWidth(t *testing.T) {
 		t.Run(fmt.Sprintf("width %d", width), func(t *testing.T) {
 			t.Parallel()
 			m := approvalEventModel(t)
-			m = updateModel(t, m, runtimeEventMsg{Event: output.NewApprovalRequestedEvent(output.ApprovalEventParams{
+			m = updateModel(t, m, runtimeEventMsg{Event: evt.NewApprovalRequestedEvent(evt.ApprovalEventParams{
 				Turn: 1, Tool: "mutate", CallID: "call-narrow-pill", RequestID: "req-narrow-pill",
 				Mode: "paths outside the project root", Preview: `{"path":"a.txt"}`, Kind: "path", NoPersist: true,
 				DeniedPaths: []string{"/outside/narrow.txt"}, DeniedPathCount: 1,
@@ -829,7 +829,7 @@ func TestApprovalEmbeddedBlockBoundsOutsidePaths(t *testing.T) {
 	}
 
 	m := approvalEventModel(t)
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewToolCallStartedEvent(1, "mutate", "call-req-long-paths", map[string]any{"path": "a.txt"})})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewToolCallStartedEvent(1, "mutate", "call-req-long-paths", map[string]any{"path": "a.txt"})})
 	m = updateModel(t, m, runtimeEventMsg{Event: mutateApprovalRequest("req-long-paths", paths, len(paths))})
 
 	rendered := m.content.String(width)

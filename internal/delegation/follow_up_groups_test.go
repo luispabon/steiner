@@ -10,7 +10,7 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/tool"
 )
@@ -96,7 +96,7 @@ func TestFollowUpMixedGroupOrders(t *testing.T) {
 				t.Fatal("recording event sink unavailable")
 			} else {
 				for _, event := range events.Events() {
-					if started, ok := event.Payload.(output.DelegationStartedEvent); ok && started.AgentID == "warm-"+order && started.CallID != "call-follow-"+order {
+					if started, ok := event.Payload.(evt.DelegationStartedEvent); ok && started.AgentID == "warm-"+order && started.CallID != "call-follow-"+order {
 						t.Fatalf("follow-up started call ID = %q", started.CallID)
 					}
 				}

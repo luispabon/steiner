@@ -7,7 +7,7 @@ import (
 
 	sdk "github.com/caelis-labs/acp-go-sdk"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 const (
@@ -20,7 +20,7 @@ const (
 // zero value is ready to use. It is stateful and not safe for concurrent use;
 // the ordered session sink calls translate from one goroutine.
 type eventTranslation struct {
-	budget             output.ContextBudgetEvent
+	budget             evt.ContextBudgetEvent
 	hasBudget          bool
 	replaying          bool
 	compactionSeq      int
@@ -31,7 +31,7 @@ type eventTranslation struct {
 // translate maps one output event to zero or more ACP session updates. Updates
 // are returned in send order and never include client prompts echoed back from
 // live input events.
-func (t *eventTranslation) translate(ev output.Event, caps clientCapabilities) []sdk.SessionUpdate {
+func (t *eventTranslation) translate(ev evt.Event, caps clientCapabilities) []sdk.SessionUpdate {
 	if ev.Scope.AgentID != "" {
 		return nil
 	}
@@ -41,36 +41,36 @@ func (t *eventTranslation) translate(ev output.Event, caps clientCapabilities) [
 	return t.translateTyped(ev, caps)
 }
 
-func (t *eventTranslation) translateDiagnostic(ev output.Event, caps clientCapabilities) ([]sdk.SessionUpdate, bool) {
-	if compaction, ok := output.AsContextCompactionEvent(ev.Payload); ok {
+func (t *eventTranslation) translateDiagnostic(ev evt.Event, caps clientCapabilities) ([]sdk.SessionUpdate, bool) {
+	if compaction, ok := evt.AsContextCompactionEvent(ev.Payload); ok {
 		return t.translateCompaction(compaction, caps), true
 	}
-	if budget, ok := output.AsContextBudgetEvent(ev.Payload); ok {
+	if budget, ok := evt.AsContextBudgetEvent(ev.Payload); ok {
 		t.rememberBudget(budget)
 		return nil, true
 	}
 	return nil, false
 }
 
-func (t *eventTranslation) translateTyped(ev output.Event, caps clientCapabilities) []sdk.SessionUpdate {
+func (t *eventTranslation) translateTyped(ev evt.Event, caps clientCapabilities) []sdk.SessionUpdate {
 	switch ev.Type {
-	case output.EventTypeReplayStarted:
+	case evt.EventTypeReplayStarted:
 		t.replaying = true
 		return nil
-	case output.EventTypeReplayFinished:
+	case evt.EventTypeReplayFinished:
 		t.replaying = false
 		return nil
-	case output.EventTypeAssistantChunk:
+	case evt.EventTypeAssistantChunk:
 		return translateAssistantChunk(ev.Payload)
-	case output.EventTypeThinkingChunk:
+	case evt.EventTypeThinkingChunk:
 		return translateThinkingChunk(ev.Payload)
-	case output.EventTypeAssistantMessage:
+	case evt.EventTypeAssistantMessage:
 		return t.translateAssistantMessage(ev.Payload)
-	case output.EventTypeUserInput:
+	case evt.EventTypeUserInput:
 		return t.translateUserInput(ev.Payload)
-	case output.EventTypeModelCallFinished:
+	case evt.EventTypeModelCallFinished:
 		return t.translateModelCallFinished(ev.Payload)
-	case output.EventTypeMCPStatus:
+	case evt.EventTypeMCPStatus:
 		return translateMCPStatus(ev.Payload, caps)
 	default:
 		return nil
@@ -78,7 +78,7 @@ func (t *eventTranslation) translateTyped(ev output.Event, caps clientCapabiliti
 }
 
 func translateAssistantChunk(payload any) []sdk.SessionUpdate {
-	chunk, ok := payload.(output.AssistantChunkEvent)
+	chunk, ok := payload.(evt.AssistantChunkEvent)
 	if !ok || chunk.Content == "" {
 		return nil
 	}
@@ -86,7 +86,7 @@ func translateAssistantChunk(payload any) []sdk.SessionUpdate {
 }
 
 func translateThinkingChunk(payload any) []sdk.SessionUpdate {
-	chunk, ok := payload.(output.ThinkingChunkEvent)
+	chunk, ok := payload.(evt.ThinkingChunkEvent)
 	if !ok || chunk.Content == "" {
 		return nil
 	}
@@ -95,7 +95,7 @@ func translateThinkingChunk(payload any) []sdk.SessionUpdate {
 
 func (t *eventTranslation) translateAssistantMessage(payload any) []sdk.SessionUpdate {
 	// Live calls stream chunks first; replay emits only the completed message.
-	message, ok := payload.(output.AssistantMessageEvent)
+	message, ok := payload.(evt.AssistantMessageEvent)
 	if !ok || message.Content == "" || !t.replaying {
 		return nil
 	}
@@ -103,7 +103,7 @@ func (t *eventTranslation) translateAssistantMessage(payload any) []sdk.SessionU
 }
 
 func (t *eventTranslation) translateModelCallFinished(payload any) []sdk.SessionUpdate {
-	finished, ok := payload.(output.ModelCallFinishedEvent)
+	finished, ok := payload.(evt.ModelCallFinishedEvent)
 	if !ok {
 		return nil
 	}
@@ -111,7 +111,7 @@ func (t *eventTranslation) translateModelCallFinished(payload any) []sdk.Session
 }
 
 func translateMCPStatus(payload any, caps clientCapabilities) []sdk.SessionUpdate {
-	status, ok := payload.(output.MCPStatusEvent)
+	status, ok := payload.(evt.MCPStatusEvent)
 	if !ok {
 		return nil
 	}
@@ -119,7 +119,7 @@ func translateMCPStatus(payload any, caps clientCapabilities) []sdk.SessionUpdat
 }
 
 func (t *eventTranslation) translateUserInput(payload any) []sdk.SessionUpdate {
-	input, ok := payload.(output.UserInputEvent)
+	input, ok := payload.(evt.UserInputEvent)
 	if !ok {
 		return nil
 	}
@@ -141,7 +141,7 @@ func (t *eventTranslation) translateUserInput(payload any) []sdk.SessionUpdate {
 	return updates
 }
 
-func (t *eventTranslation) rememberBudget(budget output.ContextBudgetEvent) {
+func (t *eventTranslation) rememberBudget(budget evt.ContextBudgetEvent) {
 	if budget.PromptTokens <= 0 && budget.ContextWindow <= 0 {
 		return
 	}
@@ -149,7 +149,7 @@ func (t *eventTranslation) rememberBudget(budget output.ContextBudgetEvent) {
 	t.hasBudget = true
 }
 
-func (t *eventTranslation) usageUpdates(payload output.ModelCallFinishedEvent) []sdk.SessionUpdate {
+func (t *eventTranslation) usageUpdates(payload evt.ModelCallFinishedEvent) []sdk.SessionUpdate {
 	if !t.hasBudget || t.budget.ContextWindow <= 0 {
 		return nil
 	}
@@ -169,7 +169,7 @@ func (t *eventTranslation) usageUpdates(payload output.ModelCallFinishedEvent) [
 	}}
 }
 
-func (t *eventTranslation) translateCompaction(payload output.ContextCompactionEvent, caps clientCapabilities) []sdk.SessionUpdate {
+func (t *eventTranslation) translateCompaction(payload evt.ContextCompactionEvent, caps clientCapabilities) []sdk.SessionUpdate {
 	status := compactionStatus(payload)
 	if status == sdk.CompactionStatusInProgress {
 		if t.compactionActive {
@@ -202,12 +202,12 @@ func (t *eventTranslation) nextCompactionID() sdk.CompactionId {
 	return sdk.CompactionId(fmt.Sprintf("compaction-%d", t.compactionSeq))
 }
 
-func compactionStatus(payload output.ContextCompactionEvent) sdk.CompactionStatus {
+func compactionStatus(payload evt.ContextCompactionEvent) sdk.CompactionStatus {
 	switch strings.ToLower(strings.TrimSpace(payload.Severity)) {
 	case "compacting":
 		return sdk.CompactionStatusInProgress
 	case "skipped":
-		if strings.EqualFold(strings.TrimSpace(payload.CompactionResult), output.CompactionResultFailed) {
+		if strings.EqualFold(strings.TrimSpace(payload.CompactionResult), evt.CompactionResultFailed) {
 			return sdk.CompactionStatusFailed
 		}
 		return sdk.CompactionStatusCancelled
@@ -224,7 +224,7 @@ func compactionUpdate(id sdk.CompactionId, status sdk.CompactionStatus) sdk.Sess
 	}}
 }
 
-func standardCompactionFinish(id sdk.CompactionId, status sdk.CompactionStatus, payload output.ContextCompactionEvent) []sdk.SessionUpdate {
+func standardCompactionFinish(id sdk.CompactionId, status sdk.CompactionStatus, payload evt.ContextCompactionEvent) []sdk.SessionUpdate {
 	var updates []sdk.SessionUpdate
 	if status == sdk.CompactionStatusCompleted {
 		if summary := compactionSummaryText(payload); summary != "" {
@@ -240,7 +240,7 @@ func standardCompactionFinish(id sdk.CompactionId, status sdk.CompactionStatus, 
 	return append(updates, compactionUpdate(id, status))
 }
 
-func compactionSummaryText(payload output.ContextCompactionEvent) string {
+func compactionSummaryText(payload evt.ContextCompactionEvent) string {
 	if text := strings.TrimSpace(payload.SummaryText); text != "" {
 		return text
 	}
@@ -253,7 +253,7 @@ func syntheticCompactionStart(id sdk.CompactionId) sdk.SessionUpdate {
 		sdk.WithStartStatus(sdk.ToolCallStatusInProgress))
 }
 
-func syntheticCompactionFinish(id sdk.CompactionId, status sdk.CompactionStatus, payload output.ContextCompactionEvent, started bool) []sdk.SessionUpdate {
+func syntheticCompactionFinish(id sdk.CompactionId, status sdk.CompactionStatus, payload evt.ContextCompactionEvent, started bool) []sdk.SessionUpdate {
 	updates := make([]sdk.SessionUpdate, 0, 2)
 	if !started {
 		updates = append(updates, syntheticCompactionStart(id))
@@ -276,7 +276,7 @@ func compactionToolStatus(status sdk.CompactionStatus) sdk.ToolCallStatus {
 	}
 }
 
-func compactionToolPreview(payload output.ContextCompactionEvent, status sdk.CompactionStatus) string {
+func compactionToolPreview(payload evt.ContextCompactionEvent, status sdk.CompactionStatus) string {
 	switch status {
 	case sdk.CompactionStatusCancelled:
 		return "compaction skipped"
@@ -290,15 +290,15 @@ func compactionToolPreview(payload output.ContextCompactionEvent, status sdk.Com
 	}
 }
 
-func compactionPreviewText(payload output.ContextCompactionEvent) string {
+func compactionPreviewText(payload evt.ContextCompactionEvent) string {
 	preview := payload.SummaryPreview
 	if strings.TrimSpace(preview) == "" {
 		preview = payload.SummaryText
 	}
-	return output.TruncateWithEllipsis(preview, 160)
+	return evt.TruncateWithEllipsis(preview, 160)
 }
 
-func mcpFailureUpdates(payload output.MCPStatusEvent, caps clientCapabilities) []sdk.SessionUpdate {
+func mcpFailureUpdates(payload evt.MCPStatusEvent, caps clientCapabilities) []sdk.SessionUpdate {
 	if len(payload.Servers) == 0 {
 		return nil
 	}
@@ -334,7 +334,7 @@ func mcpFailureState(state string) bool {
 }
 
 func mcpFailureLine(name, state string) string {
-	safeName := output.TruncateWithEllipsis(name, 80)
+	safeName := evt.TruncateWithEllipsis(name, 80)
 	if state == mcpStateUnavailable {
 		return fmt.Sprintf("MCP server %q is unavailable", safeName)
 	}

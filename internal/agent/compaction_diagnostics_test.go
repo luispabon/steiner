@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 )
@@ -49,13 +49,13 @@ func TestCompactConversationForBudgetReportsCompactionCounts(t *testing.T) {
 		t.Fatalf("attempted = %t, applied = %t, want both true", attempted, applied)
 	}
 
-	var payload output.ContextCompactionEvent
+	var payload evt.ContextCompactionEvent
 	found := false
 	for _, event := range rec.snapshot() {
-		if event.Type != output.EventTypeContextDiagnostics || output.ContextDiagnosticKind(event.Payload) != "compaction" {
+		if event.Type != evt.EventTypeContextDiagnostics || evt.ContextDiagnosticKind(event.Payload) != "compaction" {
 			continue
 		}
-		compaction, ok := output.AsContextCompactionEvent(event.Payload)
+		compaction, ok := evt.AsContextCompactionEvent(event.Payload)
 		if !ok {
 			t.Fatalf("compaction payload type = %T, want output.ContextCompactionEvent", event.Payload)
 		}
@@ -86,7 +86,7 @@ func TestCompactConversationForBudgetReportsCompactionCounts(t *testing.T) {
 	if got, want := payload.RetainedSubAgentResults, 1; got != want {
 		t.Errorf("RetainedSubAgentResults = %d, want %d", got, want)
 	}
-	if got, want := payload.RequestBlock, output.RequestBlockNew; got != want {
+	if got, want := payload.RequestBlock, evt.RequestBlockNew; got != want {
 		t.Errorf("RequestBlock = %q, want %q", got, want)
 	}
 	if got, want := payload.RequestBlockBytes, len("middle question"); got != want {
@@ -102,18 +102,18 @@ func TestCompactConversationForBudgetReportsCompactionCounts(t *testing.T) {
 
 // compactionDiagnosticsRun runs one compaction and returns the finished compaction
 // diagnostics it emitted, with the compaction error.
-func compactionDiagnosticsRun(t *testing.T, req RunRequest, state RunState) ([]output.ContextCompactionEvent, error) {
+func compactionDiagnosticsRun(t *testing.T, req RunRequest, state RunState) ([]evt.ContextCompactionEvent, error) {
 	t.Helper()
 	var rec eventRecorder
 	req.Events = rec.sink()
 	compactionCount := 0
 	_, _, _, err := (&Runner{}).compactConversationForBudgetWithSteering(context.Background(), req, &state, 0, nil, map[string]bool{}, &compactionCount, "")
-	var finished []output.ContextCompactionEvent
+	var finished []evt.ContextCompactionEvent
 	for _, event := range rec.snapshot() {
-		if event.Type != output.EventTypeContextDiagnostics || output.ContextDiagnosticKind(event.Payload) != "compaction" {
+		if event.Type != evt.EventTypeContextDiagnostics || evt.ContextDiagnosticKind(event.Payload) != "compaction" {
 			continue
 		}
-		payload, ok := output.AsContextCompactionEvent(event.Payload)
+		payload, ok := evt.AsContextCompactionEvent(event.Payload)
 		if !ok {
 			t.Fatalf("compaction payload type = %T, want output.ContextCompactionEvent", event.Payload)
 		}
@@ -232,7 +232,7 @@ func TestCompactionFailureReportsTailBreakdown(t *testing.T) {
 	if len(events) != 1 {
 		t.Fatalf("finished compaction diagnostics = %d, want 1", len(events))
 	}
-	want := []output.ContextCompactionStage{{
+	want := []evt.ContextCompactionStage{{
 		Stage:           "emergency",
 		RetainedUnits:   1,
 		RetainedTokens:  tooLarge.RetainedTokens,
@@ -249,20 +249,20 @@ func TestCompactionFailureReportsTailBreakdown(t *testing.T) {
 // after the stages that already applied.
 func TestEmitCompactionFailedDiagnostics(t *testing.T) {
 	tooLarge := &compactionTailTooLargeError{RetainedTokens: 7, ProtectedTokens: 3}
-	applied := output.ContextCompactionStage{Stage: "normal", RetainedUnits: 2, SourceTokens: 40, SummaryTokens: 9, RetainedTokens: 30, ProtectedTokens: 5}
-	failed := output.ContextCompactionStage{Stage: "emergency", RetainedUnits: 1, RetainedTokens: 7, ProtectedTokens: 3, Failed: true}
+	applied := evt.ContextCompactionStage{Stage: "normal", RetainedUnits: 2, SourceTokens: 40, SummaryTokens: 9, RetainedTokens: 30, ProtectedTokens: 5}
+	failed := evt.ContextCompactionStage{Stage: "emergency", RetainedUnits: 1, RetainedTokens: 7, ProtectedTokens: 3, Failed: true}
 	tests := []struct {
 		name          string
 		err           error
-		prior         []output.ContextCompactionStage
-		wantStages    []output.ContextCompactionStage
+		prior         []evt.ContextCompactionStage
+		wantStages    []evt.ContextCompactionStage
 		wantAttempts  int
 		wantReason    string
 		wantToolCalls int
 	}{
-		{name: "tail too large after an applied stage", err: tooLarge, prior: []output.ContextCompactionStage{applied}, wantStages: []output.ContextCompactionStage{applied, failed}},
-		{name: "wrapped tail too large", err: fmt.Errorf("fallback: %w", tooLarge), wantStages: []output.ContextCompactionStage{failed}},
-		{name: "empty summary carries attempts, reason and tool calls", err: &compactionSummaryError{Reason: summaryFailToolCalls, Attempts: 3, ToolCalls: 2}, prior: []output.ContextCompactionStage{applied}, wantStages: []output.ContextCompactionStage{applied}, wantAttempts: 3, wantReason: summaryFailToolCalls, wantToolCalls: 2},
+		{name: "tail too large after an applied stage", err: tooLarge, prior: []evt.ContextCompactionStage{applied}, wantStages: []evt.ContextCompactionStage{applied, failed}},
+		{name: "wrapped tail too large", err: fmt.Errorf("fallback: %w", tooLarge), wantStages: []evt.ContextCompactionStage{failed}},
+		{name: "empty summary carries attempts, reason and tool calls", err: &compactionSummaryError{Reason: summaryFailToolCalls, Attempts: 3, ToolCalls: 2}, prior: []evt.ContextCompactionStage{applied}, wantStages: []evt.ContextCompactionStage{applied}, wantAttempts: 3, wantReason: summaryFailToolCalls, wantToolCalls: 2},
 		{name: "other error emits a skipped failure", err: errors.New("provider down")},
 	}
 	for _, tt := range tests {
@@ -273,11 +273,11 @@ func TestEmitCompactionFailedDiagnostics(t *testing.T) {
 			if len(events) != 1 {
 				t.Fatalf("events = %d, want 1", len(events))
 			}
-			payload, ok := output.AsContextCompactionEvent(events[0].Payload)
+			payload, ok := evt.AsContextCompactionEvent(events[0].Payload)
 			if !ok {
 				t.Fatalf("payload type = %T, want output.ContextCompactionEvent", events[0].Payload)
 			}
-			if payload.Turn != 4 || payload.Severity != "skipped" || payload.CompactionResult != output.CompactionResultFailed {
+			if payload.Turn != 4 || payload.Severity != "skipped" || payload.CompactionResult != evt.CompactionResultFailed {
 				t.Errorf("Turn, Severity, CompactionResult = %d, %q, %q, want 4, skipped, failed", payload.Turn, payload.Severity, payload.CompactionResult)
 			}
 			if !slices.Equal(payload.Stages, tt.wantStages) {

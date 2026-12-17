@@ -5,7 +5,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 // SteerQueue is the single queue of pending steering messages for an
@@ -130,13 +130,13 @@ func submissionIDs(msgs []SteerMessage) []string {
 
 // outputImageBlocks converts agent image blocks to the output-package mirror
 // used in event payloads. It returns nil for an empty slice.
-func outputImageBlocks(blocks []ImageBlock) []output.ImageBlock {
+func outputImageBlocks(blocks []ImageBlock) []evt.ImageBlock {
 	if len(blocks) == 0 {
 		return nil
 	}
-	converted := make([]output.ImageBlock, len(blocks))
+	converted := make([]evt.ImageBlock, len(blocks))
 	for i, b := range blocks {
-		converted[i] = output.ImageBlock{
+		converted[i] = evt.ImageBlock{
 			ID:        b.ID,
 			FilePath:  b.FilePath,
 			MediaType: b.MediaType,

@@ -8,7 +8,7 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/provider"
 )
 
@@ -75,7 +75,7 @@ func (s *Session) handleImmediateAction(ctx context.Context, action Action) (boo
 		drv := s.driver.drv
 		if state, _ := drv.State(); state == agent.DriverGenerating {
 			s.mu.Unlock()
-			s.events.Emit(output.NewOverlayReportEvent("Context Report", errRunInProgress.Error()))
+			s.events.Emit(evt.NewOverlayReportEvent("Context Report", errRunInProgress.Error()))
 			return true, fmt.Errorf("compact: %w", errRunInProgress)
 		}
 		s.driverAdmissions++
@@ -281,7 +281,7 @@ func (s *Session) handleSwitchModel(name string, reasoning *provider.ReasoningOv
 	providerAlias, modelID, err := config.ParseModelReference(&s.deps.Config, name)
 	if err != nil {
 		s.mu.Unlock()
-		s.events.Emit(output.NewOverlayReportEvent("Context Report", fmt.Sprintf("Model switch failed: %v", err)))
+		s.events.Emit(evt.NewOverlayReportEvent("Context Report", fmt.Sprintf("Model switch failed: %v", err)))
 		return err
 	}
 	s.deps.Config.Models.Effective.ActiveOrchestratorModel = name
@@ -297,7 +297,7 @@ func (s *Session) handleSwitchModel(name string, reasoning *provider.ReasoningOv
 	if s.deps.RecordModelSwitch != nil {
 		// Stats-write failure must never fail the model switch; warn instead.
 		if err := s.deps.RecordModelSwitch(providerAlias, modelID); err != nil {
-			s.events.Emit(output.NewConfigWarningEvent(fmt.Sprintf("could not record model switch to %q for popularity stats: %v", name, err)))
+			s.events.Emit(evt.NewConfigWarningEvent(fmt.Sprintf("could not record model switch to %q for popularity stats: %v", name, err)))
 		}
 	}
 	return nil
@@ -307,7 +307,7 @@ func (s *Session) handleSwitchProfile(name string) error {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		err := errors.New("switch profile: profile name is required")
-		s.events.Emit(output.NewOverlayReportEvent("Context Report", fmt.Sprintf("Profile switch failed: %v", err)))
+		s.events.Emit(evt.NewOverlayReportEvent("Context Report", fmt.Sprintf("Profile switch failed: %v", err)))
 		return err
 	}
 
@@ -319,7 +319,7 @@ func (s *Session) handleSwitchProfile(name string) error {
 	}
 	s.mu.Unlock()
 	if err != nil {
-		s.events.Emit(output.NewOverlayReportEvent("Context Report", fmt.Sprintf("Profile switch failed: %v", err)))
+		s.events.Emit(evt.NewOverlayReportEvent("Context Report", fmt.Sprintf("Profile switch failed: %v", err)))
 		return err
 	}
 	if s.deps.OnEffectiveAssignmentsChanged != nil {
@@ -335,13 +335,13 @@ func (s *Session) Run(ctx context.Context) error {
 	if s.deps.HistoryWriter != nil {
 		prompts, err := s.deps.HistoryWriter.Load()
 		if err != nil {
-			s.events.Emit(output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
+			s.events.Emit(evt.NewContextDiagnosticsEvent(evt.ContextDiagnosticsEvent{
 				Kind:     "session_health",
 				Severity: "warning",
 				Notes:    []string{fmt.Sprintf("failed to load history: %v", err)},
 			}))
 		}
-		s.events.Emit(output.NewHistoryLoadedEvent(prompts))
+		s.events.Emit(evt.NewHistoryLoadedEvent(prompts))
 	}
 
 	select {

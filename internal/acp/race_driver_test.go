@@ -14,8 +14,8 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/interactive"
-	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/tool"
 )
 
@@ -47,25 +47,25 @@ func (g *raceGate) wait(ctx context.Context) bool {
 // releases it, which supplies the deterministic ordering that real driver
 // timing cannot force.
 type raceEventTap struct {
-	sink output.EventSink
-	held chan output.Event
+	sink evt.EventSink
+	held chan evt.Event
 
 	emitMu  sync.Mutex
 	mu      sync.Mutex
-	events  []output.Event
+	events  []evt.Event
 	changed chan struct{}
-	hold    func(output.Event) bool
+	hold    func(evt.Event) bool
 }
 
-func newRaceEventTap(sink output.EventSink) *raceEventTap {
+func newRaceEventTap(sink evt.EventSink) *raceEventTap {
 	return &raceEventTap{
 		sink:    sink,
-		held:    make(chan output.Event, 4),
+		held:    make(chan evt.Event, 4),
 		changed: make(chan struct{}),
 	}
 }
 
-func (t *raceEventTap) Emit(ev output.Event) {
+func (t *raceEventTap) Emit(ev evt.Event) {
 	t.emitMu.Lock()
 	defer t.emitMu.Unlock()
 	t.mu.Lock()
@@ -82,7 +82,7 @@ func (t *raceEventTap) Emit(ev output.Event) {
 	t.forward(ev)
 }
 
-func (t *raceEventTap) forward(ev output.Event) {
+func (t *raceEventTap) forward(ev evt.Event) {
 	t.sink.Emit(ev)
 	t.mu.Lock()
 	t.events = append(t.events, ev)
@@ -91,13 +91,13 @@ func (t *raceEventTap) forward(ev output.Event) {
 	t.mu.Unlock()
 }
 
-func (t *raceEventTap) holdNext(pred func(output.Event) bool) {
+func (t *raceEventTap) holdNext(pred func(evt.Event) bool) {
 	t.mu.Lock()
 	t.hold = pred
 	t.mu.Unlock()
 }
 
-func (t *raceEventTap) releaseHeld(ev output.Event) {
+func (t *raceEventTap) releaseHeld(ev evt.Event) {
 	t.emitMu.Lock()
 	defer t.emitMu.Unlock()
 	t.forward(ev)
@@ -109,7 +109,7 @@ func (t *raceEventTap) mark() int {
 	return len(t.events)
 }
 
-func (tap *raceEventTap) waitEventAfter(t *testing.T, mark int, what string, pred func(output.Event) bool) output.Event {
+func (tap *raceEventTap) waitEventAfter(t *testing.T, mark int, what string, pred func(evt.Event) bool) evt.Event {
 	t.Helper()
 	for {
 		tap.mu.Lock()
@@ -126,58 +126,58 @@ func (tap *raceEventTap) waitEventAfter(t *testing.T, mark int, what string, pre
 		case <-changed:
 		case <-time.After(testTimeout):
 			t.Fatalf("timed out waiting for %s event", what)
-			return output.Event{}
+			return evt.Event{}
 		}
 	}
 }
 
-func (tap *raceEventTap) waitEvent(t *testing.T, what string, pred func(output.Event) bool) output.Event {
+func (tap *raceEventTap) waitEvent(t *testing.T, what string, pred func(evt.Event) bool) evt.Event {
 	t.Helper()
 	return tap.waitEventAfter(t, 0, what, pred)
 }
 
-func (t *raceEventTap) snapshot() []output.Event {
+func (t *raceEventTap) snapshot() []evt.Event {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return slices.Clone(t.events)
 }
 
-func raceStateEvent(state string) func(output.Event) bool {
-	return func(ev output.Event) bool {
+func raceStateEvent(state string) func(evt.Event) bool {
+	return func(ev evt.Event) bool {
 		payload, ok := raceConversationState(ev)
 		return ok && payload.State == state
 	}
 }
 
-func raceAssistantChunk(text string) func(output.Event) bool {
-	return func(ev output.Event) bool {
+func raceAssistantChunk(text string) func(evt.Event) bool {
+	return func(ev evt.Event) bool {
 		chunk, ok := raceAssistantChunkPayload(ev)
 		return ok && chunk.Content == text
 	}
 }
 
-func raceConversationState(ev output.Event) (output.ConversationStateEvent, bool) {
+func raceConversationState(ev evt.Event) (evt.ConversationStateEvent, bool) {
 	switch p := ev.Payload.(type) {
-	case output.ConversationStateEvent:
+	case evt.ConversationStateEvent:
 		return p, true
-	case *output.ConversationStateEvent:
+	case *evt.ConversationStateEvent:
 		if p != nil {
 			return *p, true
 		}
 	}
-	return output.ConversationStateEvent{}, false
+	return evt.ConversationStateEvent{}, false
 }
 
-func raceAssistantChunkPayload(ev output.Event) (output.AssistantChunkEvent, bool) {
+func raceAssistantChunkPayload(ev evt.Event) (evt.AssistantChunkEvent, bool) {
 	switch p := ev.Payload.(type) {
-	case output.AssistantChunkEvent:
+	case evt.AssistantChunkEvent:
 		return p, true
-	case *output.AssistantChunkEvent:
+	case *evt.AssistantChunkEvent:
 		if p != nil {
 			return *p, true
 		}
 	}
-	return output.AssistantChunkEvent{}, false
+	return evt.AssistantChunkEvent{}, false
 }
 
 // raceAcceptanceSummary returns one entry per submission acknowledgement event
@@ -186,20 +186,20 @@ func raceAcceptanceSummary(tap *raceEventTap) []string {
 	var out []string
 	for _, ev := range tap.snapshot() {
 		switch p := ev.Payload.(type) {
-		case output.UserInputEvent:
+		case evt.UserInputEvent:
 			if p.SubmissionID != "" {
 				out = append(out, fmt.Sprintf("user_input:%s:%s", p.SubmissionID, p.Content))
 			}
-		case *output.UserInputEvent:
+		case *evt.UserInputEvent:
 			if p != nil && p.SubmissionID != "" {
 				out = append(out, fmt.Sprintf("user_input:%s:%s", p.SubmissionID, p.Content))
 			}
-		case output.SteerReceivedEvent:
+		case evt.SteerReceivedEvent:
 			ids := raceNonEmptyIDs(p.SubmissionIDs)
 			if len(ids) > 0 {
 				out = append(out, fmt.Sprintf("steer_received:%s:%s", strings.Join(ids, ","), p.Text))
 			}
-		case *output.SteerReceivedEvent:
+		case *evt.SteerReceivedEvent:
 			if p != nil {
 				ids := raceNonEmptyIDs(p.SubmissionIDs)
 				if len(ids) > 0 {
@@ -630,11 +630,11 @@ func TestRaceCancelWhileClientUpdateHeld(t *testing.T) {
 			case 1:
 				return promptTestCompleted(in, "WARMDONE"), nil
 			case 2:
-				live.EventSink().Emit(output.NewAssistantChunkEventWithSource(1, heldText, output.ChunkSourceAssistant))
+				live.EventSink().Emit(evt.NewAssistantChunkEventWithSource(1, heldText, evt.ChunkSourceAssistant))
 				runStarted <- struct{}{}
 				<-ctx.Done()
 				runInterrupted <- struct{}{}
-				live.EventSink().Emit(output.NewStopReasonEvent(1, string(agent.StopReasonCancelled), nil))
+				live.EventSink().Emit(evt.NewStopReasonEvent(1, string(agent.StopReasonCancelled), nil))
 				return interactive.RunResult{Conversation: in.Conversation, StopReason: agent.StopReasonCancelled}, nil
 			default:
 				return interactive.RunResult{}, fmt.Errorf("unexpected run call %d", call)
@@ -663,8 +663,8 @@ func TestRaceCancelWhileClientUpdateHeld(t *testing.T) {
 		t.Fatalf("held event = %+v, want assistant chunk %q", heldWork, heldText)
 	}
 	awaitPromptValue(t, runStarted, "held update run start")
-	live.tap.waitEvent(t, "owner ack", func(ev output.Event) bool {
-		p, ok := ev.Payload.(output.UserInputEvent)
+	live.tap.waitEvent(t, "owner ack", func(ev evt.Event) bool {
+		p, ok := ev.Payload.(evt.UserInputEvent)
 		return ok && p.SubmissionID == "acp-2"
 	})
 	raceFlush(t, proto)

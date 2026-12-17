@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 )
@@ -15,14 +15,14 @@ import (
 // once through the compactor for its outcome and requests, once through the
 // runner for the finished success event.
 // compactionMarkerRun runs the marker fixture with its default context window.
-func compactionMarkerRun(t *testing.T, responses ...provider.ChatResponse) (CompactionOutcome, output.ContextCompactionEvent, []provider.ChatRequest) {
+func compactionMarkerRun(t *testing.T, responses ...provider.ChatResponse) (CompactionOutcome, evt.ContextCompactionEvent, []provider.ChatRequest) {
 	t.Helper()
 	return compactionMarkerRunAt(t, 0, responses...)
 }
 
 // compactionMarkerRunAt runs the marker fixture with contextSize as its context
 // window. Zero keeps the fixture's own budget.
-func compactionMarkerRunAt(t *testing.T, contextSize int, responses ...provider.ChatResponse) (CompactionOutcome, output.ContextCompactionEvent, []provider.ChatRequest) {
+func compactionMarkerRunAt(t *testing.T, contextSize int, responses ...provider.ChatResponse) (CompactionOutcome, evt.ContextCompactionEvent, []provider.ChatRequest) {
 	t.Helper()
 	run := retryRun(responses...)
 	if contextSize > 0 {
@@ -85,8 +85,8 @@ func TestCompactionSummaryTruncatedMarkerSurvivesRequestBlockDrop(t *testing.T) 
 	if err != nil {
 		t.Fatalf("compact() error = %v, want nil", err)
 	}
-	if outcome.RequestBlock != output.RequestBlockNew {
-		t.Fatalf("RequestBlock = %q, want %q", outcome.RequestBlock, output.RequestBlockNew)
+	if outcome.RequestBlock != evt.RequestBlockNew {
+		t.Fatalf("RequestBlock = %q, want %q", outcome.RequestBlock, evt.RequestBlockNew)
 	}
 	stages := summarizeCompactionStages{
 		fitRunner: func(context.Context, RunRequest, RunState) (prompt.RequestTokenBudget, error) {
@@ -97,8 +97,8 @@ func TestCompactionSummaryTruncatedMarkerSurvivesRequestBlockDrop(t *testing.T) 
 	if !ok {
 		t.Fatal("adoptWithoutRequestBlock() ok = false, want the block dropped")
 	}
-	if dropped.RequestBlock != output.RequestBlockDropped {
-		t.Errorf("RequestBlock = %q, want %q", dropped.RequestBlock, output.RequestBlockDropped)
+	if dropped.RequestBlock != evt.RequestBlockDropped {
+		t.Errorf("RequestBlock = %q, want %q", dropped.RequestBlock, evt.RequestBlockDropped)
 	}
 	if !dropped.SummaryTruncated {
 		t.Error("SummaryTruncated = false, want the flag kept after the drop")

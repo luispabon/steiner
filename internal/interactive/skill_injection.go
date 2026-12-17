@@ -6,7 +6,7 @@ import (
 	"log/slog"
 
 	"github.com/luispabon/steiner/internal/agent"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 )
 
@@ -28,7 +28,7 @@ func (s *Session) setSkillEnabled(ctx context.Context, name string, enabled bool
 		return fmt.Errorf("load skill %s: %w", name, err)
 	}
 	if len(loaded.Content) > prompt.SkillContentCapBytes {
-		s.events.Emit(output.NewSkillTruncatedEvent(name, len(loaded.Content), prompt.SkillContentCapBytes))
+		s.events.Emit(evt.NewSkillTruncatedEvent(name, len(loaded.Content), prompt.SkillContentCapBytes))
 	}
 	return nil
 }

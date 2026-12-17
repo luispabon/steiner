@@ -5,7 +5,7 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/provider"
 )
 
@@ -65,7 +65,7 @@ func rolesOf(messages []provider.Message) []string {
 	return roles
 }
 
-func eventTypes(events []output.Event) []string {
+func eventTypes(events []evt.Event) []string {
 	types := make([]string, 0, len(events))
 	for _, event := range events {
 		types = append(types, event.Type)

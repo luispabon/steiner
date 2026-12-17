@@ -7,7 +7,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 func groupTestBuffer() *contentBuffer {
@@ -18,8 +18,8 @@ func groupOf(label string, statuses ...string) *delegationGroupSegment {
 	b := newGroupTestBuffer()
 	for i := range statuses {
 		callID := "call-" + string(rune('1'+i))
-		b.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", callID, subAgentArgs(label)))
-		b.AppendEvent(output.NewDelegationAcceptedEvent(output.DelegationOccurrence{CallID: callID, BatchID: "render-batch", AgentID: "child-" + string(rune('1'+i))}, label))
+		b.AppendEvent(evt.NewToolCallStartedEvent(1, "sub_agent", callID, subAgentArgs(label)))
+		b.AppendEvent(evt.NewDelegationAcceptedEvent(evt.DelegationOccurrence{CallID: callID, BatchID: "render-batch", AgentID: "child-" + string(rune('1'+i))}, label))
 	}
 	var entries []*delegationDisplayState
 	for _, tok := range flattenDelegationSegments(b.segments) {
@@ -133,9 +133,9 @@ func TestRenderDelegationGroupFooterRequiresSharedGroup(t *testing.T) {
 			b.styles = testStyles("#5599ff")
 			for i, c := range tc.cards {
 				callID := "call-" + string(rune('1'+i))
-				b.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", callID, subAgentArgs(c.group)))
+				b.AppendEvent(evt.NewToolCallStartedEvent(1, "sub_agent", callID, subAgentArgs(c.group)))
 				if c.accepted {
-					b.AppendEvent(output.NewDelegationAcceptedEvent(output.DelegationOccurrence{CallID: callID, BatchID: c.batch}, c.group))
+					b.AppendEvent(evt.NewDelegationAcceptedEvent(evt.DelegationOccurrence{CallID: callID, BatchID: c.batch}, c.group))
 				}
 			}
 			for _, tok := range flattenDelegationSegments(b.segments) {

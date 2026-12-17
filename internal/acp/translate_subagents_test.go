@@ -9,7 +9,7 @@ import (
 
 	sdk "github.com/caelis-labs/acp-go-sdk"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/tool"
 	"github.com/luispabon/steiner/internal/tool/builtin"
 	"github.com/luispabon/steiner/internal/toolpreview"
@@ -17,14 +17,14 @@ import (
 
 // childRunScopedTypes lists the child-scoped events that startChildDelegation
 // and its callers emit, in order.
-var childRunScopedTypes = []string{
-	output.EventTypeDelegationStarted,
-	output.EventTypeToolCallStarted,
-	output.EventTypeToolCallFinished,
-	output.EventTypeDelegationComplete,
+var childRunScopedTypes = []string{evt.
+	EventTypeDelegationStarted, evt.
+	EventTypeToolCallStarted, evt.
+	EventTypeToolCallFinished, evt.
+	EventTypeDelegationComplete,
 }
 
-func newSubagentSink(t *testing.T, caps clientCapabilities, client *fakeUpdateClient, onScoped func(output.Event)) *updateSink {
+func newSubagentSink(t *testing.T, caps clientCapabilities, client *fakeUpdateClient, onScoped func(evt.Event)) *updateSink {
 	t.Helper()
 	return newTestUpdateSink(t, updateSinkOptions{
 		sessionID:     testParentSessionID,
@@ -38,11 +38,11 @@ func newSubagentSink(t *testing.T, caps clientCapabilities, client *fakeUpdateCl
 // startChildDelegation emits the parent sub_agent call, its accepted async
 // acknowledgement, the start of child-1, and the child's first mutate call.
 func startChildDelegation(sink *updateSink) {
-	sink.Emit(output.NewToolCallStartedEvent(1, "sub_agent", "call-1", nil))
+	sink.Emit(evt.NewToolCallStartedEvent(1, "sub_agent", "call-1", nil))
 	sink.Emit(testAccepted("call-1", "batch-1", "child-1"))
 	sink.Emit(testAckFinish("batch-1", "child-1"))
 	sink.Emit(testStarted("call-1", "batch-1", "child-1", "explore the repo"))
-	sink.Emit(output.WithAgentScope(output.NewToolCallStartedEvent(1, "mutate", "child-call", nil), "child-1"))
+	sink.Emit(evt.WithAgentScope(evt.NewToolCallStartedEvent(1, "mutate", "child-call", nil), "child-1"))
 }
 
 func childDiffChange() []builtin.FileChange {
@@ -94,14 +94,14 @@ func assertNotificationSummaries(t *testing.T, client *fakeUpdateClient, want ..
 func TestUpdateSinkSubagentsParentOnly(t *testing.T) {
 	client := &fakeUpdateClient{}
 	var scoped []string
-	sink := newSubagentSink(t, clientCapabilities{}, client, func(event output.Event) {
+	sink := newSubagentSink(t, clientCapabilities{}, client, func(event evt.Event) {
 		scoped = append(scoped, event.Type)
 	})
 	observer := newDiffObserver(diffObserverOptions{sender: sink})
 
 	startChildDelegation(sink)
 	observer.FilesChanged(context.Background(), "child-call", childDiffChange())
-	sink.Emit(output.WithAgentScope(output.NewToolCallFinishedEvent(1, "mutate", "child-call", "applied", nil), "child-1"))
+	sink.Emit(evt.WithAgentScope(evt.NewToolCallFinishedEvent(1, "mutate", "child-call", "applied", nil), "child-1"))
 	sink.Emit(testComplete("child-1", "complete", 1000, "done"))
 	flushUpdateSink(t, sink)
 
@@ -119,14 +119,14 @@ func TestUpdateSinkSubagentsParentOnly(t *testing.T) {
 func TestUpdateSinkSubagentsRouteChildSessions(t *testing.T) {
 	client := &fakeUpdateClient{}
 	var scoped []string
-	sink := newSubagentSink(t, childCaps(), client, func(event output.Event) {
+	sink := newSubagentSink(t, childCaps(), client, func(event evt.Event) {
 		scoped = append(scoped, event.Type)
 	})
 	observer := newDiffObserver(diffObserverOptions{sender: sink})
 
 	startChildDelegation(sink)
 	observer.FilesChanged(context.Background(), "child-call", childDiffChange())
-	sink.Emit(output.WithAgentScope(output.NewToolCallFinishedEvent(1, "mutate", "child-call", "applied 1 operation(s)", nil), "child-1"))
+	sink.Emit(evt.WithAgentScope(evt.NewToolCallFinishedEvent(1, "mutate", "child-call", "applied 1 operation(s)", nil), "child-1"))
 	sink.Emit(testComplete("child-1", "complete", 1000, "done"))
 	flushUpdateSink(t, sink)
 
@@ -179,8 +179,8 @@ func TestUpdateSinkSubagentsKeepImmediateFailure(t *testing.T) {
 	client := &fakeUpdateClient{}
 	sink := newSubagentSink(t, childCaps(), client, nil)
 
-	sink.Emit(output.NewToolCallStartedEvent(1, "sub_agent", "call-1", nil))
-	sink.Emit(output.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "call-1", "limit reached",
+	sink.Emit(evt.NewToolCallStartedEvent(1, "sub_agent", "call-1", nil))
+	sink.Emit(evt.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "call-1", "limit reached",
 		errors.New("limit reached"), toolpreview.Preview{}, &tool.DelegationAdmission{Status: tool.DelegationAdmissionRejected, BatchID: "batch-1", AgentID: "child-1"}))
 	flushUpdateSink(t, sink)
 
@@ -194,7 +194,7 @@ func TestUpdateSinkSubagentsAckAfterCompletionKeepsSummary(t *testing.T) {
 	client := &fakeUpdateClient{}
 	sink := newSubagentSink(t, clientCapabilities{}, client, nil)
 
-	sink.Emit(output.NewToolCallStartedEvent(1, "sub_agent", "call-1", nil))
+	sink.Emit(evt.NewToolCallStartedEvent(1, "sub_agent", "call-1", nil))
 	sink.Emit(testAccepted("call-1", "batch-1", "child-1"))
 	sink.Emit(testComplete("child-1", "complete", 1000, "done"))
 	sink.Emit(testAckFinish("batch-1", "child-1"))
@@ -214,13 +214,13 @@ func TestUpdateSinkSubagentsFollowUpReusesChildSession(t *testing.T) {
 	client := &fakeUpdateClient{}
 	sink := newSubagentSink(t, childCaps(), client, nil)
 
-	sink.Emit(output.NewToolCallStartedEvent(1, "sub_agent", "call-1", nil))
+	sink.Emit(evt.NewToolCallStartedEvent(1, "sub_agent", "call-1", nil))
 	sink.Emit(testAccepted("call-1", "batch-1", "child-1"))
 	sink.Emit(testAckFinishFor("call-1", "batch-1", "child-1"))
 	sink.Emit(testStarted("call-1", "batch-1", "child-1", "explore the repo"))
 	sink.Emit(testComplete("child-1", "complete", 1000, "done"))
 	// The follow_up is a new parent call that reuses the child-1 session.
-	sink.Emit(output.NewToolCallStartedEvent(1, "sub_agent", "call-2", nil))
+	sink.Emit(evt.NewToolCallStartedEvent(1, "sub_agent", "call-2", nil))
 	sink.Emit(testAccepted("call-2", "batch-2", "child-1"))
 	sink.Emit(testAckFinishFor("call-2", "batch-2", "child-1"))
 	sink.Emit(testStarted("call-2", "batch-2", "child-1", "follow up"))
@@ -247,15 +247,15 @@ func TestUpdateSinkSubagentsGroupedResultsSettleEachBatch(t *testing.T) {
 	client := &fakeUpdateClient{}
 	sink := newSubagentSink(t, childCaps(), client, nil)
 
-	sink.Emit(output.NewToolCallStartedEvent(1, "sub_agent", "call-1", nil))
-	sink.Emit(output.NewToolCallStartedEvent(1, "sub_agent", "call-2", nil))
+	sink.Emit(evt.NewToolCallStartedEvent(1, "sub_agent", "call-1", nil))
+	sink.Emit(evt.NewToolCallStartedEvent(1, "sub_agent", "call-2", nil))
 	sink.Emit(testAccepted("call-1", "batch-1", "child-1"))
 	sink.Emit(testAccepted("call-2", "batch-1", "child-2"))
 	sink.Emit(testAckFinishFor("call-1", "batch-1", "child-1"))
 	sink.Emit(testAckFinishFor("call-2", "batch-1", "child-2"))
 	sink.Emit(testStarted("call-1", "batch-1", "child-1", "explore"))
 	sink.Emit(testStarted("call-2", "batch-1", "child-2", "review"))
-	sink.Emit(output.NewSubAgentsDeliveredEvent([]output.DeliveredSubAgent{
+	sink.Emit(evt.NewSubAgentsDeliveredEvent([]evt.DeliveredSubAgent{
 		{BatchID: "batch-1", ParentCallID: "call-1", AgentID: "child-1", Status: "complete", DurationMs: 1000},
 		{BatchID: "batch-1", ParentCallID: "call-2", AgentID: "child-2", Status: "failed", DurationMs: 1000},
 	}))
@@ -289,7 +289,7 @@ func TestUpdateSinkNilDelegationsSendNoChildUpdates(t *testing.T) {
 		sessionID: testParentSessionID,
 		client:    client,
 		caps:      childCaps(),
-		onScopedEvent: func(event output.Event) {
+		onScopedEvent: func(event evt.Event) {
 			scoped = append(scoped, event.Type)
 		},
 	})
@@ -297,7 +297,7 @@ func TestUpdateSinkNilDelegationsSendNoChildUpdates(t *testing.T) {
 
 	startChildDelegation(sink)
 	observer.FilesChanged(context.Background(), "child-call", childDiffChange())
-	sink.Emit(output.WithAgentScope(output.NewToolCallFinishedEvent(1, "mutate", "child-call", "applied", nil), "child-1"))
+	sink.Emit(evt.WithAgentScope(evt.NewToolCallFinishedEvent(1, "mutate", "child-call", "applied", nil), "child-1"))
 	sink.Emit(testComplete("child-1", "complete", 1000, "done"))
 	flushUpdateSink(t, sink)
 

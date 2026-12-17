@@ -15,6 +15,7 @@ import (
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
 	"github.com/luispabon/steiner/internal/delegation"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/oneshot"
 	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/provider"
@@ -511,8 +512,8 @@ func newScopePhaseRunner(t *testing.T, prov provider.Provider, store *delegation
 		provider:                   prov,
 		workDir:                    workDir,
 		homeDir:                    t.TempDir(),
-		events:                     output.NoopSink{},
-		registry:                   runtimeRegistryWithSinkAndMode(cfg, workDir, output.NoopSink{}, true, nil, nil, nil, nil, withPendingSubAgents(sup)),
+		events:                     evt.NoopSink{},
+		registry:                   runtimeRegistryWithSinkAndMode(cfg, workDir, evt.NoopSink{}, true, nil, nil, nil, nil, withPendingSubAgents(sup)),
 		delegationSessionStore:     store,
 		delegationActiveController: controller,
 		delegationSupervisor:       sup,

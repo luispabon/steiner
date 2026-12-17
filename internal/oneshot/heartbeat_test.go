@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 func TestRunLockHeartbeatRefreshesLockFile(t *testing.T) {
@@ -61,10 +61,10 @@ func TestRunLockHeartbeatReportsMissingLock(t *testing.T) {
 func TestRunPhaseStopsWhenHeartbeatFails(t *testing.T) {
 	store := NewManifestStore(filepath.Join(t.TempDir(), "manifest.json"))
 	runnerFactory := &recordingRunnerFactory{}
-	var events []output.Event
+	var events []evt.Event
 	orchestrator := &Orchestrator{deps: Dependencies{
 		Config:        configWithEffectiveModels("fallback-model", nil),
-		Events:        output.SinkFunc(func(event output.Event) { events = append(events, event) }),
+		Events:        evt.SinkFunc(func(event evt.Event) { events = append(events, event) }),
 		RunnerFactory: runnerFactory,
 	}}
 	manifest := &Manifest{RunID: "run-1", PhaseStatuses: map[Phase]PhaseStatus{}}
@@ -99,11 +99,11 @@ func TestRunPhaseStopsWhenHeartbeatFails(t *testing.T) {
 	var sawIndicator, sawTransition bool
 	for _, event := range events {
 		switch payload := event.Payload.(type) {
-		case output.PhaseIndicatorEvent:
+		case evt.PhaseIndicatorEvent:
 			if payload.Phase == string(PhasePlan) && payload.State == phaseIndicatorCancelled {
 				sawIndicator = true
 			}
-		case output.PhaseTransitionEvent:
+		case evt.PhaseTransitionEvent:
 			if payload.To == string(PhasePlan) && payload.Status == phaseTransitionFailed {
 				sawTransition = true
 			}

@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 )
@@ -113,7 +114,7 @@ func TestFileLogSinkEmitWarnsOnceOnMarshalFailure(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = sink.Close() })
 
-	badEvent := Event{Type: "test", Payload: func() {}}
+	badEvent := evt.Event{Type: "test", Payload: func() {}}
 	sink.Emit(badEvent)
 	sink.Emit(badEvent)
 	if handler.count != 1 {
@@ -134,8 +135,8 @@ func TestFileLogSinkEmitWarnsOnceOnWriteFailure(t *testing.T) {
 	if err := sink.file.Close(); err != nil {
 		t.Fatalf("close log file: %v", err)
 	}
-	sink.Emit(NewAssistantMessageEvent(1, "assistant", "test"))
-	sink.Emit(NewAssistantMessageEvent(1, "assistant", "test"))
+	sink.Emit(evt.NewAssistantMessageEvent(1, "assistant", "test"))
+	sink.Emit(evt.NewAssistantMessageEvent(1, "assistant", "test"))
 	if handler.count != 1 {
 		t.Fatalf("warning count = %d, want 1", handler.count)
 	}
@@ -143,7 +144,7 @@ func TestFileLogSinkEmitWarnsOnceOnWriteFailure(t *testing.T) {
 
 func TestFileLogSinkEmitWithNilReceiver(_ *testing.T) {
 	var sink *FileLogSink
-	sink.Emit(Event{Type: EventTypeRunStarted})
+	sink.Emit(evt.Event{Type: evt.EventTypeRunStarted})
 }
 
 func TestFileLogSinkEmitAfterClose(t *testing.T) {
@@ -156,7 +157,7 @@ func TestFileLogSinkEmitAfterClose(t *testing.T) {
 		t.Fatalf("Close() error = %v", err)
 	}
 	// Must not panic once the file handle is gone.
-	sink.Emit(Event{Type: EventTypeRunStarted})
+	sink.Emit(evt.Event{Type: evt.EventTypeRunStarted})
 }
 
 func TestFileLogSinkCloseConcurrent(t *testing.T) {
@@ -190,13 +191,13 @@ func TestFileLogSinkCloseConcurrent(t *testing.T) {
 
 // readLines reads path and returns each non-empty line unmarshaled into an
 // Event, failing the test if any line is not valid JSON.
-func readLines(t *testing.T, path string) []Event {
+func readLines(t *testing.T, path string) []evt.Event {
 	t.Helper()
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("ReadFile() error = %v", err)
 	}
-	var events []Event
+	var events []evt.Event
 	scanner := bufio.NewScanner(bytes.NewReader(data))
 	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 	for scanner.Scan() {
@@ -204,7 +205,7 @@ func readLines(t *testing.T, path string) []Event {
 		if strings.TrimSpace(line) == "" {
 			continue
 		}
-		var event Event
+		var event evt.Event
 		if err := json.Unmarshal([]byte(line), &event); err != nil {
 			t.Fatalf("line is not valid JSON: %v\nline: %s", err, line)
 		}
@@ -224,7 +225,7 @@ func TestFileLogSinkSessionRunAttribution(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = sink.Close() })
 
-	event := NewRunStartedEvent("exec", "test-model", "run attribution", 1, 1)
+	event := evt.NewRunStartedEvent("exec", "test-model", "run attribution", 1, 1)
 	generalJSON, err := json.Marshal(event)
 	if err != nil {
 		t.Fatalf("marshal general event: %v", err)
@@ -268,9 +269,9 @@ func TestFileLogSinkWritesJSONLWithLogStartedFirst(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = sink.Close() })
 
-	sink.Emit(NewRunStartedEvent("exec", "test-model", "fix the bug", 4, 64))
-	sink.Emit(NewUserInputEvent("fix the bug", "exec", nil))
-	sink.Emit(NewRunFinishedEvent(1, "complete", "run complete after 1 turn", "", nil))
+	sink.Emit(evt.NewRunStartedEvent("exec", "test-model", "fix the bug", 4, 64))
+	sink.Emit(evt.NewUserInputEvent("fix the bug", "exec", nil))
+	sink.Emit(evt.NewRunFinishedEvent(1, "complete", "run complete after 1 turn", "", nil))
 
 	events := readLines(t, path)
 	if len(events) != 4 {
@@ -288,14 +289,14 @@ func TestFileLogSinkWritesJSONLWithLogStartedFirst(t *testing.T) {
 		t.Fatalf("log_started line missing build_sha\n%s", raw)
 	}
 
-	if events[1].Type != EventTypeRunStarted {
-		t.Fatalf("second line type = %q, want %q", events[1].Type, EventTypeRunStarted)
+	if events[1].Type != evt.EventTypeRunStarted {
+		t.Fatalf("second line type = %q, want %q", events[1].Type, evt.EventTypeRunStarted)
 	}
-	if events[2].Type != EventTypeUserInput {
-		t.Fatalf("third line type = %q, want %q", events[2].Type, EventTypeUserInput)
+	if events[2].Type != evt.EventTypeUserInput {
+		t.Fatalf("third line type = %q, want %q", events[2].Type, evt.EventTypeUserInput)
 	}
-	if events[3].Type != EventTypeRunFinished {
-		t.Fatalf("fourth line type = %q, want %q", events[3].Type, EventTypeRunFinished)
+	if events[3].Type != evt.EventTypeRunFinished {
+		t.Fatalf("fourth line type = %q, want %q", events[3].Type, evt.EventTypeRunFinished)
 	}
 }
 
@@ -307,13 +308,13 @@ func TestFileLogSinkPreservesEventScope(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = sink.Close() })
 
-	scoped := WithAgentTypeScope(WithAgentScope(NewAssistantMessageEvent(1, "assistant", "hi"), "child-1"), "code")
+	scoped := evt.WithAgentTypeScope(evt.WithAgentScope(evt.NewAssistantMessageEvent(1, "assistant", "hi"), "child-1"), "code")
 	sink.Emit(scoped)
 
 	events := readLines(t, path)
 	var found bool
 	for _, event := range events {
-		if event.Type != EventTypeAssistantMessage {
+		if event.Type != evt.EventTypeAssistantMessage {
 			continue
 		}
 		found = true
@@ -337,13 +338,13 @@ func TestFileLogSinkContextDiagnosticJSONPreservesLegacyKind(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = sink.Close() })
 
-	sink.Emit(NewContextDiagnosticsEvent(ContextDiagnosticsEvent{
+	sink.Emit(evt.NewContextDiagnosticsEvent(evt.ContextDiagnosticsEvent{
 		Kind:         "compaction",
 		Turn:         4,
 		SummaryBytes: 128,
 		Notes:        []string{"note"},
 	}))
-	sink.Emit(WithAgentScope(NewContextDiagnosticsEvent(ContextDiagnosticsEvent{
+	sink.Emit(evt.WithAgentScope(evt.NewContextDiagnosticsEvent(evt.ContextDiagnosticsEvent{
 		Kind:          "session_loaded",
 		ContextTokens: 8192,
 		Status:        "ok",
@@ -371,7 +372,7 @@ func TestFileLogSinkAppendsAcrossRuns(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewFileLogSink() error = %v", err)
 	}
-	sink1.Emit(NewRunStartedEvent("exec", "model-1", "first run", 1, 1))
+	sink1.Emit(evt.NewRunStartedEvent("exec", "model-1", "first run", 1, 1))
 	if err := sink1.Close(); err != nil {
 		t.Fatalf("Close() error = %v", err)
 	}
@@ -381,7 +382,7 @@ func TestFileLogSinkAppendsAcrossRuns(t *testing.T) {
 		t.Fatalf("NewFileLogSink() error = %v", err)
 	}
 	t.Cleanup(func() { _ = sink2.Close() })
-	sink2.Emit(NewRunStartedEvent("exec", "model-2", "second run", 1, 1))
+	sink2.Emit(evt.NewRunStartedEvent("exec", "model-2", "second run", 1, 1))
 
 	events := readLines(t, path)
 	// log_started, run_started, log_started, run_started
@@ -401,13 +402,13 @@ func TestFileLogSinkAPIRequestBoundsPayload(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = sink.Close() })
 
-	event := NewAPIRequestEvent("test-model", nil, nil, nil, nil, prompt.ModelTokenBudget{}, 0, 0)
+	event := evt.NewAPIRequestEvent("test-model", nil, nil, nil, nil, prompt.ModelTokenBudget{}, 0, 0)
 	sink.Emit(event)
 
 	events := readLines(t, path)
 	found := false
 	for _, e := range events {
-		if e.Type == EventTypeAPIRequest {
+		if e.Type == evt.EventTypeAPIRequest {
 			found = true
 			break
 		}
@@ -437,7 +438,7 @@ func TestFileLogSinkAPIRequestCaptureBodies(t *testing.T) {
 	t.Cleanup(func() { _ = sink.Close() })
 
 	messages := []provider.Message{{Role: provider.MessageRoleUser, Content: "remember this sentence"}}
-	sink.Emit(NewAPIRequestEvent("test-model", messages, nil, nil, nil, prompt.ModelTokenBudget{}, 0, 0))
+	sink.Emit(evt.NewAPIRequestEvent("test-model", messages, nil, nil, nil, prompt.ModelTokenBudget{}, 0, 0))
 
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -460,7 +461,7 @@ func TestFileLogSinkEmitDefaultPayload(t *testing.T) {
 			t.Fatalf("NewFileLogSink() error = %v", err)
 		}
 		t.Cleanup(func() { _ = sink.Close() })
-		sink.Emit(NewRunStartedEvent("exec", "test-model", "test prompt", 5, 64))
+		sink.Emit(evt.NewRunStartedEvent("exec", "test-model", "test prompt", 5, 64))
 		raw, _ := os.ReadFile(path)
 		if !strings.Contains(string(raw), `"mode":"exec"`) {
 			t.Fatalf("default payload log missing mode\n%s", raw)
@@ -476,7 +477,7 @@ func TestFileLogSinkEmitDefaultPayload(t *testing.T) {
 		t.Cleanup(func() { _ = sink.Close() })
 
 		before := readLines(t, path)
-		sink.Emit(Event{
+		sink.Emit(evt.Event{
 			Type:      "test",
 			Timestamp: time.Now().UTC(),
 			Payload:   map[string]any{"ch": make(chan int)},
@@ -498,7 +499,7 @@ func TestFileLogSinkThinkingChunkSuppression(t *testing.T) {
 		t.Cleanup(func() { _ = sink.Close() })
 
 		before := readLines(t, path)
-		sink.Emit(NewThinkingChunkEventWithSource(1, "some reasoning", ChunkSourceAssistant))
+		sink.Emit(evt.NewThinkingChunkEventWithSource(1, "some reasoning", evt.ChunkSourceAssistant))
 		after := readLines(t, path)
 		if len(after) != len(before) {
 			t.Fatalf("expected thinking chunk to be dropped when thinking_chunk=false, got %d new lines", len(after)-len(before))
@@ -513,7 +514,7 @@ func TestFileLogSinkThinkingChunkSuppression(t *testing.T) {
 		}
 		t.Cleanup(func() { _ = sink.Close() })
 
-		sink.Emit(NewThinkingChunkEventWithSource(1, "some reasoning", ChunkSourceAssistant))
+		sink.Emit(evt.NewThinkingChunkEventWithSource(1, "some reasoning", evt.ChunkSourceAssistant))
 		raw, _ := os.ReadFile(path)
 		got := string(raw)
 		if !strings.Contains(got, "thinking_chunk") {
@@ -535,7 +536,7 @@ func TestFileLogSinkAssistantChunkSuppression(t *testing.T) {
 		t.Cleanup(func() { _ = sink.Close() })
 
 		before := readLines(t, path)
-		sink.Emit(NewAssistantChunkEventWithSource(1, "some content", ChunkSourceAssistant))
+		sink.Emit(evt.NewAssistantChunkEventWithSource(1, "some content", evt.ChunkSourceAssistant))
 		after := readLines(t, path)
 		if len(after) != len(before) {
 			t.Fatalf("expected assistant chunk to be dropped when assistant_chunk=false, got %d new lines", len(after)-len(before))
@@ -550,7 +551,7 @@ func TestFileLogSinkAssistantChunkSuppression(t *testing.T) {
 		}
 		t.Cleanup(func() { _ = sink.Close() })
 
-		sink.Emit(NewAssistantChunkEventWithSource(1, "some content", ChunkSourceAssistant))
+		sink.Emit(evt.NewAssistantChunkEventWithSource(1, "some content", evt.ChunkSourceAssistant))
 		raw, _ := os.ReadFile(path)
 		if !strings.Contains(string(raw), "some content") {
 			t.Fatalf("expected assistant chunk content in log, got:\n%s", raw)
@@ -571,7 +572,7 @@ func TestFileLogSinkRotatesOnSizeCap(t *testing.T) {
 	sink.written = maxFileLogBytes
 	sink.mu.Unlock()
 
-	sink.Emit(NewRunStartedEvent("exec", "model", "trigger rotation", 1, 1))
+	sink.Emit(evt.NewRunStartedEvent("exec", "model", "trigger rotation", 1, 1))
 
 	if _, err := os.Stat(path + ".1"); err != nil {
 		t.Fatalf("expected rotated generation at %s.1: %v", path, err)
@@ -585,13 +586,13 @@ func TestFileLogSinkRotatesOnSizeCap(t *testing.T) {
 func TestNewMultiSink(t *testing.T) {
 	t.Run("nil sink returns NoopSink", func(t *testing.T) {
 		s := NewMultiSink(nil)
-		if _, ok := s.(NoopSink); !ok {
+		if _, ok := s.(evt.NoopSink); !ok {
 			t.Fatalf("NewMultiSink(nil) = %T, want NoopSink", s)
 		}
 	})
 	t.Run("all nil returns NoopSink", func(t *testing.T) {
 		s := NewMultiSink(nil, nil, nil)
-		if _, ok := s.(NoopSink); !ok {
+		if _, ok := s.(evt.NoopSink); !ok {
 			t.Fatalf("NewMultiSink(nil, nil, nil) = %T, want NoopSink", s)
 		}
 	})
@@ -604,19 +605,19 @@ func TestNewMultiSink(t *testing.T) {
 	})
 	t.Run("multiple sinks fan out events", func(t *testing.T) {
 		var emitted1, emitted2 int
-		sink1 := SinkFunc(func(Event) { emitted1++ })
-		sink2 := SinkFunc(func(Event) { emitted2++ })
+		sink1 := evt.SinkFunc(func(evt.Event) { emitted1++ })
+		sink2 := evt.SinkFunc(func(evt.Event) { emitted2++ })
 		s := NewMultiSink(sink1, sink2)
-		s.Emit(NewStopReasonEvent(1, "complete", nil))
+		s.Emit(evt.NewStopReasonEvent(1, "complete", nil))
 		if emitted1 != 1 || emitted2 != 1 {
 			t.Fatalf("emitted1=%d, emitted2=%d, want both 1", emitted1, emitted2)
 		}
 	})
 	t.Run("mixed nil and non-nil sinks", func(t *testing.T) {
 		var emitted int
-		sink1 := SinkFunc(func(Event) { emitted++ })
+		sink1 := evt.SinkFunc(func(evt.Event) { emitted++ })
 		s := NewMultiSink(nil, sink1, nil)
-		s.Emit(NewStopReasonEvent(1, "complete", nil))
+		s.Emit(evt.NewStopReasonEvent(1, "complete", nil))
 		if emitted != 1 {
 			t.Fatalf("emitted=%d, want 1", emitted)
 		}
@@ -626,31 +627,31 @@ func TestNewMultiSink(t *testing.T) {
 func TestNewMultiSinkTypes(t *testing.T) {
 	tests := []struct {
 		name  string
-		sinks []EventSink
-		check func(t *testing.T, sink EventSink)
+		sinks []evt.EventSink
+		check func(t *testing.T, sink evt.EventSink)
 	}{
 		{
 			name:  "no sinks",
-			sinks: []EventSink{},
-			check: func(t *testing.T, sink EventSink) {
-				if _, ok := sink.(NoopSink); !ok {
+			sinks: []evt.EventSink{},
+			check: func(t *testing.T, sink evt.EventSink) {
+				if _, ok := sink.(evt.NoopSink); !ok {
 					t.Fatalf("expected NoopSink, got %T", sink)
 				}
 			},
 		},
 		{
 			name:  "one sink",
-			sinks: []EventSink{NoopSink{}},
-			check: func(t *testing.T, sink EventSink) {
-				if _, ok := sink.(NoopSink); !ok {
+			sinks: []evt.EventSink{evt.NoopSink{}},
+			check: func(t *testing.T, sink evt.EventSink) {
+				if _, ok := sink.(evt.NoopSink); !ok {
 					t.Fatalf("expected NoopSink, got %T", sink)
 				}
 			},
 		},
 		{
 			name:  "multiple sinks",
-			sinks: []EventSink{NoopSink{}, NoopSink{}},
-			check: func(t *testing.T, sink EventSink) {
+			sinks: []evt.EventSink{evt.NoopSink{}, evt.NoopSink{}},
+			check: func(t *testing.T, sink evt.EventSink) {
 				if _, ok := sink.(MultiSink); !ok {
 					t.Fatalf("expected MultiSink, got %T", sink)
 				}
@@ -658,9 +659,9 @@ func TestNewMultiSinkTypes(t *testing.T) {
 		},
 		{
 			name:  "nil sinks are filtered",
-			sinks: []EventSink{nil, NoopSink{}, nil},
-			check: func(t *testing.T, sink EventSink) {
-				if _, ok := sink.(NoopSink); !ok {
+			sinks: []evt.EventSink{nil, evt.NoopSink{}, nil},
+			check: func(t *testing.T, sink evt.EventSink) {
+				if _, ok := sink.(evt.NoopSink); !ok {
 					t.Fatalf("expected NoopSink (single), got %T", sink)
 				}
 			},
@@ -694,7 +695,7 @@ func TestMultiSinkEmit(t *testing.T) {
 
 	multi := NewMultiSink(sink1, sink2)
 
-	event := NewAssistantMessageEvent(1, "assistant", "test")
+	event := evt.NewAssistantMessageEvent(1, "assistant", "test")
 	multi.Emit(event)
 
 	for _, path := range []string{path1, path2} {

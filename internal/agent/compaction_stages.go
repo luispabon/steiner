@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 )
 
@@ -283,7 +283,7 @@ func (s summarizeCompactionStages) adoptWithoutRequestBlock(ctx context.Context,
 	}
 	// An applied stage always carries a segment decision; without one there is no
 	// drop to choose, so the outcome is not droppable.
-	if !outcome.Applied || outcome.segmentDecision == nil || outcome.RequestBlock == "" || outcome.RequestBlock == output.RequestBlockNone || outcome.RequestBlock == output.RequestBlockDropped {
+	if !outcome.Applied || outcome.segmentDecision == nil || outcome.RequestBlock == "" || outcome.RequestBlock == evt.RequestBlockNone || outcome.RequestBlock == evt.RequestBlockDropped {
 		return CompactionOutcome{}, false
 	}
 	state, summaryText, dropped := dropOutcomeRequestBlock(outcome)
@@ -297,7 +297,7 @@ func (s summarizeCompactionStages) adoptWithoutRequestBlock(ctx context.Context,
 	outcome.State = state
 	outcome.Fit = fit
 	outcome.SummaryText = summaryText
-	outcome.RequestBlock = output.RequestBlockDropped
+	outcome.RequestBlock = evt.RequestBlockDropped
 	outcome.RequestBlockBytes = 0
 	return outcome, true
 }

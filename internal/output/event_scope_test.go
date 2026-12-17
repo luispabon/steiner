@@ -7,12 +7,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 )
 
 func TestWithAgentScope(t *testing.T) {
-	base := Event{
+	base := evt.Event{
 		Type:      "test_event",
 		Timestamp: time.Unix(123, 0).UTC(),
 		Payload:   map[string]any{"message": "hello"},
@@ -22,9 +23,9 @@ func TestWithAgentScope(t *testing.T) {
 
 	tests := []struct {
 		name    string
-		event   Event
+		event   evt.Event
 		agentID string
-		want    Event
+		want    evt.Event
 	}{
 		{
 			name:    "empty agent id returns original event",
@@ -36,7 +37,7 @@ func TestWithAgentScope(t *testing.T) {
 			name:    "non-empty agent id sets scope",
 			event:   base,
 			agentID: "child-1",
-			want: func() Event {
+			want: func() evt.Event {
 				event := base
 				event.Scope.AgentID = "child-1"
 				return event
@@ -52,7 +53,7 @@ func TestWithAgentScope(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := WithAgentScope(tt.event, tt.agentID)
+			got := evt.WithAgentScope(tt.event, tt.agentID)
 			if !reflect.DeepEqual(got, tt.want) {
 				t.Fatalf("WithAgentScope() = %#v, want %#v", got, tt.want)
 			}
@@ -61,39 +62,39 @@ func TestWithAgentScope(t *testing.T) {
 }
 
 func TestWithAgentTypeScope(t *testing.T) {
-	base := Event{Type: "test_event"}
-	if got := WithAgentTypeScope(base, "code"); got.Scope.AgentType != "code" {
+	base := evt.Event{Type: "test_event"}
+	if got := evt.WithAgentTypeScope(base, "code"); got.Scope.AgentType != "code" {
 		t.Fatalf("Scope.AgentType = %q, want %q", got.Scope.AgentType, "code")
 	}
-	if got := WithAgentTypeScope(base, ""); got != base {
+	if got := evt.WithAgentTypeScope(base, ""); got != base {
 		t.Fatalf("empty agent type changed event: %#v", got)
 	}
 }
 
 func TestWithAPIRequestKind(t *testing.T) {
-	request := NewAPIRequestEvent("model", nil, nil, nil, nil, prompt.ModelTokenBudget{}, 0, 0)
-	got := WithAPIRequestKind(request, APIRequestKindCompaction)
-	if payload := got.Payload.(APIRequestEvent); payload.Kind != APIRequestKindCompaction {
-		t.Fatalf("API request Kind = %q, want %q", payload.Kind, APIRequestKindCompaction)
+	request := evt.NewAPIRequestEvent("model", nil, nil, nil, nil, prompt.ModelTokenBudget{}, 0, 0)
+	got := evt.WithAPIRequestKind(request, evt.APIRequestKindCompaction)
+	if payload := got.Payload.(evt.APIRequestEvent); payload.Kind != evt.APIRequestKindCompaction {
+		t.Fatalf("API request Kind = %q, want %q", payload.Kind, evt.APIRequestKindCompaction)
 	}
 
-	nonRequest := Event{Type: "test_event", Payload: map[string]any{"kind": "original"}}
-	if got := WithAPIRequestKind(nonRequest, APIRequestKindCompaction); !reflect.DeepEqual(got, nonRequest) {
+	nonRequest := evt.Event{Type: "test_event", Payload: map[string]any{"kind": "original"}}
+	if got := evt.WithAPIRequestKind(nonRequest, evt.APIRequestKindCompaction); !reflect.DeepEqual(got, nonRequest) {
 		t.Fatalf("non-API request event changed: %#v", got)
 	}
 }
 
 func TestEventMarshalJSONScopes(t *testing.T) {
-	base := Event{
+	base := evt.Event{
 		Type:      "test_event",
 		Timestamp: time.Unix(123, 0).UTC(),
 		Payload:   map[string]any{"message": "hello"},
 	}
-	scoped := WithAgentScope(base, "child-1")
+	scoped := evt.WithAgentScope(base, "child-1")
 
 	tests := []struct {
 		name           string
-		event          Event
+		event          evt.Event
 		wantContains   string
 		wantNotContain string
 		wantScope      string
@@ -126,7 +127,7 @@ func TestEventMarshalJSONScopes(t *testing.T) {
 				t.Fatalf("json = %s, want not to contain %s", got, tt.wantNotContain)
 			}
 
-			var roundTrip Event
+			var roundTrip evt.Event
 			if err := json.Unmarshal(data, &roundTrip); err != nil {
 				t.Fatalf("json.Unmarshal() error = %v", err)
 			}
@@ -138,15 +139,15 @@ func TestEventMarshalJSONScopes(t *testing.T) {
 }
 
 func TestEventMarshalJSONAgentTypeScope(t *testing.T) {
-	base := Event{Type: "test_event", Timestamp: time.Unix(123, 0).UTC()}
-	data, err := json.Marshal(WithAgentTypeScope(base, "code"))
+	base := evt.Event{Type: "test_event", Timestamp: time.Unix(123, 0).UTC()}
+	data, err := json.Marshal(evt.WithAgentTypeScope(base, "code"))
 	if err != nil {
 		t.Fatalf("json.Marshal() error = %v", err)
 	}
 	if got := string(data); !strings.Contains(got, `"scope":{"agent_type":"code"}`) {
 		t.Fatalf("json = %s, want agent type scope", got)
 	}
-	var roundTrip Event
+	var roundTrip evt.Event
 	if err := json.Unmarshal(data, &roundTrip); err != nil {
 		t.Fatalf("json.Unmarshal() error = %v", err)
 	}
@@ -167,7 +168,7 @@ func TestNewModelCallFinishedEventTimingFields(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			ev := NewModelCallFinishedEvent(ModelCallFinishedParams{
+			ev := evt.NewModelCallFinishedEvent(evt.ModelCallFinishedParams{
 				Turn:             1,
 				Model:            "model",
 				FinishReason:     "stop",
@@ -176,7 +177,7 @@ func TestNewModelCallFinishedEventTimingFields(t *testing.T) {
 				TTFTMs:           tc.ttftMs,
 				OutputTPS:        tc.outputTPS,
 			})
-			payload := ev.Payload.(ModelCallFinishedEvent)
+			payload := ev.Payload.(evt.ModelCallFinishedEvent)
 			if payload.DurationMs != tc.durationMs {
 				t.Errorf("DurationMs: got %d, want %d", payload.DurationMs, tc.durationMs)
 			}
@@ -217,8 +218,8 @@ func TestNewAPIRequestEventDeepClonesProviderOwnedFields(t *testing.T) {
 		},
 	}
 
-	event := NewAPIRequestEvent("model", messages, tools, &maxTokens, nil, prompt.ModelTokenBudget{}, 42, 0)
-	payload := event.Payload.(APIRequestEvent)
+	event := evt.NewAPIRequestEvent("model", messages, tools, &maxTokens, nil, prompt.ModelTokenBudget{}, 42, 0)
+	payload := event.Payload.(evt.APIRequestEvent)
 	if payload.EstimatedPromptTokens != 42 {
 		t.Fatalf("estimated prompt tokens = %d, want 42", payload.EstimatedPromptTokens)
 	}
@@ -247,8 +248,8 @@ func TestNewAPIRequestEventDerivedFields(t *testing.T) {
 	}
 	blocks := []prompt.ContextBlock{{Source: prompt.ContextSourcePreamble, ByteSize: 100}}
 
-	event := NewAPIRequestEvent("model", messages, tools, nil, blocks, prompt.ModelTokenBudget{}, 0, 0)
-	payload := event.Payload.(APIRequestEvent)
+	event := evt.NewAPIRequestEvent("model", messages, tools, nil, blocks, prompt.ModelTokenBudget{}, 0, 0)
+	payload := event.Payload.(evt.APIRequestEvent)
 
 	if payload.MessageCount != 2 {
 		t.Fatalf("MessageCount = %d, want 2", payload.MessageCount)
@@ -261,8 +262,8 @@ func TestNewAPIRequestEventDerivedFields(t *testing.T) {
 	}
 	// The tool-call-only message must not hash the same as an empty-content
 	// message of the same role would, so tool call identity survives the hash.
-	emptyAssistant := NewAPIRequestEvent("model", []provider.Message{{Role: provider.MessageRoleAssistant}}, nil, nil, nil, prompt.ModelTokenBudget{}, 0, 0)
-	emptyPayload := emptyAssistant.Payload.(APIRequestEvent)
+	emptyAssistant := evt.NewAPIRequestEvent("model", []provider.Message{{Role: provider.MessageRoleAssistant}}, nil, nil, nil, prompt.ModelTokenBudget{}, 0, 0)
+	emptyPayload := emptyAssistant.Payload.(evt.APIRequestEvent)
 	if payload.MessageHashes[1] == emptyPayload.MessageHashes[0] {
 		t.Fatalf("tool-call-only message hashed identically to an empty message")
 	}
@@ -278,7 +279,7 @@ func TestNewAPIRequestEventDerivedFields(t *testing.T) {
 }
 
 func TestNewAPIRequestEventZeroMessagesFieldsNotOmitted(t *testing.T) {
-	event := NewAPIRequestEvent("model", nil, nil, nil, nil, prompt.ModelTokenBudget{}, 0, 0)
+	event := evt.NewAPIRequestEvent("model", nil, nil, nil, nil, prompt.ModelTokenBudget{}, 0, 0)
 	data, err := json.Marshal(event)
 	if err != nil {
 		t.Fatalf("Marshal() error = %v", err)
@@ -292,22 +293,22 @@ func TestNewAPIRequestEventZeroMessagesFieldsNotOmitted(t *testing.T) {
 }
 
 func TestWithAPICallIdentity(t *testing.T) {
-	request := NewAPIRequestEvent("model", nil, nil, nil, nil, prompt.ModelTokenBudget{}, 0, 0)
-	got := WithAPICallIdentity(request, 3, "req-1")
-	payload := got.Payload.(APIRequestEvent)
+	request := evt.NewAPIRequestEvent("model", nil, nil, nil, nil, prompt.ModelTokenBudget{}, 0, 0)
+	got := evt.WithAPICallIdentity(request, 3, "req-1")
+	payload := got.Payload.(evt.APIRequestEvent)
 	if payload.Turn != 3 || payload.RequestID != "req-1" {
 		t.Fatalf("APIRequestEvent Turn/RequestID = %d/%q, want 3/%q", payload.Turn, payload.RequestID, "req-1")
 	}
 
-	response := NewAPIResponseEvent(nil, nil, "stop", nil)
-	got = WithAPICallIdentity(response, 3, "req-1")
-	respPayload := got.Payload.(APIResponseEvent)
+	response := evt.NewAPIResponseEvent(nil, nil, "stop", nil)
+	got = evt.WithAPICallIdentity(response, 3, "req-1")
+	respPayload := got.Payload.(evt.APIResponseEvent)
 	if respPayload.Turn != 3 || respPayload.RequestID != "req-1" {
 		t.Fatalf("APIResponseEvent Turn/RequestID = %d/%q, want 3/%q", respPayload.Turn, respPayload.RequestID, "req-1")
 	}
 
-	other := Event{Type: "test_event", Payload: map[string]any{"x": 1}}
-	if got := WithAPICallIdentity(other, 3, "req-1"); !reflect.DeepEqual(got, other) {
+	other := evt.Event{Type: "test_event", Payload: map[string]any{"x": 1}}
+	if got := evt.WithAPICallIdentity(other, 3, "req-1"); !reflect.DeepEqual(got, other) {
 		t.Fatalf("non-API event changed: %#v", got)
 	}
 }
@@ -327,11 +328,11 @@ func TestAdvisorPendingInvestigationsEventRendersAndBounds(t *testing.T) {
 		labels = append(labels, "explore id"+string(rune('a'+i)))
 	}
 
-	event := NewAdvisorPendingInvestigationsEvent(labels)
-	if event.Type != EventTypeAdvisorPendingInvestigations {
-		t.Fatalf("event type = %q, want %q", event.Type, EventTypeAdvisorPendingInvestigations)
+	event := evt.NewAdvisorPendingInvestigationsEvent(labels)
+	if event.Type != evt.EventTypeAdvisorPendingInvestigations {
+		t.Fatalf("event type = %q, want %q", event.Type, evt.EventTypeAdvisorPendingInvestigations)
 	}
-	payload, ok := event.Payload.(AdvisorPendingInvestigationsEvent)
+	payload, ok := event.Payload.(evt.AdvisorPendingInvestigationsEvent)
 	if !ok {
 		t.Fatalf("payload = %T, want AdvisorPendingInvestigationsEvent", event.Payload)
 	}
@@ -368,7 +369,7 @@ func TestAdvisorPendingInvestigationsEventRendersAndBounds(t *testing.T) {
 func TestAdvisorPendingInvestigationsRenderingSanitizesLabels(t *testing.T) {
 	t.Parallel()
 
-	event := NewAdvisorPendingInvestigationsEvent([]string{
+	event := evt.NewAdvisorPendingInvestigationsEvent([]string{
 		"\x1b[31mexplore\x1b[0m abc123",
 		"review\n\x1b]8;;https://evil.test\x1b\\def456\x1b]8;;\x1b\\",
 		"evaluate\tghi",
@@ -390,12 +391,12 @@ func TestAdvisorPendingInvestigationsRenderingSanitizesLabels(t *testing.T) {
 }
 
 func TestAdvisorEventsRender(t *testing.T) {
-	start := renderEvent(NewAdvisorStartedEvent("advisor-model", 1, 2, "", nil))
+	start := renderEvent(evt.NewAdvisorStartedEvent("advisor-model", 1, 2, "", nil))
 	if got := start.Text; !strings.Contains(got, "advisor started") || !strings.Contains(got, "use=1/2") {
 		t.Fatalf("started text = %q, want advisor lifecycle summary", got)
 	}
 
-	complete := renderEvent(NewAdvisorCompleteEvent(AdvisorCompleteParams{Model: "advisor-model", UseNumber: 1, MaxUses: 2, Note: "check tests first"}))
+	complete := renderEvent(evt.NewAdvisorCompleteEvent(evt.AdvisorCompleteParams{Model: "advisor-model", UseNumber: 1, MaxUses: 2, Note: "check tests first"}))
 	if got := complete.Text; !strings.Contains(got, "advisor complete") || !strings.Contains(got, "note=check tests first") {
 		t.Fatalf("complete text = %q, want advisor note summary", got)
 	}
@@ -403,8 +404,8 @@ func TestAdvisorEventsRender(t *testing.T) {
 		t.Fatalf("complete text = %q, want no cache= field when there is no cache-bearing usage", got)
 	}
 
-	completeWithUsage := NewAdvisorCompleteEvent(AdvisorCompleteParams{Model: "advisor-model", UseNumber: 1, MaxUses: 2, Note: "check tests first", CacheReadTokens: 10, CacheCreateTokens: 20, InputTokens: 30, CacheReportedInputTokens: 60})
-	payload, ok := completeWithUsage.Payload.(AdvisorCompleteEvent)
+	completeWithUsage := evt.NewAdvisorCompleteEvent(evt.AdvisorCompleteParams{Model: "advisor-model", UseNumber: 1, MaxUses: 2, Note: "check tests first", CacheReadTokens: 10, CacheCreateTokens: 20, InputTokens: 30, CacheReportedInputTokens: 60})
+	payload, ok := completeWithUsage.Payload.(evt.AdvisorCompleteEvent)
 	if !ok {
 		t.Fatalf("payload = %T, want AdvisorCompleteEvent", completeWithUsage.Payload)
 	}
@@ -417,7 +418,7 @@ func TestAdvisorEventsRender(t *testing.T) {
 		t.Fatalf("complete-with-usage text = %q, want %q", got, wantCacheField)
 	}
 
-	exhausted := renderEvent(NewAdvisorBudgetExhaustedEvent("advisor-model", 2, 2, "advisor budget exhausted for this session (2/2); proceed on your own judgment", "", nil))
+	exhausted := renderEvent(evt.NewAdvisorBudgetExhaustedEvent("advisor-model", 2, 2, "advisor budget exhausted for this session (2/2); proceed on your own judgment", "", nil))
 	if got := exhausted.Text; !strings.Contains(got, "advisor budget exhausted") || !strings.Contains(got, "use=2/2") {
 		t.Fatalf("exhausted text = %q, want advisor budget summary", got)
 	}
@@ -453,7 +454,7 @@ func TestAdvisorCompleteEventCacheHitRateFollowsPresenceRule(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			rendered := renderEvent(NewAdvisorCompleteEvent(AdvisorCompleteParams{
+			rendered := renderEvent(evt.NewAdvisorCompleteEvent(evt.AdvisorCompleteParams{
 				Model:                    "advisor-model",
 				UseNumber:                1,
 				MaxUses:                  2,
@@ -476,8 +477,8 @@ func TestAdvisorCompleteEventCacheHitRateFollowsPresenceRule(t *testing.T) {
 }
 
 func TestDelegationCompleteEventRendersCacheHitRate(t *testing.T) {
-	noUsage := renderEvent(NewDelegationCompleteEvent(DelegationCompleteParams{
-		DelegationOccurrence: DelegationOccurrence{AgentID: "child-1"},
+	noUsage := renderEvent(evt.NewDelegationCompleteEvent(evt.DelegationCompleteParams{
+		DelegationOccurrence: evt.DelegationOccurrence{AgentID: "child-1"},
 		Status:               "complete",
 		TurnCount:            2,
 		TokenCount:           100,
@@ -487,8 +488,8 @@ func TestDelegationCompleteEventRendersCacheHitRate(t *testing.T) {
 		t.Fatalf("no-usage text = %q, want no cache= field when there is no cache-bearing usage", got)
 	}
 
-	withUsage := renderEvent(NewDelegationCompleteEvent(DelegationCompleteParams{
-		DelegationOccurrence:     DelegationOccurrence{AgentID: "child-2"},
+	withUsage := renderEvent(evt.NewDelegationCompleteEvent(evt.DelegationCompleteParams{
+		DelegationOccurrence:     evt.DelegationOccurrence{AgentID: "child-2"},
 		Status:                   "complete",
 		TurnCount:                4,
 		TokenCount:               8123,
@@ -537,8 +538,8 @@ func TestDelegationCompleteEventCacheHitRateFollowsPresenceRule(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			rendered := renderEvent(NewDelegationCompleteEvent(DelegationCompleteParams{
-				DelegationOccurrence:     DelegationOccurrence{AgentID: "child-3"},
+			rendered := renderEvent(evt.NewDelegationCompleteEvent(evt.DelegationCompleteParams{
+				DelegationOccurrence:     evt.DelegationOccurrence{AgentID: "child-3"},
 				Status:                   "complete",
 				InputTokens:              100 - tc.cacheRead,
 				CacheReadTokens:          tc.cacheRead,
@@ -561,9 +562,9 @@ func TestDelegationCompleteEventCacheHitRateFollowsPresenceRule(t *testing.T) {
 func TestAdvisorStartedEventCarriesQuestionAndFilesInPayloadOnly(t *testing.T) {
 	question := "check the layout"
 	files := []string{"internal/tui/content_render_delegation.go", "internal/tui/delegation_layout.go"}
-	event := NewAdvisorStartedEvent("advisor-model", 1, 2, question, files)
+	event := evt.NewAdvisorStartedEvent("advisor-model", 1, 2, question, files)
 
-	payload, ok := event.Payload.(AdvisorStartedEvent)
+	payload, ok := event.Payload.(evt.AdvisorStartedEvent)
 	if !ok {
 		t.Fatalf("payload type = %T, want AdvisorStartedEvent", event.Payload)
 	}
@@ -587,7 +588,7 @@ func TestAdvisorStartedEventCarriesQuestionAndFilesInPayloadOnly(t *testing.T) {
 }
 
 func TestPhaseEventsRender(t *testing.T) {
-	transition := renderEvent(NewPhaseTransitionEvent(PhaseTransitionEventParams{
+	transition := renderEvent(evt.NewPhaseTransitionEvent(evt.PhaseTransitionEventParams{
 		RunID:     "run-1",
 		From:      "plan",
 		To:        "implement",
@@ -599,7 +600,7 @@ func TestPhaseEventsRender(t *testing.T) {
 		t.Fatalf("transition text = %q, want phase transition summary", got)
 	}
 
-	indicator := renderEvent(NewPhaseIndicatorEvent("run-1", "plan", "running", "phase starting"))
+	indicator := renderEvent(evt.NewPhaseIndicatorEvent("run-1", "plan", "running", "phase starting"))
 	if got := indicator.Text; !strings.Contains(got, "phase plan running") || !strings.Contains(got, "phase starting") {
 		t.Fatalf("indicator text = %q, want phase indicator summary", got)
 	}

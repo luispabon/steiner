@@ -8,7 +8,7 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/tui/theme"
 )
@@ -17,37 +17,37 @@ func TestApplyEventScopedWorktreeDisposal(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
 		name  string
-		event output.Event
+		event evt.Event
 		want  string
 	}{
 		{
 			name:  "unscoped discarded",
-			event: output.WithAgentScope(output.NewDelegationWorktreeDisposalEvent("child-1", true, ""), "child-1"),
+			event: evt.WithAgentScope(evt.NewDelegationWorktreeDisposalEvent("child-1", true, ""), "child-1"),
 			want:  "worktree discarded for child-1",
 		},
 		{
 			name:  "unscoped discard failed",
-			event: output.WithAgentScope(output.NewDelegationWorktreeDisposalEvent("child-1", false, "prune failed"), "child-1"),
+			event: evt.WithAgentScope(evt.NewDelegationWorktreeDisposalEvent("child-1", false, "prune failed"), "child-1"),
 			want:  "worktree discard failed for child-1: prune failed",
 		},
 		{
 			name:  "unscoped nothing to discard",
-			event: output.WithAgentScope(output.NewDelegationWorktreeDisposalEvent("child-1", false, ""), "child-1"),
+			event: evt.WithAgentScope(evt.NewDelegationWorktreeDisposalEvent("child-1", false, ""), "child-1"),
 			want:  "no worktree to discard for child-1",
 		},
 		{
 			name:  "code discarded",
-			event: output.WithAgentTypeScope(output.WithAgentScope(output.NewDelegationWorktreeDisposalEvent("child-2", true, ""), "child-2"), "code"),
+			event: evt.WithAgentTypeScope(evt.WithAgentScope(evt.NewDelegationWorktreeDisposalEvent("child-2", true, ""), "child-2"), "code"),
 			want:  "code worktree discarded for child-2",
 		},
 		{
 			name:  "documentor discarded",
-			event: output.WithAgentTypeScope(output.WithAgentScope(output.NewDelegationWorktreeDisposalEvent("doc-1", true, ""), "doc-1"), "documentor"),
+			event: evt.WithAgentTypeScope(evt.WithAgentScope(evt.NewDelegationWorktreeDisposalEvent("doc-1", true, ""), "doc-1"), "documentor"),
 			want:  "documentor worktree discarded for doc-1",
 		},
 		{
 			name:  "documentor nothing to discard",
-			event: output.WithAgentTypeScope(output.WithAgentScope(output.NewDelegationWorktreeDisposalEvent("doc-1", false, ""), "doc-1"), "documentor"),
+			event: evt.WithAgentTypeScope(evt.WithAgentScope(evt.NewDelegationWorktreeDisposalEvent("doc-1", false, ""), "doc-1"), "documentor"),
 			want:  "no documentor worktree to discard for doc-1",
 		},
 	}
@@ -75,13 +75,13 @@ func TestApplyEventScopedWorktreeDisposal(t *testing.T) {
 func TestApplyEventScopedWorktreeDisposalAfterDelegateFinished(t *testing.T) {
 	t.Parallel()
 	m := newModel(Config{}, nil)
-	_ = m.applyEvent(output.NewDelegationStartedEvent(agentOcc("child-1"), "inspect docs", "", ""))
-	_ = m.applyEvent(output.NewDelegationCompleteEvent(output.DelegationCompleteParams{DelegationOccurrence: agentOcc("child-1"), Status: "complete"}))
+	_ = m.applyEvent(evt.NewDelegationStartedEvent(agentOcc("child-1"), "inspect docs", "", ""))
+	_ = m.applyEvent(evt.NewDelegationCompleteEvent(evt.DelegationCompleteParams{DelegationOccurrence: agentOcc("child-1"), Status: "complete"}))
 	if len(m.content.activeDelegations) != 0 {
 		t.Fatal("active delegation remains after completion")
 	}
 
-	_ = m.applyEvent(output.WithAgentScope(output.NewDelegationWorktreeDisposalEvent("child-1", true, ""), "child-1"))
+	_ = m.applyEvent(evt.WithAgentScope(evt.NewDelegationWorktreeDisposalEvent("child-1", true, ""), "child-1"))
 
 	matches := 0
 	for _, seg := range m.content.segments {
@@ -107,7 +107,7 @@ func TestApplyEventOneshotFinishedClearsState(t *testing.T) {
 	m.status.oneshotPhase = "plan"
 	m.sidebar.oneshotPhase = "plan"
 
-	event := output.NewOneshotFinishedEvent("run-x", nil)
+	event := evt.NewOneshotFinishedEvent("run-x", nil)
 	_ = m.applyEvent(event)
 
 	if m.oneshotRunning {
@@ -134,7 +134,7 @@ func TestOneshotFinishedRestoresOrdinaryModelAfterPhase(t *testing.T) {
 	if m.primaryModel != "phase" {
 		t.Fatalf("phase model = %q, want phase", m.primaryModel)
 	}
-	_ = m.applyEvent(output.NewOneshotFinishedEvent("run-x", nil))
+	_ = m.applyEvent(evt.NewOneshotFinishedEvent("run-x", nil))
 	if m.primaryModel != "ordinary" || m.currentModelAlias != "ordinary" {
 		t.Fatalf("model after oneshot finish = (%q, %q), want ordinary", m.primaryModel, m.currentModelAlias)
 	}
@@ -148,7 +148,7 @@ func TestOneshotKeepsPendingVisionChangeUntilFinished(t *testing.T) {
 		t.Fatal("setup: pendingVisionChangeDuringTurn = false, want latched")
 	}
 
-	m.applyEvent(output.NewRunFinishedEvent(1, "complete", "", "", nil))
+	m.applyEvent(evt.NewRunFinishedEvent(1, "complete", "", "", nil))
 	if !m.pendingVisionChangeDuringTurn {
 		t.Fatal("RunFinishedEvent cleared the image latch during a oneshot run")
 	}
@@ -159,12 +159,12 @@ func TestOneshotKeepsPendingVisionChangeUntilFinished(t *testing.T) {
 		t.Fatalf("ordinaryModelAlias after RunFinishedEvent = %q, want large", got)
 	}
 
-	m.applyEvent(output.NewStopReasonEvent(1, "complete", nil))
+	m.applyEvent(evt.NewStopReasonEvent(1, "complete", nil))
 	if !m.pendingVisionChangeDuringTurn {
 		t.Fatal("StopReasonEvent cleared the image latch during a oneshot run")
 	}
 
-	m.applyEvent(output.NewOneshotFinishedEvent("run-x", nil))
+	m.applyEvent(evt.NewOneshotFinishedEvent("run-x", nil))
 	if m.pendingVisionChangeDuringTurn {
 		t.Fatal("OneshotFinishedEvent did not clear the image latch")
 	}
@@ -234,7 +234,7 @@ func TestApplyEventConfigWarningAppendsWithoutTouchingSandbox(t *testing.T) {
 	m.sidebar.sandboxStatus = "unavailable"
 	m.status.sandboxStatus = "unavailable"
 
-	_ = m.applyEvent(output.NewConfigWarningEvent("project_context.max_tokens is deprecated"))
+	_ = m.applyEvent(evt.NewConfigWarningEvent("project_context.max_tokens is deprecated"))
 
 	if m.sidebar.sandboxStatus != "unavailable" {
 		t.Errorf("sidebar.sandboxStatus = %q, want %q", m.sidebar.sandboxStatus, "unavailable")
@@ -263,7 +263,7 @@ func TestApplyEventSkillTruncatedAppendsWarning(t *testing.T) {
 		},
 	}
 
-	_ = m.applyEvent(output.NewSkillTruncatedEvent("docs", 2048, 1024))
+	_ = m.applyEvent(evt.NewSkillTruncatedEvent("docs", 2048, 1024))
 
 	if len(m.content.segments) != 1 {
 		t.Fatalf("segments count = %d, want 1", len(m.content.segments))
@@ -280,7 +280,7 @@ func TestApplyEventSkillStateAppendsStatus(t *testing.T) {
 	t.Parallel()
 	m := newModel(Config{}, nil)
 
-	_ = m.applyEvent(output.NewSkillStateEvent("docs", output.SkillStateDisabled))
+	_ = m.applyEvent(evt.NewSkillStateEvent("docs", evt.SkillStateDisabled))
 
 	var found bool
 	for _, seg := range m.content.segments {
@@ -319,7 +319,7 @@ func TestApplyEventModeChangedUpdatesStateAndTranscript(t *testing.T) {
 		},
 	}
 
-	event := output.NewModeChangedEvent("plan")
+	event := evt.NewModeChangedEvent("plan")
 	_ = m.applyEvent(event)
 
 	if m.mode != "plan" {
@@ -378,7 +378,7 @@ func TestApplyEventOrchestrationLevelChangedUpdatesStateAndTranscript(t *testing
 			}
 			m.sidebar.orchestrationLevel = tt.initialSidebar
 
-			event := output.NewOrchestrationLevelChangedEvent("low")
+			event := evt.NewOrchestrationLevelChangedEvent("low")
 			_ = m.applyEvent(event)
 
 			if m.orchestrationLevel != config.OrchestrationLevelLow {
@@ -411,9 +411,9 @@ func TestApplyEventContextCompactionFinishedRefreshesBudget(t *testing.T) {
 	m.sidebar.budgetUsed = 9000
 	m.sidebar.contextBudget = 10000
 
-	event := output.Event{
-		Type: output.EventTypeContextDiagnostics,
-		Payload: output.ContextCompactionEvent{
+	event := evt.Event{
+		Type: evt.EventTypeContextDiagnostics,
+		Payload: evt.ContextCompactionEvent{
 			Severity:        "done",
 			PromptTokens:    1200,
 			RawPromptTokens: 1800,
@@ -444,7 +444,7 @@ func TestApplyEventContextBudgetSynchronizesFooterAndPreservesItForByteDiagnosti
 	}, nil)
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
 
-	_ = m.applyEvent(output.NewContextTokenBudgetEvent("conversation", 1, 120, 240, 4096, 3, 70, 32, 180, "ok", false))
+	_ = m.applyEvent(evt.NewContextTokenBudgetEvent("conversation", 1, 120, 240, 4096, 3, 70, 32, 180, "ok", false))
 	if m.sidebar.promptUsed != 240 || m.sidebar.budgetUsed != 180 || m.sidebar.contextBudget != 4096 {
 		t.Fatalf("sidebar occupancy = %d/%d/%d, want 240/180/4096", m.sidebar.promptUsed, m.sidebar.budgetUsed, m.sidebar.contextBudget)
 	}
@@ -452,12 +452,12 @@ func TestApplyEventContextBudgetSynchronizesFooterAndPreservesItForByteDiagnosti
 		t.Fatalf("status occupancy = %d/%d, want 240/4096", m.status.promptUsed, m.status.contextBudget)
 	}
 
-	_ = m.applyEvent(output.NewContextTokenBudgetEvent("conversation", 1, 110, 260, 4096, 3, 70, 32, 180, "ok", false))
+	_ = m.applyEvent(evt.NewContextTokenBudgetEvent("conversation", 1, 110, 260, 4096, 3, 70, 32, 180, "ok", false))
 	if m.sidebar.promptUsed != 260 || m.status.promptUsed != 260 {
 		t.Fatalf("occupancy after calibrated decline = %d/%d, want 260/260", m.sidebar.promptUsed, m.status.promptUsed)
 	}
 
-	_ = m.applyEvent(output.NewContextBudgetEvent("project_context", 2, 2000, 2000, true))
+	_ = m.applyEvent(evt.NewContextBudgetEvent("project_context", 2, 2000, 2000, true))
 	if m.sidebar.promptUsed != 260 || m.sidebar.budgetUsed != 180 || m.sidebar.contextBudget != 4096 {
 		t.Fatalf("sidebar occupancy after byte diagnostic = %d/%d/%d, want 260/180/4096", m.sidebar.promptUsed, m.sidebar.budgetUsed, m.sidebar.contextBudget)
 	}
@@ -474,7 +474,7 @@ func TestApplyEventMCPStatusRefreshesSnapshotAndWarnsOnce(t *testing.T) {
 	m := newModel(Config{MCPEnabled: true}, nil)
 
 	// Async connect: startup snapshot shows every server connecting.
-	connecting := output.NewMCPStatusEvent(true, map[string]output.MCPServerState{
+	connecting := evt.NewMCPStatusEvent(true, map[string]evt.MCPServerState{
 		"srv-a": {State: "connecting", Transport: "stdio"},
 		"srv-b": {State: "connecting", Transport: "stdio"},
 	}, nil)
@@ -484,8 +484,8 @@ func TestApplyEventMCPStatusRefreshesSnapshotAndWarnsOnce(t *testing.T) {
 	}
 
 	// srv-a connects, srv-b fails: one warning line, sorted snapshot.
-	failed := output.NewMCPStatusEvent(true, map[string]output.MCPServerState{
-		"srv-a": {State: "connected", Transport: "stdio", Tools: []output.MCPAdvertisedTool{{Name: "echo", Outcome: "registered"}}},
+	failed := evt.NewMCPStatusEvent(true, map[string]evt.MCPServerState{
+		"srv-a": {State: "connected", Transport: "stdio", Tools: []evt.MCPAdvertisedTool{{Name: "echo", Outcome: "registered"}}},
 		"srv-b": {State: "failed", Transport: "stdio", Error: "boom"},
 	}, nil)
 	_ = m.applyEvent(failed)
@@ -510,9 +510,9 @@ func TestApplyEventMCPStatusRefreshesSnapshotAndWarnsOnce(t *testing.T) {
 
 	// srv-b recovers to connected: the warned flag clears, so a later failure
 	// (post-reconnect) warns again.
-	recovered := output.NewMCPStatusEvent(true, map[string]output.MCPServerState{
-		"srv-a": {State: "connected", Transport: "stdio", Tools: []output.MCPAdvertisedTool{{Name: "echo", Outcome: "registered"}}},
-		"srv-b": {State: "connected", Transport: "stdio", Tools: []output.MCPAdvertisedTool{{Name: "echo", Outcome: "registered"}}},
+	recovered := evt.NewMCPStatusEvent(true, map[string]evt.MCPServerState{
+		"srv-a": {State: "connected", Transport: "stdio", Tools: []evt.MCPAdvertisedTool{{Name: "echo", Outcome: "registered"}}},
+		"srv-b": {State: "connected", Transport: "stdio", Tools: []evt.MCPAdvertisedTool{{Name: "echo", Outcome: "registered"}}},
 	}, nil)
 	_ = m.applyEvent(recovered)
 	if m.sidebar.mcpConnected != 2 || m.sidebar.mcpFailed {
@@ -530,7 +530,7 @@ func TestApplyEventMCPStatusRefreshesOrigins(t *testing.T) {
 	t.Parallel()
 	m := newModel(Config{}, nil)
 
-	event := output.NewMCPStatusEvent(false, nil, map[string]output.MCPToolOrigin{
+	event := evt.NewMCPStatusEvent(false, nil, map[string]evt.MCPToolOrigin{
 		"mcp__srv_a__echo": {Server: "srv-a", Tool: "echo"},
 	})
 	_ = m.applyEvent(event)
@@ -560,7 +560,7 @@ func TestApplyEventMCPStatusPreservesOriginsOnEmptySnapshot(t *testing.T) {
 	m.content.mcpToolOrigins = m.mcpToolOrigins
 
 	// Pre-arm states-only snapshot has no origins.
-	event := output.NewMCPStatusEvent(true, map[string]output.MCPServerState{
+	event := evt.NewMCPStatusEvent(true, map[string]evt.MCPServerState{
 		"srv-a": {State: "connecting"},
 	}, nil)
 	_ = m.applyEvent(event)
@@ -613,7 +613,7 @@ func TestAdvisorFlagResetOnInterruptedRunCompletion(t *testing.T) {
 	m.content.showThinking = true
 
 	// Advisor starts (interrupt not pending yet).
-	_ = m.applyEvent(output.NewAdvisorStartedEvent("advisor-model", 1, 1, "", nil))
+	_ = m.applyEvent(evt.NewAdvisorStartedEvent("advisor-model", 1, 1, "", nil))
 	if m.content.activeAdvisorSegment == 0 {
 		t.Fatal("activeAdvisorSegment = 0 after AdvisorStarted, want > 0")
 	}
@@ -624,7 +624,7 @@ func TestAdvisorFlagResetOnInterruptedRunCompletion(t *testing.T) {
 	// AdvisorComplete arrives while interruptPending is true.
 	// Before the fix, this would be suppressed.
 	// After the fix, it should NOT be suppressed and should reset the flag.
-	_ = m.applyEvent(output.NewAdvisorCompleteEvent(output.AdvisorCompleteParams{Model: "advisor-model", UseNumber: 1, MaxUses: 1, Note: "some note"}))
+	_ = m.applyEvent(evt.NewAdvisorCompleteEvent(evt.AdvisorCompleteParams{Model: "advisor-model", UseNumber: 1, MaxUses: 1, Note: "some note"}))
 
 	// AdvisorComplete should have cleared the flag via appendAdvisorEvent → handleAdvisorComplete.
 	if m.content.activeAdvisorSegment != 0 {
@@ -633,14 +633,14 @@ func TestAdvisorFlagResetOnInterruptedRunCompletion(t *testing.T) {
 
 	// Simulate the run finishing: emit RunFinishedEvent which calls resetTopLevelTerminalState.
 	// This is extra protection — even if the flag were somehow stale, resetTopLevelTerminalState would clear it.
-	_ = m.applyEvent(output.NewRunFinishedEvent(0, "complete", "done", "", nil))
+	_ = m.applyEvent(evt.NewRunFinishedEvent(0, "complete", "done", "", nil))
 	if m.content.activeAdvisorSegment != 0 {
 		t.Fatalf("activeAdvisorSegment = %d after RunFinishedEvent, want 0 (reset on run finish)", m.content.activeAdvisorSegment)
 	}
 
 	// Now emit a primary-model thinking chunk and verify it does NOT land in
 	// the advisor box (which should have been closed).
-	_ = m.applyEvent(output.NewThinkingChunkEventWithSource(0, "primary thinking", output.ChunkSourceAssistant))
+	_ = m.applyEvent(evt.NewThinkingChunkEventWithSource(0, "primary thinking", evt.ChunkSourceAssistant))
 
 	// The advisor box (if it exists) should have no new entries.
 	for i := 0; i < len(m.content.segments); i++ {
@@ -669,7 +669,7 @@ func TestAdvisorPendingInvestigationsSurvivesInterrupt(t *testing.T) {
 	m := newModel(Config{}, nil)
 	m.interruptPending = true
 
-	event := output.NewAdvisorPendingInvestigationsEvent([]string{"explore abc123"})
+	event := evt.NewAdvisorPendingInvestigationsEvent([]string{"explore abc123"})
 	if m.shouldSuppressInterruptedRunEvent(event) {
 		t.Fatal("pending-investigations event suppressed while an interrupt is pending")
 	}
@@ -687,10 +687,10 @@ func TestApplyEventModelWaitingStateOmitsModelDetail(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
 		name  string
-		event output.Event
+		event evt.Event
 	}{
-		{name: "model call started", event: output.NewModelCallStartedEvent(1, "gpt-test", 2)},
-		{name: "api request", event: output.NewAPIRequestEvent("gpt-test", nil, nil, nil, nil, prompt.ModelTokenBudget{}, 0, 0)},
+		{name: "model call started", event: evt.NewModelCallStartedEvent(1, "gpt-test", 2)},
+		{name: "api request", event: evt.NewAPIRequestEvent("gpt-test", nil, nil, nil, nil, prompt.ModelTokenBudget{}, 0, 0)},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -718,7 +718,7 @@ func TestApplyEventSteerReceivedAppendsAttachedImages(t *testing.T) {
 		m.sidebar.workingDir = "/home/user/project"
 		m.sidebar.homeDir = "/home/user"
 
-		_ = m.applyEvent(output.NewSteerReceivedEvent("describe this", []output.ImageBlock{{
+		_ = m.applyEvent(evt.NewSteerReceivedEvent("describe this", []evt.ImageBlock{{
 			ID:        "img-1",
 			FilePath:  "/home/user/project/shot.png",
 			MediaType: "image/png",
@@ -748,7 +748,7 @@ func TestApplyEventSteerReceivedAppendsAttachedImages(t *testing.T) {
 		t.Parallel()
 		m := newModel(Config{}, nil)
 
-		_ = m.applyEvent(output.NewSteerReceivedEvent("plain steer", nil))
+		_ = m.applyEvent(evt.NewSteerReceivedEvent("plain steer", nil))
 
 		var userText string
 		var attached int

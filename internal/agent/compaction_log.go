@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/provider"
 )
 
@@ -87,7 +87,7 @@ func (l *CompactionLogger) LogResponse(resp provider.ChatResponse) error {
 
 // LogSizes writes one line with the token sizes of a compaction stage. It holds
 // counts only, never prompt or summary text.
-func (l *CompactionLogger) LogSizes(stage output.ContextCompactionStage) error {
+func (l *CompactionLogger) LogSizes(stage evt.ContextCompactionStage) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
@@ -152,7 +152,7 @@ func logCompactionSegmentDecision(path string, decision *segmentDecision) {
 
 // logCompactionStageSizes appends the sizes of an applied stage to the compaction
 // log at path. An empty path logs nothing.
-func logCompactionStageSizes(path string, stage output.ContextCompactionStage) {
+func logCompactionStageSizes(path string, stage evt.ContextCompactionStage) {
 	withCompactionLogger(path, "sizes", func(logger *CompactionLogger) error {
 		return logger.LogSizes(stage)
 	})

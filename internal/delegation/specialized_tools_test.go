@@ -19,7 +19,7 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/tool"
 )
@@ -52,7 +52,7 @@ func (m *mockRunner) Run(ctx context.Context, req agent.RunRequest) (agent.RunSt
 
 type noopEventSink struct{}
 
-func (noopEventSink) Emit(output.Event) {}
+func (noopEventSink) Emit(evt.Event) {}
 
 type stubProvider struct {
 	name string
@@ -284,25 +284,25 @@ Deliverable
 
 type recordingEventSink struct {
 	mu     sync.Mutex
-	events []output.Event
+	events []evt.Event
 }
 
-func (s *recordingEventSink) Emit(event output.Event) {
+func (s *recordingEventSink) Emit(event evt.Event) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.events = append(s.events, event)
 }
 
-func (s *recordingEventSink) Events() []output.Event {
+func (s *recordingEventSink) Events() []evt.Event {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return append([]output.Event(nil), s.events...)
+	return append([]evt.Event(nil), s.events...)
 }
 
-func waitingEvents(events []output.Event) []output.Event {
-	var waiting []output.Event
+func waitingEvents(events []evt.Event) []evt.Event {
+	var waiting []evt.Event
 	for _, event := range events {
-		if event.Type == output.EventTypeDelegationCacheWaiting {
+		if event.Type == evt.EventTypeDelegationCacheWaiting {
 			waiting = append(waiting, event)
 		}
 	}
@@ -321,7 +321,7 @@ func TestSpecializedHandler_DispatchGateLeaderWrapsEvents(t *testing.T) {
 			if _, ok := req.Events.(*dispatchReleaseSink); !ok {
 				t.Errorf("req.Events=%T, want *dispatchReleaseSink", req.Events)
 			}
-			req.Events.Emit(output.NewAPIResponseEvent(nil, nil, "stop", nil))
+			req.Events.Emit(evt.NewAPIResponseEvent(nil, nil, "stop", nil))
 		}
 		return agent.RunState{}, nil
 	}})
@@ -347,7 +347,7 @@ func TestSpecializedHandler_DispatchGateLeaderWrapsEvents(t *testing.T) {
 	if len(started) != 1 {
 		t.Fatalf("started events = %d, want 1", len(started))
 	}
-	payload, ok := started[0].Payload.(output.DelegationStartedEvent)
+	payload, ok := started[0].Payload.(evt.DelegationStartedEvent)
 	if !ok {
 		t.Fatalf("started payload = %T, want DelegationStartedEvent", started[0].Payload)
 	}
@@ -359,10 +359,10 @@ func TestSpecializedHandler_DispatchGateLeaderWrapsEvents(t *testing.T) {
 	}
 }
 
-func startedEvents(events []output.Event) []output.Event {
-	var started []output.Event
+func startedEvents(events []evt.Event) []evt.Event {
+	var started []evt.Event
 	for _, event := range events {
-		if event.Type == output.EventTypeDelegationStarted {
+		if event.Type == evt.EventTypeDelegationStarted {
 			started = append(started, event)
 		}
 	}
@@ -377,8 +377,8 @@ func TestSpecializedHandler_CancelledBeforeDispatchCleansToolCallTrace(t *testin
 	traces := sup.traceStore()
 
 	var traceWriter *toolCallTraceWriter
-	events := output.SinkFunc(func(event output.Event) {
-		if event.Type != output.EventTypeDelegationStarted {
+	events := evt.SinkFunc(func(event evt.Event) {
+		if event.Type != evt.EventTypeDelegationStarted {
 			return
 		}
 		traces.mu.Lock()
@@ -446,8 +446,8 @@ func TestSpecializedHandler_DeferredGateReleaseUnblocksFollower(t *testing.T) {
 		return agent.RunState{}, nil
 	}})
 	deps.CacheKeyStore = store
-	deps.Events = output.SinkFunc(func(event output.Event) {
-		if event.Type == output.EventTypeDelegationCacheWaiting {
+	deps.Events = evt.SinkFunc(func(event evt.Event) {
+		if event.Type == evt.EventTypeDelegationCacheWaiting {
 			waitingOnce.Do(func() { close(followerWaiting) })
 		}
 	})
@@ -512,7 +512,7 @@ func TestSpecializedHandler_DispatchGateFollowerWaits(t *testing.T) {
 		t.Fatalf("mint cache key: %v", err)
 	}
 	_, release, _ := store.beginDispatch(key)
-	defer release(output.DelegationCacheReleaseLeaderExited)
+	defer release(evt.DelegationCacheReleaseLeaderExited)
 
 	events := &recordingEventSink{}
 	runCalled := make(chan struct{}, 2)
@@ -538,7 +538,7 @@ func TestSpecializedHandler_DispatchGateFollowerWaits(t *testing.T) {
 
 	deadline := time.NewTimer(time.Second)
 	defer deadline.Stop()
-	var waiting []output.Event
+	var waiting []evt.Event
 	for len(waiting) == 0 {
 		select {
 		case <-deadline.C:
@@ -550,7 +550,7 @@ func TestSpecializedHandler_DispatchGateFollowerWaits(t *testing.T) {
 	if len(waiting) != 1 {
 		t.Fatalf("got %d waiting events, want one", len(waiting))
 	}
-	payload, ok := waiting[0].Payload.(output.DelegationCacheWaitingEvent)
+	payload, ok := waiting[0].Payload.(evt.DelegationCacheWaitingEvent)
 	if !ok {
 		t.Fatalf("waiting payload=%T, want output.DelegationCacheWaitingEvent", waiting[0].Payload)
 	}
@@ -569,7 +569,7 @@ func TestSpecializedHandler_DispatchGateFollowerWaits(t *testing.T) {
 	default:
 	}
 
-	release(output.DelegationCacheReleaseLeaderExited)
+	release(evt.DelegationCacheReleaseLeaderExited)
 	select {
 	case err := <-done:
 		if err != nil {
@@ -588,9 +588,9 @@ type dispatchGateEventSink struct {
 	waitingOrder *atomic.Int32
 }
 
-func (s *dispatchGateEventSink) Emit(event output.Event) {
+func (s *dispatchGateEventSink) Emit(event evt.Event) {
 	s.recordingEventSink.Emit(event)
-	if event.Type == output.EventTypeDelegationCacheWaiting {
+	if event.Type == evt.EventTypeDelegationCacheWaiting {
 		if s.order != nil && s.waitingOrder != nil {
 			s.waitingOrder.Store(s.order.Add(1))
 		}
@@ -730,7 +730,7 @@ func TestSpecializedHandler_RegisterFailureCleansCodeWorktree(t *testing.T) {
 		t.Fatalf("worktrees after register failure = %#v, want none", worktrees)
 	}
 	eventList := events.Events()
-	if len(eventList) != 1 || eventList[0].Type != output.EventTypeDelegationAccepted {
+	if len(eventList) != 1 || eventList[0].Type != evt.EventTypeDelegationAccepted {
 		t.Fatalf("events after register failure = %+v, want one accepted event", eventList)
 	}
 }
@@ -2567,8 +2567,8 @@ func TestSpecializedHandler_CodeCancelledBeforeDispatchRetainsPath(t *testing.T)
 
 	controller := NewActiveController()
 
-	events := output.SinkFunc(func(event output.Event) {
-		if event.Type != output.EventTypeDelegationStarted {
+	events := evt.SinkFunc(func(event evt.Event) {
+		if event.Type != evt.EventTypeDelegationStarted {
 			return
 		}
 		controller.CancelAgent(agentID)
@@ -2842,10 +2842,10 @@ func TestSpecializedHandler_ParentCallIDFromContext(t *testing.T) {
 	if len(sink.events) == 0 {
 		t.Fatal("handler emitted no events")
 	}
-	var started output.DelegationStartedEvent
+	var started evt.DelegationStartedEvent
 	found := false
 	for _, event := range sink.events {
-		if candidate, ok := event.Payload.(output.DelegationStartedEvent); ok {
+		if candidate, ok := event.Payload.(evt.DelegationStartedEvent); ok {
 			started = candidate
 			found = true
 			break
@@ -2882,10 +2882,10 @@ func TestVisionHandler_ParentCallIDFromContext(t *testing.T) {
 	if len(sink.events) == 0 {
 		t.Fatal("handler emitted no events")
 	}
-	var started output.DelegationStartedEvent
+	var started evt.DelegationStartedEvent
 	found := false
 	for _, event := range sink.events {
-		if candidate, ok := event.Payload.(output.DelegationStartedEvent); ok {
+		if candidate, ok := event.Payload.(evt.DelegationStartedEvent); ok {
 			started = candidate
 			found = true
 			break
@@ -2967,11 +2967,11 @@ func TestDefaultSpecializedSupervisorPublishesAcceptedBeforeLifecycle(t *testing
 	var lifecycle []string
 	for _, event := range events.Events() {
 		switch event.Type {
-		case output.EventTypeDelegationAccepted, output.EventTypeDelegationStarted, output.EventTypeDelegationComplete:
+		case evt.EventTypeDelegationAccepted, evt.EventTypeDelegationStarted, evt.EventTypeDelegationComplete:
 			lifecycle = append(lifecycle, event.Type)
 		}
 	}
-	want := []string{output.EventTypeDelegationAccepted, output.EventTypeDelegationStarted, output.EventTypeDelegationComplete}
+	want := []string{evt.EventTypeDelegationAccepted, evt.EventTypeDelegationStarted, evt.EventTypeDelegationComplete}
 	if !slices.Equal(lifecycle, want) {
 		t.Fatalf("lifecycle events = %v, want %v", lifecycle, want)
 	}

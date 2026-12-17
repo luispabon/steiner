@@ -13,7 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/luispabon/steiner/internal/config"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/sandbox"
 	"github.com/luispabon/steiner/internal/tool"
 )
@@ -334,7 +334,7 @@ func TestRunInteractiveModeStartupSteps(t *testing.T) {
 			registry: tool.NewRegistry(),
 			workDir:  t.TempDir(),
 			homeDir:  t.TempDir(),
-			events:   output.NoopSink{},
+			events:   evt.NoopSink{},
 		}, nil
 	}
 	runTeaProgram = func(*tea.Program) (tea.Model, error) {

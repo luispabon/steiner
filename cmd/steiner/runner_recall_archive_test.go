@@ -6,8 +6,8 @@ import (
 	"testing"
 
 	"github.com/luispabon/steiner/internal/agent"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/interactive"
-	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/session"
 	"github.com/luispabon/steiner/internal/tool"
@@ -77,7 +77,7 @@ func TestWireInteractiveRunnerRecallArchiveFollowsSessionID(t *testing.T) {
 		registry:     tool.NewRegistry(),
 		workDir:      t.TempDir(),
 		homeDir:      t.TempDir(),
-		events:       output.NoopSink{},
+		events:       evt.NoopSink{},
 		sessionStore: store,
 	}
 	sess, err := buildInteractiveSession(rt)
@@ -134,7 +134,7 @@ func assertRecallArchiveNamesSession(t *testing.T, archive agent.RecallArchive, 
 // recall archive nil when the runtime has no session store, instead of wrapping
 // a nil store in a non-nil interface.
 func TestWireInteractiveRunnerWithoutSessionStoreLeavesRecallArchiveNil(t *testing.T) {
-	rt := cliRuntime{events: output.NoopSink{}, workDir: t.TempDir(), homeDir: t.TempDir()}
+	rt := cliRuntime{events: evt.NoopSink{}, workDir: t.TempDir(), homeDir: t.TempDir()}
 	sess, err := buildInteractiveSession(rt)
 	if err != nil {
 		t.Fatalf("buildInteractiveSession() error = %v", err)

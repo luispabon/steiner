@@ -7,8 +7,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/interactive"
-	"github.com/luispabon/steiner/internal/output"
 )
 
 // approvalHeadController reports a fixed approval head request ID. The embedded
@@ -41,7 +41,7 @@ func TestUpdateRoutesPhaseIndicatorEvent(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			m := newModel(Config{}, nil)
-			m = updateModel(t, m, runtimeEventMsg{Event: output.NewPhaseIndicatorEvent("run-1", "build", tc.state, "")})
+			m = updateModel(t, m, runtimeEventMsg{Event: evt.NewPhaseIndicatorEvent("run-1", "build", tc.state, "")})
 			if m.status.mode != tc.wantMode {
 				t.Errorf("status mode = %q, want %q", m.status.mode, tc.wantMode)
 			}
@@ -68,7 +68,7 @@ func TestUpdateRoutesSandboxStatusEvent(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			m := newModel(Config{}, nil)
-			m = updateModel(t, m, runtimeEventMsg{Event: output.NewSandboxStatusEvent("active", tc.message)})
+			m = updateModel(t, m, runtimeEventMsg{Event: evt.NewSandboxStatusEvent("active", tc.message)})
 			if m.sidebar.sandboxStatus != "active" || m.status.sandboxStatus != "active" {
 				t.Errorf("sandbox status sidebar=%q status=%q, want active", m.sidebar.sandboxStatus, m.status.sandboxStatus)
 			}
@@ -86,19 +86,19 @@ func TestUpdateRoutesWorkflowHandoffEvents(t *testing.T) {
 		name     string
 		decision string
 	}{
-		{name: "accepted closes modal", decision: output.EventTypeWorkflowHandoffAccepted},
-		{name: "declined closes modal", decision: output.EventTypeWorkflowHandoffDeclined},
+		{name: "accepted closes modal", decision: evt.EventTypeWorkflowHandoffAccepted},
+		{name: "declined closes modal", decision: evt.EventTypeWorkflowHandoffDeclined},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			m := newModel(Config{}, nil)
-			requested := output.Event{Type: output.EventTypeWorkflowHandoffRequested, Payload: output.WorkflowHandoffEvent{Next: "build", Target: "build"}}
+			requested := evt.Event{Type: evt.EventTypeWorkflowHandoffRequested, Payload: evt.WorkflowHandoffEvent{Next: "build", Target: "build"}}
 			m = updateModel(t, m, runtimeEventMsg{Event: requested})
 			if !m.workflowHandoff.open {
 				t.Fatal("requested handoff did not open modal")
 			}
-			decided := output.Event{Type: tc.decision, Payload: output.WorkflowHandoffEvent{Next: "build", Decision: "accepted"}}
+			decided := evt.Event{Type: tc.decision, Payload: evt.WorkflowHandoffEvent{Next: "build", Decision: "accepted"}}
 			m = updateModel(t, m, runtimeEventMsg{Event: decided})
 			if m.workflowHandoff.open {
 				t.Error("decided handoff left modal open")
@@ -133,7 +133,7 @@ func TestUpdateApprovalRequestedRespectsHeadIdentity(t *testing.T) {
 			} else {
 				m.controller = &testController{}
 			}
-			requested := output.Event{Type: output.EventTypeApprovalRequested, Payload: output.ApprovalEvent{CallID: tc.callID, RequestID: tc.callID, Tool: "bash"}}
+			requested := evt.Event{Type: evt.EventTypeApprovalRequested, Payload: evt.ApprovalEvent{CallID: tc.callID, RequestID: tc.callID, Tool: "bash"}}
 			m = updateModel(t, m, runtimeEventMsg{Event: requested})
 			if m.approval.active != tc.wantActive {
 				t.Errorf("approval active = %t, want %t", m.approval.active, tc.wantActive)
@@ -156,7 +156,7 @@ func TestUpdateCachedApprovalRequestLeavesComposerAndTrayAlone(t *testing.T) {
 	m.input.SetValue("draft instruction")
 	m.input.Focus()
 
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewApprovalRequestedEvent(output.ApprovalEventParams{Turn: 1, Tool: "write", CallID: "call-cached", RequestID: "call-cached", Mode: "session grant", Preview: `{"path":"x"}`, Kind: "path"})})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewApprovalRequestedEvent(evt.ApprovalEventParams{Turn: 1, Tool: "write", CallID: "call-cached", RequestID: "call-cached", Mode: "session grant", Preview: `{"path":"x"}`, Kind: "path"})})
 
 	if m.approval.active {
 		t.Fatal("cached grant activated the approval tray")
@@ -196,7 +196,7 @@ func TestUpdateApprovalRequestNotifiesOnlyForCoordinatorHead(t *testing.T) {
 			m := newModel(Config{WorkingDir: "/home/user/myproject", Notifier: fn}, nil)
 			m.controller = approvalHeadController{head: tc.head}
 
-			m = updateModel(t, m, runtimeEventMsg{Event: output.NewApprovalRequestedEvent(output.ApprovalEventParams{Turn: 1, Tool: "bash", CallID: tc.callID, RequestID: tc.callID, Mode: "prompt", Preview: "{}", Kind: "path"})})
+			m = updateModel(t, m, runtimeEventMsg{Event: evt.NewApprovalRequestedEvent(evt.ApprovalEventParams{Turn: 1, Tool: "bash", CallID: tc.callID, RequestID: tc.callID, Mode: "prompt", Preview: "{}", Kind: "path"})})
 
 			if tc.wantNotify {
 				if !m.approval.active {
@@ -226,12 +226,12 @@ func TestUpdateApprovalPromotionDoesNotNotify(t *testing.T) {
 	fn := &fakeNotifier{avail: true, notified: make(chan struct{}, 1)}
 	m := newModel(Config{WorkingDir: "/home/user/myproject", Controller: ctrl, Notifier: fn}, nil)
 
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewToolCallStartedEvent(1, "write", "call-B", nil)})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewToolCallStartedEvent(1, "read", "call-A", nil)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewToolCallStartedEvent(1, "write", "call-B", nil)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewToolCallStartedEvent(1, "read", "call-A", nil)})
 	bID, bCh := coord.Begin("write", "", "path", "")
 	aID, aCh := coord.Begin("read", "", "path", "")
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewApprovalRequestedEvent(output.ApprovalEventParams{Turn: 1, Tool: "read", CallID: "call-A", RequestID: aID, Mode: "prompt", Preview: "{}", Kind: "path"})})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewApprovalRequestedEvent(output.ApprovalEventParams{Turn: 1, Tool: "write", CallID: "call-B", RequestID: bID, Mode: "prompt", Preview: "{}", Kind: "path"})})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewApprovalRequestedEvent(evt.ApprovalEventParams{Turn: 1, Tool: "read", CallID: "call-A", RequestID: aID, Mode: "prompt", Preview: "{}", Kind: "path"})})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewApprovalRequestedEvent(evt.ApprovalEventParams{Turn: 1, Tool: "write", CallID: "call-B", RequestID: bID, Mode: "prompt", Preview: "{}", Kind: "path"})})
 	if !m.approval.active {
 		t.Fatal("approval.active = false for coordinator head call-B request")
 	}
@@ -255,7 +255,7 @@ func TestUpdateApprovalPromotionDoesNotNotify(t *testing.T) {
 	fn.reset()
 	coord.Submit(interactive.SubmitApproval{Identity: bID, Tool: "write", Mode: "prompt", Decision: "allow_once"})
 	coord.Finish(bCh)
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewApprovalAcceptedEvent(output.ApprovalEventParams{Turn: 1, Tool: "write", CallID: "call-B", RequestID: bID, Mode: "prompt", Preview: "{}", Message: "ok", Kind: "path"})})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewApprovalAcceptedEvent(evt.ApprovalEventParams{Turn: 1, Tool: "write", CallID: "call-B", RequestID: bID, Mode: "prompt", Preview: "{}", Message: "ok", Kind: "path"})})
 	if !m.approval.active {
 		t.Fatal("approval.active = false after call-B promotion, want call-A")
 	}
@@ -307,7 +307,7 @@ func TestUpdateUnrelatedApprovalDecisionPreservesTrayAndSelection(t *testing.T) 
 	m := newModel(Config{}, nil)
 	m.controller = approvalHeadController{head: "call-A"}
 
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewApprovalRequestedEvent(output.ApprovalEventParams{Turn: 1, Tool: "write", CallID: "call-A", RequestID: "call-A", Mode: "prompt", Preview: `{"path":"a"}`, Kind: "path"})})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewApprovalRequestedEvent(evt.ApprovalEventParams{Turn: 1, Tool: "write", CallID: "call-A", RequestID: "call-A", Mode: "prompt", Preview: `{"path":"a"}`, Kind: "path"})})
 	if !m.approval.active {
 		t.Fatal("approval.active = false for coordinator head call-A request")
 	}
@@ -316,7 +316,7 @@ func TestUpdateUnrelatedApprovalDecisionPreservesTrayAndSelection(t *testing.T) 
 		t.Fatalf("selectedAction = %d, want %d", got, want)
 	}
 
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewApprovalAcceptedEvent(output.ApprovalEventParams{Turn: 1, Tool: "read", CallID: "call-cached", RequestID: "call-cached", Mode: "always allowed", Preview: "{}", Message: "always allowed", Kind: "path"})})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewApprovalAcceptedEvent(evt.ApprovalEventParams{Turn: 1, Tool: "read", CallID: "call-cached", RequestID: "call-cached", Mode: "always allowed", Preview: "{}", Message: "always allowed", Kind: "path"})})
 	if !m.approval.active {
 		t.Fatal("unrelated decision cleared the active tray")
 	}
@@ -330,7 +330,7 @@ func TestUpdateUnrelatedApprovalDecisionPreservesTrayAndSelection(t *testing.T) 
 		t.Errorf("status mode = %q, want %q", got, want)
 	}
 
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewApprovalAcceptedEvent(output.ApprovalEventParams{Turn: 1, Tool: "write", CallID: "call-A", RequestID: "call-A", Mode: "prompt", Preview: `{"path":"a"}`, Message: "ok", Kind: "path"})})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewApprovalAcceptedEvent(evt.ApprovalEventParams{Turn: 1, Tool: "write", CallID: "call-A", RequestID: "call-A", Mode: "prompt", Preview: `{"path":"a"}`, Message: "ok", Kind: "path"})})
 	if m.approval.active {
 		t.Fatal("approval.active = true after the active call-A decision")
 	}

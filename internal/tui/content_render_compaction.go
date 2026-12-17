@@ -7,7 +7,7 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/luispabon/steiner/internal/agent"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/session"
 	"github.com/luispabon/steiner/internal/usagestats"
 )
@@ -262,7 +262,7 @@ func compactionModelLabel(cd *compactionBannerData) string {
 	if label == "" {
 		label = cd.compactionModel
 	}
-	if cd.fallbackStatus != output.CompactionFallbackSkipped {
+	if cd.fallbackStatus != evt.CompactionFallbackSkipped {
 		return label
 	}
 	if label == "" {
@@ -319,9 +319,9 @@ func compactionModelDetail(cd *compactionBannerData) string {
 func compactionFallbackDetail(cd *compactionBannerData) string {
 	var parts []string
 	switch cd.fallbackStatus {
-	case output.CompactionFallbackUsed:
+	case evt.CompactionFallbackUsed:
 		parts = append(parts, "used")
-	case output.CompactionFallbackSkipped:
+	case evt.CompactionFallbackSkipped:
 		parts = append(parts, "skipped")
 	default:
 		return ""
@@ -389,9 +389,9 @@ func compactionSummaryDetail(cd *compactionBannerData) string {
 		parts = append(parts, fmt.Sprintf("budget %d tokens", cd.summaryTokenBudget))
 	}
 	switch cd.requestBlock {
-	case output.RequestBlockNew, output.RequestBlockCarried:
+	case evt.RequestBlockNew, evt.RequestBlockCarried:
 		parts = append(parts, fmt.Sprintf("latest request kept verbatim (%s)", cd.requestBlock))
-	case output.RequestBlockDropped:
+	case evt.RequestBlockDropped:
 		parts = append(parts, "latest request dropped to fit")
 	}
 	if cd.truncated {

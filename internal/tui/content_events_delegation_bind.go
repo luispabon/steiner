@@ -4,7 +4,7 @@ import (
 	"strings"
 
 	"github.com/luispabon/steiner/internal/delegation"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 // appendDelegationSegment appends dd's card, joining it to an adjacent unnamed
@@ -44,7 +44,7 @@ func delegateCallDetails(tool string, args map[string]any) (label, prompt string
 	return label, delegation.DelegateArgText(args), nil
 }
 
-func (b *contentBuffer) bindParentDelegateCall(loc delegationLocator, payload output.ToolCallStartedEvent) {
+func (b *contentBuffer) bindParentDelegateCall(loc delegationLocator, payload evt.ToolCallStartedEvent) {
 	if loc.dd == nil {
 		return
 	}
@@ -66,7 +66,7 @@ func (b *contentBuffer) bindParentDelegateCall(loc delegationLocator, payload ou
 	b.markDelegationDirty(loc.seg)
 }
 
-func (b *contentBuffer) handleFollowUpToolCallStarted(payload output.ToolCallStartedEvent) {
+func (b *contentBuffer) handleFollowUpToolCallStarted(payload evt.ToolCallStartedEvent) {
 	childAgentID := extractFollowUpAgentID(payload.Arguments)
 	var baselineTurns, baselineToolCalls int
 	if childAgentID != "" {
@@ -128,7 +128,7 @@ func (b *contentBuffer) newFollowUpCard(callID string, args map[string]any, queu
 	return dd
 }
 
-func (b *contentBuffer) handleParentDelegateToolCallStarted(payload output.ToolCallStartedEvent) {
+func (b *contentBuffer) handleParentDelegateToolCallStarted(payload evt.ToolCallStartedEvent) {
 	if loc, found := b.takeQueuedDelegation(payload.CallID); found {
 		loc.dd.queuedForSlot = false
 		loc.dd.status = "active"
@@ -162,8 +162,8 @@ func (b *contentBuffer) handleParentDelegateToolCallStarted(payload output.ToolC
 	b.openDelegation(delegationLocator{seg: idx, dd: dd})
 }
 
-func (b *contentBuffer) handleDelegationCacheWaiting(event output.Event) {
-	payload, ok := event.Payload.(output.DelegationCacheWaitingEvent)
+func (b *contentBuffer) handleDelegationCacheWaiting(event evt.Event) {
+	payload, ok := event.Payload.(evt.DelegationCacheWaitingEvent)
 	if !ok {
 		return
 	}
@@ -183,8 +183,8 @@ func (b *contentBuffer) handleDelegationCacheWaiting(event output.Event) {
 // handleDelegationCacheReleased clears a follower's cache-warm-up state once it
 // stops waiting, whether the leader, the timeout, or cancellation ended the
 // wait. The event adds no transcript line: the card state is the whole effect.
-func (b *contentBuffer) handleDelegationCacheReleased(event output.Event) {
-	payload, ok := event.Payload.(output.DelegationCacheReleasedEvent)
+func (b *contentBuffer) handleDelegationCacheReleased(event evt.Event) {
+	payload, ok := event.Payload.(evt.DelegationCacheReleasedEvent)
 	if !ok {
 		return
 	}
@@ -199,9 +199,9 @@ func (b *contentBuffer) handleDelegationCacheReleased(event output.Event) {
 // appendToolCallQueuedEvent records a delegation call announced as waiting for a
 // parallelism slot. The box is created here so it is visible before the call is
 // dispatched, then activated by the matching ToolCallStartedEvent.
-func (b *contentBuffer) appendToolCallQueuedEvent(event output.Event) {
+func (b *contentBuffer) appendToolCallQueuedEvent(event evt.Event) {
 	b.finishStreaming()
-	payload, ok := event.Payload.(output.ToolCallQueuedEvent)
+	payload, ok := event.Payload.(evt.ToolCallQueuedEvent)
 	if !ok || !isDelegateOrSpecialized(payload.Tool) || payload.CallID == "" {
 		// Without a call ID the box could not be bound or cleaned up later, so
 		// leave it to the normal ToolCallStarted path instead of risking stale
@@ -263,8 +263,8 @@ func (b *contentBuffer) takeQueuedDelegation(callID string) (delegationLocator, 
 	return loc, true
 }
 
-func (b *contentBuffer) handleDelegationStarted(event output.Event) {
-	payload, ok := event.Payload.(output.DelegationStartedEvent)
+func (b *contentBuffer) handleDelegationStarted(event evt.Event) {
+	payload, ok := event.Payload.(evt.DelegationStartedEvent)
 	if !ok {
 		b.appendStyled(formatDelegationEvent(event), segmentPlain)
 		return
@@ -274,8 +274,8 @@ func (b *contentBuffer) handleDelegationStarted(event output.Event) {
 
 // handleDelegationQueued binds a queued sub-agent to a delegation segment
 // through the same path as a started one; DelegationStarted later activates it.
-func (b *contentBuffer) handleDelegationQueued(event output.Event) {
-	payload, ok := event.Payload.(output.DelegationQueuedEvent)
+func (b *contentBuffer) handleDelegationQueued(event evt.Event) {
+	payload, ok := event.Payload.(evt.DelegationQueuedEvent)
 	if !ok {
 		b.appendStyled(formatDelegationEvent(event), segmentPlain)
 		return
@@ -285,7 +285,7 @@ func (b *contentBuffer) handleDelegationQueued(event output.Event) {
 
 // agentRunsOtherCall reports whether the agent's active card belongs to a
 // different parent call than occ.
-func (b *contentBuffer) agentRunsOtherCall(occ output.DelegationOccurrence) bool {
+func (b *contentBuffer) agentRunsOtherCall(occ evt.DelegationOccurrence) bool {
 	loc, active := b.activeDelegations[occ.AgentID]
 	return active && loc.dd != nil && loc.dd.status == "active" && loc.dd.parentCallID != "" && loc.dd.parentCallID != occ.CallID
 }
@@ -301,7 +301,7 @@ func (b *contentBuffer) occurrenceCancelled(key occurrenceKey) bool {
 // creating the card when the parent tool call has not arrived yet. Every
 // emitter stamps a full occurrence, so an event without a call ID is dropped.
 // An occurrence finalised by cancellation is never rebound.
-func (b *contentBuffer) bindDelegation(occ output.DelegationOccurrence, agentType, taskPreview, modelAlias string, queued bool) {
+func (b *contentBuffer) bindDelegation(occ evt.DelegationOccurrence, agentType, taskPreview, modelAlias string, queued bool) {
 	if occ.CallID == "" {
 		return
 	}

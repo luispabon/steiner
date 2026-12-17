@@ -9,8 +9,8 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/delegation"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/oneshot"
-	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/provider"
 )
 
@@ -54,7 +54,7 @@ func TestOneshotPhaseDeliversAcceptedAndQueuedToParamsEvents(t *testing.T) {
 			delegationSessionStore:     delegation.NewSessionStore(),
 			delegationActiveController: controller,
 			delegationSupervisor:       sup,
-			registry:                   runtimeRegistryWithSinkAndMode(cfg, workDir, output.NoopSink{}, true, nil, nil, nil, nil, withPendingSubAgents(sup)),
+			registry:                   runtimeRegistryWithSinkAndMode(cfg, workDir, evt.NoopSink{}, true, nil, nil, nil, nil, withPendingSubAgents(sup)),
 		}, nil
 	}
 
@@ -83,8 +83,8 @@ func TestOneshotPhaseDeliversAcceptedAndQueuedToParamsEvents(t *testing.T) {
 	}()
 
 	recvStarted(t, prov, "one")
-	paramsEvents.waitFor(t, func(e output.Event) bool {
-		q, ok := e.Payload.(output.DelegationQueuedEvent)
+	paramsEvents.waitFor(t, func(e evt.Event) bool {
+		q, ok := e.Payload.(evt.DelegationQueuedEvent)
 		return ok && q.CallID == "call-two"
 	})
 	prov.release("one")
@@ -103,7 +103,7 @@ func TestOneshotPhaseDeliversAcceptedAndQueuedToParamsEvents(t *testing.T) {
 	for _, callID := range []string{"call-one", "call-two"} {
 		accepted := 0
 		for _, e := range got {
-			if a, ok := e.Payload.(output.DelegationAcceptedEvent); ok && a.CallID == callID {
+			if a, ok := e.Payload.(evt.DelegationAcceptedEvent); ok && a.CallID == callID {
 				accepted++
 			}
 		}

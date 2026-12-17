@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 )
@@ -36,7 +36,7 @@ func condenseDraftResponse(content string) provider.ChatResponse {
 func condenseNotes(rec *eventRecorder) []string {
 	var notes []string
 	for _, ev := range rec.snapshot() {
-		payload, ok := output.AsContextCompactionEvent(ev.Payload)
+		payload, ok := evt.AsContextCompactionEvent(ev.Payload)
 		if !ok {
 			continue
 		}
@@ -180,7 +180,7 @@ func TestCondenseTruncatedSummaryEscapesDraftTags(t *testing.T) {
 	summary := RunRequest{
 		Provider:    prov,
 		ModelBudget: prompt.ModelTokenBudget{ContextSize: 100000, MaxCompletionTokens: 128, SummaryMaxTokens: 64},
-		Events:      output.NoopSink{},
+		Events:      evt.NoopSink{},
 	}
 	if _, err := summarizeCompactionCalls(context.Background(), summary, 1, condensePlan(), false); err != nil {
 		t.Fatalf("summarizeCompactionCalls() error = %v, want nil", err)

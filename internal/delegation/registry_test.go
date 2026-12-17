@@ -12,7 +12,7 @@ import (
 	"github.com/luispabon/steiner/internal/advisor"
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/tool"
@@ -88,7 +88,7 @@ func TestBuildDelegateRegistryChildFactoryKeepsParentSessionSeparateFromCacheKey
 		BaseRegistry: tool.NewRegistry(),
 		SubAgentCfg:  config.SubAgentConfig{Enabled: true, MaxFollowUps: 1},
 		Provider:     childProvider,
-		Events:       output.NoopSink{},
+		Events:       evt.NoopSink{},
 		WorkDir:      t.TempDir(),
 		HomeDir:      t.TempDir(),
 		SessionID:    parentSessionID,
@@ -156,7 +156,7 @@ func TestBuildDelegateRegistryResolvesSubAgentModelFromLiveEffectiveAssignments(
 		BaseRegistry: tool.NewRegistry(),
 		SubAgentCfg:  config.SubAgentConfig{Enabled: true, MaxFollowUps: 1},
 		Provider:     childProvider,
-		Events:       output.NoopSink{},
+		Events:       evt.NoopSink{},
 		WorkDir:      t.TempDir(),
 		HomeDir:      t.TempDir(),
 		ResolvedModel: provider.ResolvedModel{
@@ -216,7 +216,7 @@ func TestBuildDelegateRegistryDisablesChildLSPGuidanceWithoutServers(t *testing.
 			deps := DelegateDeps{
 				BaseRegistry: tool.NewRegistry(),
 				SubAgentCfg:  config.SubAgentConfig{Enabled: true, MaxFollowUps: 1},
-				Provider:     fake, Events: output.NoopSink{}, WorkDir: t.TempDir(), HomeDir: t.TempDir(),
+				Provider:     fake, Events: evt.NoopSink{}, WorkDir: t.TempDir(), HomeDir: t.TempDir(),
 				ResolvedModel: provider.ResolvedModel{EffectiveLimits: provider.EffectiveLimits{ContextWindow: 32768, MaxOutputTokens: 1024}},
 				MaxTokens:     1024, Config: config.Config{LSP: config.LSPConfig{Enabled: true, Servers: servers}},
 				Sandbox: tool.Unsandboxed{}, SessionStore: sessions,
@@ -262,7 +262,7 @@ func TestBuildDelegateRegistryParentAdvisorUsesScopedTransportSession(t *testing
 		AdvisorCfg:      config.AdvisorConfig{Enabled: true, MaxUsesPerRun: 1},
 		Provider:        prov,
 		ProviderFactory: func(provider.ResolvedModel, string) (provider.Provider, error) { return prov, nil },
-		Events:          output.NoopSink{}, WorkDir: "/tmp/work", SessionID: parentSessionID,
+		Events:          evt.NoopSink{}, WorkDir: "/tmp/work", SessionID: parentSessionID,
 		ResolvedModel: provider.ResolvedModel{ProviderAlias: "testprov", EffectiveProviderType: config.ProviderTypeOpenAICompat},
 		Config:        cfg, ResolveModel: resolveModelFunc(cfg),
 	})
@@ -288,7 +288,7 @@ func TestBuildAdvisorToolsChildRuntimeScopesTransportAndEvents(t *testing.T) {
 		{Message: provider.Message{Content: "ok"}, FinishReason: "stop"},
 	}}
 	cfg := advisorTestConfig()
-	var events []output.Event
+	var events []evt.Event
 	deps := DelegateDeps{
 		BaseRegistry: tool.NewRegistry(),
 		AdvisorCfg: config.AdvisorConfig{
@@ -300,7 +300,7 @@ func TestBuildAdvisorToolsChildRuntimeScopesTransportAndEvents(t *testing.T) {
 		ProviderFactory:    func(provider.ResolvedModel, string) (provider.Provider, error) { return prov, nil },
 		WorkDir:            "/tmp/work",
 		SessionID:          parentSessionID,
-		Events:             output.SinkFunc(func(event output.Event) { events = append(events, event) }),
+		Events:             evt.SinkFunc(func(event evt.Event) { events = append(events, event) }),
 		Config:             cfg,
 		ResolveModel:       resolveModelFunc(cfg),
 		AdvisorBudgetStore: NewAdvisorBudgetStore(),
@@ -333,9 +333,9 @@ func TestBuildAdvisorToolsChildRuntimeScopesTransportAndEvents(t *testing.T) {
 	if got := prov.requests[0].ParentTransportSession; got != parentSessionID {
 		t.Errorf("child advisor ParentTransportSession = %q, want %q", got, parentSessionID)
 	}
-	var started output.Event
+	var started evt.Event
 	for _, event := range events {
-		if event.Type == output.EventTypeAdvisorStarted {
+		if event.Type == evt.EventTypeAdvisorStarted {
 			started = event
 			break
 		}
@@ -380,7 +380,7 @@ func TestBuildAdvisorToolsChildAdvisorTransportSessionSharedByChildren(t *testin
 				},
 				Provider:           prov,
 				ProviderFactory:    func(provider.ResolvedModel, string) (provider.Provider, error) { return prov, nil },
-				Events:             output.NoopSink{},
+				Events:             evt.NoopSink{},
 				WorkDir:            "/tmp/work",
 				SessionID:          tc.sessionID,
 				Config:             cfg,
@@ -479,7 +479,7 @@ func TestBuildDelegateRegistryAdvisorCacheKeyStableAcrossCalls(t *testing.T) {
 		SubAgentCfg:  config.SubAgentConfig{Enabled: false, MaxFollowUps: 100},
 		AdvisorCfg:   config.AdvisorConfig{Enabled: true, MaxUsesPerRun: 5},
 		Provider:     prov,
-		Events:       output.NoopSink{},
+		Events:       evt.NoopSink{},
 		WorkDir:      "/tmp/work",
 		ResolvedModel: provider.ResolvedModel{
 			ProviderAlias:         "testprov",
@@ -533,7 +533,7 @@ func TestBuildDelegateRegistryAdvisorFallsBackToProfileDefault(t *testing.T) {
 		SubAgentCfg:  config.SubAgentConfig{Enabled: false, MaxFollowUps: 100},
 		AdvisorCfg:   config.AdvisorConfig{Enabled: true, MaxUsesPerRun: 1},
 		Provider:     &fakeProvider{},
-		Events:       output.NoopSink{},
+		Events:       evt.NoopSink{},
 		WorkDir:      "/tmp/work",
 		ResolvedModel: provider.ResolvedModel{
 			ProviderAlias:         "testprov",
@@ -573,7 +573,7 @@ func TestBuildDelegateRegistryAdvisorNamedProfileFallsBackToProfileDefault(t *te
 		SubAgentCfg:  config.SubAgentConfig{Enabled: false, MaxFollowUps: 100},
 		AdvisorCfg:   config.AdvisorConfig{Enabled: true, MaxUsesPerRun: 1},
 		Provider:     &fakeProvider{},
-		Events:       output.NoopSink{},
+		Events:       evt.NoopSink{},
 		WorkDir:      "/tmp/work",
 		ResolvedModel: provider.ResolvedModel{
 			ProviderAlias:         "testprov",
@@ -605,7 +605,7 @@ func TestBuildDelegateRegistryAdvisorProfileDefaultResolverError(t *testing.T) {
 		SubAgentCfg:  config.SubAgentConfig{Enabled: false, MaxFollowUps: 100},
 		AdvisorCfg:   config.AdvisorConfig{Enabled: true, MaxUsesPerRun: 1},
 		Provider:     &fakeProvider{},
-		Events:       output.NoopSink{},
+		Events:       evt.NoopSink{},
 		WorkDir:      "/tmp/work",
 		MaxTokens:    256,
 		Config:       cfg,
@@ -642,7 +642,7 @@ func TestBuildDelegateRegistryVisionRegistrationMatchesAvailability(t *testing.T
 				BaseRegistry: tool.NewRegistry(),
 				SubAgentCfg:  config.SubAgentConfig{Enabled: tt.enabled, MaxFollowUps: 100},
 				Provider:     &fakeProvider{},
-				Events:       output.NoopSink{},
+				Events:       evt.NoopSink{},
 				WorkDir:      "/tmp/work",
 				MaxTokens:    256,
 				Config:       cfg,
@@ -685,7 +685,7 @@ func TestBuildDelegateRegistryAdvisorBudgetPersistsAcrossCallsViaAdvisorState(t 
 		SubAgentCfg:  config.SubAgentConfig{Enabled: false, MaxFollowUps: 100},
 		AdvisorCfg:   config.AdvisorConfig{Enabled: true, MaxUsesPerRun: 1},
 		Provider:     prov,
-		Events:       output.NoopSink{},
+		Events:       evt.NoopSink{},
 		WorkDir:      "/tmp/work",
 		ResolvedModel: provider.ResolvedModel{
 			ProviderAlias:         "testprov",
@@ -744,7 +744,7 @@ func TestBuildDelegateRegistryAdvisorCacheKeyFallsBackWhenStoreNil(t *testing.T)
 		SubAgentCfg:  config.SubAgentConfig{Enabled: false, MaxFollowUps: 100},
 		AdvisorCfg:   config.AdvisorConfig{Enabled: true, MaxUsesPerRun: 5},
 		Provider:     prov,
-		Events:       output.NoopSink{},
+		Events:       evt.NoopSink{},
 		WorkDir:      "/tmp/work",
 		ResolvedModel: provider.ResolvedModel{
 			ProviderAlias:         "testprov",
@@ -860,7 +860,7 @@ func TestBuildDelegateRegistryAppliesAdvisorTimeout(t *testing.T) {
 				SubAgentCfg:     config.SubAgentConfig{Enabled: false},
 				AdvisorCfg:      tt.advisorCfg,
 				Provider:        &fakeProvider{},
-				Events:          output.NoopSink{},
+				Events:          evt.NoopSink{},
 				WorkDir:         "/tmp/work",
 				ResolvedModel:   parentResolved,
 				MaxTokens:       256,
@@ -916,7 +916,7 @@ func TestBuildDelegateRegistryRegistersAdvisorSchemaWithQuestionAndFiles(t *test
 		SubAgentCfg:  config.SubAgentConfig{Enabled: false, MaxFollowUps: 100},
 		AdvisorCfg:   config.AdvisorConfig{Enabled: true, MaxUsesPerRun: 1},
 		Provider:     &fakeProvider{},
-		Events:       output.NoopSink{},
+		Events:       evt.NoopSink{},
 		WorkDir:      "/tmp/work",
 		ResolvedModel: provider.ResolvedModel{
 			ProviderAlias:         "testprov",
@@ -953,7 +953,7 @@ func TestBuildDelegateRegistryAdvisorNotRegisteredWhenDisabled(t *testing.T) {
 		SubAgentCfg:  config.SubAgentConfig{Enabled: false, MaxFollowUps: 100},
 		AdvisorCfg:   config.AdvisorConfig{Enabled: false},
 		Provider:     &fakeProvider{},
-		Events:       output.NoopSink{},
+		Events:       evt.NoopSink{},
 		WorkDir:      "/tmp/work",
 		ResolvedModel: provider.ResolvedModel{
 			ProviderAlias:         "testprov",
@@ -983,7 +983,7 @@ func TestBuildDelegateRegistryAdvisorUsesConfigMaxUsesPerRun(t *testing.T) {
 		SubAgentCfg:  config.SubAgentConfig{Enabled: false, MaxFollowUps: 100},
 		AdvisorCfg:   config.AdvisorConfig{Enabled: true, MaxUsesPerRun: 2},
 		Provider:     prov,
-		Events:       output.NoopSink{},
+		Events:       evt.NoopSink{},
 		WorkDir:      "/tmp/work",
 		ResolvedModel: provider.ResolvedModel{
 			ProviderAlias:         "testprov",
@@ -1043,7 +1043,7 @@ func TestBuildChildRunCarriesSessionDate(t *testing.T) {
 		HomeDir:        "/home/user",
 		SessionDate:    sessionDate,
 		SubAgentCfg:    config.SubAgentConfig{Enabled: true},
-		Events:         output.NoopSink{},
+		Events:         evt.NoopSink{},
 		Runner:         agent.NewRunner(),
 		ResolvedModel:  provider.ResolvedModel{BackendModelID: "test-model"},
 		MaxTokens:      &maxTokens,
@@ -1088,7 +1088,7 @@ func advisorGuardDeps(t *testing.T, prov provider.Provider) DelegateDeps {
 		SubAgentCfg:  config.SubAgentConfig{Enabled: false, MaxFollowUps: 1},
 		AdvisorCfg:   config.AdvisorConfig{Enabled: true, MaxUsesPerRun: 3},
 		Provider:     prov,
-		Events:       output.NoopSink{},
+		Events:       evt.NoopSink{},
 		WorkDir:      t.TempDir(),
 		ResolvedModel: provider.ResolvedModel{
 			ProviderAlias:         "testprov",

@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/luispabon/steiner/internal/agent"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 )
@@ -50,8 +50,8 @@ func TestManualCompactionEmptySummaryReportsOnce(t *testing.T) {
 		NextGenerationID: 2,
 	}
 	prov := &emptyReplyCompactionProvider{}
-	var events []output.Event
-	sink := output.SinkFunc(func(event output.Event) { events = append(events, event) })
+	var events []evt.Event
+	sink := evt.SinkFunc(func(event evt.Event) { events = append(events, event) })
 	runner := agentCompactRunner{req: agent.RunRequest{
 		Provider:      prov,
 		ResolvedModel: provider.ResolvedModel{ProviderAlias: "test", BackendModelID: "test-model"},
@@ -74,17 +74,17 @@ func TestManualCompactionEmptySummaryReportsOnce(t *testing.T) {
 
 	var stopReasons, skipped, duplicateNotes int
 	for _, ev := range events {
-		if stop, ok := ev.Payload.(output.StopReasonEvent); ok && strings.HasPrefix(stop.Reason, "Compaction error: ") && strings.Contains(stop.Reason, "compaction summary is empty") {
+		if stop, ok := ev.Payload.(evt.StopReasonEvent); ok && strings.HasPrefix(stop.Reason, "Compaction error: ") && strings.Contains(stop.Reason, "compaction summary is empty") {
 			stopReasons++
 		}
-		payload, ok := output.AsContextCompactionEvent(ev.Payload)
+		payload, ok := evt.AsContextCompactionEvent(ev.Payload)
 		if !ok {
 			continue
 		}
 		if payload.Severity == "skipped" {
 			skipped++
 		}
-		for _, note := range output.ContextDiagnosticNotes(ev.Payload) {
+		for _, note := range evt.ContextDiagnosticNotes(ev.Payload) {
 			if note == "compaction skipped: no stage applied" {
 				duplicateNotes++
 			}

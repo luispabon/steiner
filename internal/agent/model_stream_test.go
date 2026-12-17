@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/provider"
 )
 
@@ -41,11 +41,11 @@ func TestConsumeModelStreamDrainsAfterProcessingError(t *testing.T) {
 		err      error
 	}
 	results := make(chan streamResult, 1)
-	var events []output.Event
+	var events []evt.Event
 	go func() {
-		response, err := consumeModelStream(ctx, output.SinkFunc(func(event output.Event) {
+		response, err := consumeModelStream(ctx, evt.SinkFunc(func(event evt.Event) {
 			events = append(events, event)
-		}), 1, chunks, output.ChunkSourceAssistant, nil)
+		}), 1, chunks, evt.ChunkSourceAssistant, nil)
 		results <- streamResult{response: response, err: err}
 	}()
 
@@ -71,7 +71,7 @@ func TestConsumeModelStreamDrainsAfterProcessingError(t *testing.T) {
 	}
 	var streamed strings.Builder
 	for _, event := range events {
-		payload, ok := event.Payload.(output.AssistantChunkEvent)
+		payload, ok := event.Payload.(evt.AssistantChunkEvent)
 		if !ok {
 			continue
 		}
@@ -123,7 +123,7 @@ func TestConsumeModelStreamProcessingErrorWithoutRetirementSignalReturnsImmediat
 
 			results := make(chan error, 1)
 			go func() {
-				_, err := consumeModelStream(tt.ctx(), output.NoopSink{}, 1, chunks, output.ChunkSourceAssistant, nil)
+				_, err := consumeModelStream(tt.ctx(), evt.NoopSink{}, 1, chunks, evt.ChunkSourceAssistant, nil)
 				results <- err
 			}()
 
@@ -183,7 +183,7 @@ func TestConsumeModelStreamMissingFinalChunkError(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := consumeModelStream(tt.ctx(), output.NoopSink{}, 1, partialStream(), output.ChunkSourceAssistant, nil)
+			_, err := consumeModelStream(tt.ctx(), evt.NoopSink{}, 1, partialStream(), evt.ChunkSourceAssistant, nil)
 			if tt.want != nil {
 				if !errors.Is(err, tt.want) {
 					t.Fatalf("consumeModelStream() error = %v, want %v", err, tt.want)
@@ -208,11 +208,11 @@ func TestConsumeModelStreamFinalChunkReconcilesStreamedContent(t *testing.T) {
 	close(chunks)
 
 	var emitted strings.Builder
-	response, err := consumeModelStream(context.Background(), output.SinkFunc(func(event output.Event) {
-		if chunk, ok := event.Payload.(output.AssistantChunkEvent); ok {
+	response, err := consumeModelStream(context.Background(), evt.SinkFunc(func(event evt.Event) {
+		if chunk, ok := event.Payload.(evt.AssistantChunkEvent); ok {
 			emitted.WriteString(chunk.Content)
 		}
-	}), 1, chunks, output.ChunkSourceAssistant, nil)
+	}), 1, chunks, evt.ChunkSourceAssistant, nil)
 	if err != nil {
 		t.Fatalf("consumeModelStream() error = %v", err)
 	}
@@ -267,11 +267,11 @@ func TestConsumeModelStreamDeltaAfterFinalChunkContinuesReconciledContent(t *tes
 			close(chunks)
 
 			var emitted []string
-			response, err := consumeModelStream(context.Background(), output.SinkFunc(func(event output.Event) {
-				if chunk, ok := event.Payload.(output.AssistantChunkEvent); ok {
+			response, err := consumeModelStream(context.Background(), evt.SinkFunc(func(event evt.Event) {
+				if chunk, ok := event.Payload.(evt.AssistantChunkEvent); ok {
 					emitted = append(emitted, chunk.Content)
 				}
-			}), 1, chunks, output.ChunkSourceAssistant, nil)
+			}), 1, chunks, evt.ChunkSourceAssistant, nil)
 			if err != nil {
 				t.Fatalf("consumeModelStream() error = %v", err)
 			}
@@ -362,7 +362,7 @@ func TestConsumeModelStreamReturnsStreamedTextOnError(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			response, err := consumeModelStream(tt.ctx(), output.NoopSink{}, 1, tt.chunks, output.ChunkSourceAssistant, nil)
+			response, err := consumeModelStream(tt.ctx(), evt.NoopSink{}, 1, tt.chunks, evt.ChunkSourceAssistant, nil)
 			if tt.wantText != "" {
 				if err == nil || err.Error() != tt.wantText {
 					t.Fatalf("consumeModelStream() error = %v, want %q", err, tt.wantText)
@@ -390,12 +390,12 @@ func TestConsumeModelStreamReturnsStreamedTextOnError(t *testing.T) {
 // chunk reports its error before any streaming event: it emits no thinking
 // event and leaves the first-chunk timestamp unset.
 func TestConsumeModelChunkErrorChunkEmitsNoThinkingOrTimestamp(t *testing.T) {
-	var events []output.Event
+	var events []evt.Event
 	var acc provider.StreamAccumulator
 	var firstChunkTime time.Time
-	err := consumeModelChunk(output.SinkFunc(func(event output.Event) {
+	err := consumeModelChunk(evt.SinkFunc(func(event evt.Event) {
 		events = append(events, event)
-	}), 1, output.ChunkSourceAssistant, provider.ChatChunk{Thinking: "reasoning", Error: "boom"}, &acc, &firstChunkTime)
+	}), 1, evt.ChunkSourceAssistant, provider.ChatChunk{Thinking: "reasoning", Error: "boom"}, &acc, &firstChunkTime)
 	if err == nil || err.Error() != "boom" {
 		t.Fatalf("consumeModelChunk() error = %v, want %q", err, "boom")
 	}
@@ -417,14 +417,14 @@ func TestConsumeModelChunkKeepsThinkingBeforeContent(t *testing.T) {
 		Thinking: "plan",
 		Delta:    provider.Message{Role: provider.MessageRoleAssistant, Content: "hello"},
 	}
-	if err := consumeModelChunk(output.SinkFunc(func(event output.Event) {
+	if err := consumeModelChunk(evt.SinkFunc(func(event evt.Event) {
 		switch event.Payload.(type) {
-		case output.ThinkingChunkEvent:
+		case evt.ThinkingChunkEvent:
 			order = append(order, "thinking")
-		case output.AssistantChunkEvent:
+		case evt.AssistantChunkEvent:
 			order = append(order, "content")
 		}
-	}), 1, output.ChunkSourceAssistant, chunk, &acc, &firstChunkTime); err != nil {
+	}), 1, evt.ChunkSourceAssistant, chunk, &acc, &firstChunkTime); err != nil {
 		t.Fatalf("consumeModelChunk() error = %v", err)
 	}
 	if got, want := strings.Join(order, ","), "thinking,content"; got != want {

@@ -17,10 +17,10 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/interactive"
 	"github.com/luispabon/steiner/internal/notify"
 	"github.com/luispabon/steiner/internal/oneshot"
-	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/session"
@@ -412,10 +412,10 @@ func TestModelAppliesRuntimeEvents(t *testing.T) {
 		ModelContexts: map[string]int{"gpt-test": 4096},
 	}, nil)
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 10})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewRunStartedEvent("interactive", "gpt-test", "", 4, 256)})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewAssistantChunkEventWithSource(1, "hello", output.ChunkSourceAssistant)})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewAssistantChunkEventWithSource(1, " world", output.ChunkSourceAssistant)})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewContextTokenBudgetEvent("conversation", 1, 100, 100, 4096, 2, 70, 32, 164, "ok", false)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewRunStartedEvent("interactive", "gpt-test", "", 4, 256)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewAssistantChunkEventWithSource(1, "hello", evt.ChunkSourceAssistant)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewAssistantChunkEventWithSource(1, " world", evt.ChunkSourceAssistant)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewContextTokenBudgetEvent("conversation", 1, 100, 100, 4096, 2, 70, 32, 164, "ok", false)})
 
 	if got := stripANSI(m.content.String(m.viewport.Width())); !strings.Contains(got, "hello world") {
 		t.Fatalf("content = %q, want assistant stream", got)
@@ -468,7 +468,7 @@ func TestModelRoutesShortContextReportToTranscript(t *testing.T) {
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
 
 	// Short single-line context report should go to the transcript, not the overlay.
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewOverlayReportEvent("Context Report", "context usage: 10%")})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewOverlayReportEvent("Context Report", "context usage: 10%")})
 
 	if m.contextOverlay.IsOpen() {
 		t.Fatal("contextOverlay.IsOpen() = true, want overlay closed for short context report")
@@ -485,7 +485,7 @@ func TestModelIgnoresByteBudgetForSidebarContextFill(t *testing.T) {
 		ModelContexts: map[string]int{"gemma4": 65536},
 	}, nil)
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 10})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewContextBudgetEvent("project_context", 1, 2000, 2000, true)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewContextBudgetEvent("project_context", 1, 2000, 2000, true)})
 
 	if got := m.sidebar.contextBudget; got != 65536 {
 		t.Fatalf("sidebar.contextBudget = %d, want 65536", got)
@@ -507,7 +507,7 @@ func TestModelIgnoresScopedContextDiagnosticsForSidebarAndStatus(t *testing.T) {
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 10})
 
 	// Main agent context diagnostics set the baseline.
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewContextTokenBudgetEvent("conversation", 1, 100, 100, 4096, 2, 70, 32, 164, "ok", false)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewContextTokenBudgetEvent("conversation", 1, 100, 100, 4096, 2, 70, 32, 164, "ok", false)})
 	if got := m.status.context; got != "ctx 100/4096" {
 		t.Fatalf("status.context = %q, want ctx 100/4096", got)
 	}
@@ -519,7 +519,7 @@ func TestModelIgnoresScopedContextDiagnosticsForSidebarAndStatus(t *testing.T) {
 	}
 
 	// Sub-agent scoped context diagnostics must not overwrite main agent values.
-	scoped := output.WithAgentScope(output.NewContextTokenBudgetEvent("conversation", 1, 2000, 2000, 8192, 50, 70, 32, 2100, "ok", false), "child-1")
+	scoped := evt.WithAgentScope(evt.NewContextTokenBudgetEvent("conversation", 1, 2000, 2000, 8192, 50, 70, 32, 2100, "ok", false), "child-1")
 	m = updateModel(t, m, runtimeEventMsg{Event: scoped})
 	if got := m.status.context; got != "ctx 100/4096" {
 		t.Fatalf("status.context = %q, want ctx 100/4096 after scoped event", got)
@@ -532,7 +532,7 @@ func TestModelIgnoresScopedContextDiagnosticsForSidebarAndStatus(t *testing.T) {
 	}
 
 	// Main agent resumes and updates context fill normally.
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewContextTokenBudgetEvent("conversation", 2, 150, 150, 4096, 5, 70, 32, 180, "ok", false)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewContextTokenBudgetEvent("conversation", 2, 150, 150, 4096, 5, 70, 32, 180, "ok", false)})
 	if got := m.status.context; got != "ctx 150/4096" {
 		t.Fatalf("status.context = %q, want ctx 150/4096 after resume", got)
 	}
@@ -858,8 +858,8 @@ func TestModelCtrlXTogglesDelegationWhileConversationActive(t *testing.T) {
 	m := newModel(Config{}, nil)
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 10})
 
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewRunStartedEvent("interactive", "gpt-test", "", 4, 256)})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewDelegationCompleteEvent(output.DelegationCompleteParams{
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewRunStartedEvent("interactive", "gpt-test", "", 4, 256)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewDelegationCompleteEvent(evt.DelegationCompleteParams{
 		DelegationOccurrence: agentOcc("child-1"),
 		Status:               "complete",
 		TurnCount:            1,
@@ -891,8 +891,8 @@ func TestModelMouseClickTogglesDelegation(t *testing.T) {
 	t.Parallel()
 	m := newModel(Config{}, nil)
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 30})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewDelegationStartedEvent(agentOcc("child-1"), "task preview", "", "")})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.WithAgentScope(output.NewAssistantChunkEventWithSource(1, "transcript body", output.ChunkSourceAssistant), "child-1")})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewDelegationStartedEvent(agentOcc("child-1"), "task preview", "", "")})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.WithAgentScope(evt.NewAssistantChunkEventWithSource(1, "transcript body", evt.ChunkSourceAssistant), "child-1")})
 
 	dd := m.content.segments[0].delegData
 	if dd == nil {
@@ -980,7 +980,7 @@ func TestModelComposerClickDoesNotToggleOffscreenTool(t *testing.T) {
 	for i := 0; i < 30; i++ {
 		m.content.AppendLine("filler")
 	}
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewToolCallStartedEvent(1, "bash", "call_1", map[string]any{"command": "pwd"})})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewToolCallStartedEvent(1, "bash", "call_1", map[string]any{"command": "pwd"})})
 
 	toolIndex := len(m.content.segments) - 1
 	tool := m.content.segments[toolIndex].toolData
@@ -1022,8 +1022,8 @@ func TestModelMouseDragDoesNotToggle(t *testing.T) {
 	t.Parallel()
 	m := newModel(Config{}, nil)
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 10})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewDelegationStartedEvent(agentOcc("child-1"), "task", "", "")})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.WithAgentScope(output.NewAssistantChunkEventWithSource(1, "body", output.ChunkSourceAssistant), "child-1")})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewDelegationStartedEvent(agentOcc("child-1"), "task", "", "")})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.WithAgentScope(evt.NewAssistantChunkEventWithSource(1, "body", evt.ChunkSourceAssistant), "child-1")})
 
 	dd := m.content.segments[0].delegData
 	if dd == nil {
@@ -1057,8 +1057,8 @@ func TestModelMouseClickTargetsGroupedToolRow(t *testing.T) {
 	t.Parallel()
 	m := newModel(Config{}, nil)
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 12})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewToolCallStartedEvent(1, "bash", "call_1", map[string]any{"command": "pwd"})})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewToolCallStartedEvent(1, "bash", "call_2", map[string]any{"command": "git status"})})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewToolCallStartedEvent(1, "bash", "call_1", map[string]any{"command": "pwd"})})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewToolCallStartedEvent(1, "bash", "call_2", map[string]any{"command": "git status"})})
 
 	group := m.content.segments[0].toolGroupData
 	if group == nil {
@@ -1111,7 +1111,7 @@ func TestModelMouseClickTargetsStandaloneToolRow(t *testing.T) {
 	t.Parallel()
 	m := newModel(Config{}, nil)
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 12})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewToolCallStartedEvent(1, "bash", "call_1", map[string]any{"command": "pwd"})})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewToolCallStartedEvent(1, "bash", "call_1", map[string]any{"command": "pwd"})})
 
 	seg := m.content.segments[0].toolData
 	if seg == nil {
@@ -1138,8 +1138,8 @@ func TestModelMouseClickTargetsResumedToolRowAfterUserGap(t *testing.T) {
 	t.Parallel()
 	m := newModel(Config{}, nil)
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 14})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewUserInputEvent("resumed prompt", "resume", nil)})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewToolCallStartedEvent(1, "bash", "call_1", map[string]any{"command": "pwd"})})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewUserInputEvent("resumed prompt", "resume", nil)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewToolCallStartedEvent(1, "bash", "call_1", map[string]any{"command": "pwd"})})
 
 	seg := m.content.segments[1].toolData
 	if seg == nil {
@@ -1288,7 +1288,7 @@ func TestModelHandlesContextKeybindLocally(t *testing.T) {
 
 	// Simulate the orchestrator report arriving as an event (as interactive.go would emit).
 	reportContent := "# Last Request Context\nModel: `test`"
-	event := output.WithContextReportAgent(output.NewOverlayReportEvent("Context Report", reportContent), "")
+	event := evt.WithContextReportAgent(evt.NewOverlayReportEvent("Context Report", reportContent), "")
 	m = updateModel(t, m, runtimeEventMsg{Event: event})
 
 	// The report fills the selected pane and stays cached for its agent.
@@ -1335,7 +1335,7 @@ func TestModelHandlesRecallCommandLocally(t *testing.T) {
 	}
 
 	// The archived history arrives as an overlay report that opens at its end.
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewOverlayReportEventAtEnd("History", longContextReport())})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewOverlayReportEventAtEnd("History", longContextReport())})
 	if !m.contextOverlay.IsOpen() {
 		t.Fatal("contextOverlay.IsOpen() = false, want overlay open after history report event")
 	}
@@ -1370,7 +1370,7 @@ func TestModelHandlesConfigCommandLocally(t *testing.T) {
 	}
 
 	reportContent := "```yaml\nmodel:\n  model: gpt-test\n```"
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewOverlayReportEvent("Config", reportContent)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewOverlayReportEvent("Config", reportContent)})
 
 	if !m.contextOverlay.IsOpen() {
 		t.Fatal("contextOverlay.IsOpen() = false, want overlay open after config report event")
@@ -1394,16 +1394,16 @@ func TestModelCompactEventsKeepTranscriptCleanAndRestoreIdleState(t *testing.T) 
 	}, nil)
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 10})
 
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewRunStartedEvent("interactive", "gpt-test", "", 4, 256)})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewRunStartedEvent("interactive", "gpt-test", "", 4, 256)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewContextDiagnosticsEvent(evt.ContextDiagnosticsEvent{
 		Kind:            "compaction",
 		Severity:        "compacting",
 		CompactionCount: 3,
 		SessionState:    "active",
 	})})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewThinkingChunkEventWithSource(1, "thinking during compaction", output.ChunkSourceAssistant)})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewAssistantChunkEventWithSource(1, "raw compaction summary text", output.ChunkSourceAssistant)})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewThinkingChunkEventWithSource(1, "thinking during compaction", evt.ChunkSourceAssistant)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewAssistantChunkEventWithSource(1, "raw compaction summary text", evt.ChunkSourceAssistant)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewContextDiagnosticsEvent(evt.ContextDiagnosticsEvent{
 		Kind:               "compaction",
 		Severity:           "warning",
 		CompactionCount:    3,
@@ -1420,7 +1420,7 @@ func TestModelCompactEventsKeepTranscriptCleanAndRestoreIdleState(t *testing.T) 
 		t.Fatalf("status.mode = %q, want %q while run remains active", got, want)
 	}
 
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewRunFinishedEvent(1, "stop", "", "", nil)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewRunFinishedEvent(1, "stop", "", "", nil)})
 
 	content := m.content.String(m.viewport.Width())
 	for _, want := range []string{"compaction", "3 messages summarized into 1"} {
@@ -1469,8 +1469,8 @@ func TestModelActivityRowShowsSpinnerAfterApiRequestBeforeFirstChunk(t *testing.
 	t.Parallel()
 	m := newModel(Config{Model: "gpt-test"}, nil)
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 12})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewRunStartedEvent("interactive", "gpt-test", "", 4, 256)})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewAPIRequestEvent("gpt-test", nil, nil, nil, nil, prompt.ModelTokenBudget{}, 0, 0)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewRunStartedEvent("interactive", "gpt-test", "", 4, 256)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewAPIRequestEvent("gpt-test", nil, nil, nil, nil, prompt.ModelTokenBudget{}, 0, 0)})
 
 	row := m.renderActivityRow(m.viewport.Width())
 	for _, want := range []string{"waiting", "⠋"} {
@@ -1487,8 +1487,8 @@ func TestModelStatusBarKeepsPrimaryModelDuringOtherRuntimeCalls(t *testing.T) {
 	t.Parallel()
 	m := newModel(Config{Model: "main-model"}, nil)
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 100, Height: 12})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewRunStartedEvent("interactive", "main-model", "", 4, 256)})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewAPIRequestEvent("other-runtime-model", nil, nil, nil, nil, prompt.ModelTokenBudget{}, 0, 0)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewRunStartedEvent("interactive", "main-model", "", 4, 256)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewAPIRequestEvent("other-runtime-model", nil, nil, nil, nil, prompt.ModelTokenBudget{}, 0, 0)})
 
 	statusLine := stripANSI(m.status.view(m.viewport.Width()))
 	if !strings.Contains(statusLine, "main-model") {
@@ -1522,8 +1522,8 @@ func TestModelActivityRowShowsToolPhaseLabel(t *testing.T) {
 	t.Parallel()
 	m := newModel(Config{}, nil)
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 12})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewRunStartedEvent("interactive", "gpt-test", "", 4, 256)})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewToolCallStartedEvent(1, "bash", "call_1", map[string]any{"command": "pwd"})})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewRunStartedEvent("interactive", "gpt-test", "", 4, 256)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewToolCallStartedEvent(1, "bash", "call_1", map[string]any{"command": "pwd"})})
 
 	row := m.renderActivityRow(m.viewport.Width())
 	for _, want := range []string{"running tool", "bash", "⠋"} {
@@ -1537,8 +1537,8 @@ func TestModelActivityRowShowsCompactionSpinner(t *testing.T) {
 	t.Parallel()
 	m := newModel(Config{}, nil)
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 12})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewRunStartedEvent("interactive", "gpt-test", "", 4, 256)})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewRunStartedEvent("interactive", "gpt-test", "", 4, 256)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewContextDiagnosticsEvent(evt.ContextDiagnosticsEvent{
 		Kind:            "compaction",
 		Severity:        "compacting",
 		CompactionCount: 2,
@@ -1557,7 +1557,7 @@ func TestModelApprovalKeepsReservedRowAndDisablesSpinner(t *testing.T) {
 	t.Parallel()
 	m := newModel(Config{}, nil)
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 12})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewApprovalRequestedEvent(output.ApprovalEventParams{Turn: 1, Tool: "write", RequestID: "req-write", Mode: "prompt", Preview: `{"path":"note.txt"}`, Kind: "path"})})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewApprovalRequestedEvent(evt.ApprovalEventParams{Turn: 1, Tool: "write", RequestID: "req-write", Mode: "prompt", Preview: `{"path":"note.txt"}`, Kind: "path"})})
 
 	row := m.renderActivityRow(m.viewport.Width())
 	if !strings.Contains(strings.ToLower(row), "approval required") {
@@ -1577,8 +1577,8 @@ func TestModelInterruptClearsActivityImmediately(t *testing.T) {
 
 	m := newModel(Config{Controller: ctrl}, nil)
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 12})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewRunStartedEvent("interactive", "gpt-test", "", 4, 256)})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewAPIRequestEvent("gpt-test", nil, nil, nil, nil, prompt.ModelTokenBudget{}, 0, 0)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewRunStartedEvent("interactive", "gpt-test", "", 4, 256)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewAPIRequestEvent("gpt-test", nil, nil, nil, nil, prompt.ModelTokenBudget{}, 0, 0)})
 
 	m = updateModel(t, m, tea.KeyPressMsg{Code: tea.KeyEsc})
 
@@ -1600,7 +1600,7 @@ func TestModelFinishedCompactionDiagnosticDoesNotForceRunningState(t *testing.T)
 	t.Parallel()
 	m := newModel(Config{}, nil)
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 10})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewContextDiagnosticsEvent(evt.ContextDiagnosticsEvent{
 		Kind:            "compaction",
 		Severity:        "warning",
 		CompactionCount: 2,
@@ -1622,17 +1622,17 @@ func TestModelSessionHealthAfterCompactionDoesNotRearmSidebarSpinner(t *testing.
 	t.Parallel()
 	m := newModel(Config{}, nil)
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 10})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewContextDiagnosticsEvent(evt.ContextDiagnosticsEvent{
 		Kind:     "compaction",
 		Severity: "compacting",
 	})})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewContextDiagnosticsEvent(evt.ContextDiagnosticsEvent{
 		Kind:            "compaction",
 		Severity:        "warning",
 		CompactionCount: 1,
 		SummaryTitle:    "12 messages summarized into 1",
 	})})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewContextSessionHealthEvent(output.ContextSessionHealthParams{
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewContextSessionHealthEvent(evt.ContextSessionHealthParams{
 		Scope:           "conversation",
 		Turn:            0,
 		CompactionCount: 1,
@@ -1701,7 +1701,7 @@ func TestModelPhaseTransitionUpdatesModelDisplay(t *testing.T) {
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 30})
 
 	// Simulate a oneshot phase transition that changes the model.
-	event := runtimeEventMsg{Event: output.NewPhaseTransitionEvent(output.PhaseTransitionEventParams{
+	event := runtimeEventMsg{Event: evt.NewPhaseTransitionEvent(evt.PhaseTransitionEventParams{
 		RunID:     "run-1",
 		To:        "plan", // phase name
 		Status:    "starting",
@@ -1845,7 +1845,7 @@ func TestModelOverlayKeyRoutingPreservesPriorityAndCmdBehavior(t *testing.T) {
 				m = updateModel(t, m, tea.WindowSizeMsg{Width: 100, Height: 30})
 				m.input.SetValue("/model")
 				m.input.CursorEnd()
-				m.workflowHandoff = openWorkflowHandoffModal(100, 30, output.WorkflowHandoffEvent{Next: "review", Target: ".steiner/plans/step-3"}, interactive.WorkflowHandoffModelSelection{ModelAlias: "small", SourceLabel: "current session"})
+				m.workflowHandoff = openWorkflowHandoffModal(100, 30, evt.WorkflowHandoffEvent{Next: "review", Target: ".steiner/plans/step-3"}, interactive.WorkflowHandoffModelSelection{ModelAlias: "small", SourceLabel: "current session"})
 				m.modelPicker = m.modelPicker.OpenForWorkflowHandoff("Select model", []string{"small", "large"}, "small")
 				m.modelPicker.width = 100
 				m.modelPicker.height = 30
@@ -1875,7 +1875,7 @@ func TestModelOverlayKeyRoutingPreservesPriorityAndCmdBehavior(t *testing.T) {
 			setup: func(t *testing.T) *Model {
 				m := newModel(Config{Model: "small"}, nil)
 				m = updateModel(t, m, tea.WindowSizeMsg{Width: 100, Height: 30})
-				m.workflowHandoff = openWorkflowHandoffModal(100, 30, output.WorkflowHandoffEvent{Next: "review", Target: ".steiner/plans/step-3"}, interactive.WorkflowHandoffModelSelection{ModelAlias: "small", SourceLabel: "current session"})
+				m.workflowHandoff = openWorkflowHandoffModal(100, 30, evt.WorkflowHandoffEvent{Next: "review", Target: ".steiner/plans/step-3"}, interactive.WorkflowHandoffModelSelection{ModelAlias: "small", SourceLabel: "current session"})
 				return m
 			},
 			key: tea.KeyPressMsg{Code: tea.KeyEsc},
@@ -2166,7 +2166,7 @@ func TestModelRefreshesGitSnapshotAfterToolAndModelCallFinishedEvents(t *testing
 	}
 
 	writeRepoFile(t, repo, "tracked.txt", "one\ntwo\n")
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewToolCallFinishedEvent(1, "write", "call_1", `{"path":"tracked.txt"}`, nil)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewToolCallFinishedEvent(1, "write", "call_1", `{"path":"tracked.txt"}`, nil)})
 	m.git.Refresh(context.Background())
 	m = updateModel(t, m, gitRefreshDoneMsg{})
 
@@ -2181,7 +2181,7 @@ func TestModelRefreshesGitSnapshotAfterToolAndModelCallFinishedEvents(t *testing
 	}
 
 	writeRepoFile(t, repo, "turn.txt", "draft\n")
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewModelCallFinishedEvent(output.ModelCallFinishedParams{Turn: 1, FinishReason: "stop", ToolCalls: 1})})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewModelCallFinishedEvent(evt.ModelCallFinishedParams{Turn: 1, FinishReason: "stop", ToolCalls: 1})})
 	m.git.Refresh(context.Background())
 	m = updateModel(t, m, gitRefreshDoneMsg{})
 
@@ -2272,9 +2272,9 @@ func TestModelApprovalFIFOIdentityAcrossReorderAndSubmit(t *testing.T) {
 	ctrl := &approvalCoordinatorController{testController: &testController{}, coordinator: coord}
 	m := newModel(Config{Controller: ctrl}, nil)
 
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewToolCallStartedEvent(1, "read", "call-A", nil)})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewToolCallStartedEvent(1, "write", "call-B", nil)})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewToolCallStartedEvent(1, "read", "call-C", nil)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewToolCallStartedEvent(1, "read", "call-A", nil)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewToolCallStartedEvent(1, "write", "call-B", nil)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewToolCallStartedEvent(1, "read", "call-C", nil)})
 
 	bID, bCh := coord.Begin("write", "", "path", "")
 	aID, aCh := coord.Begin("read", "", "path", "")
@@ -2283,15 +2283,15 @@ func TestModelApprovalFIFOIdentityAcrossReorderAndSubmit(t *testing.T) {
 		t.Fatalf("coordinator head = %q, want %q", got, want)
 	}
 
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewApprovalRequestedEvent(output.ApprovalEventParams{Turn: 1, Tool: "read", CallID: "call-A", RequestID: aID, Mode: "prompt", Preview: "{}", Kind: "path"})})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewApprovalRequestedEvent(evt.ApprovalEventParams{Turn: 1, Tool: "read", CallID: "call-A", RequestID: aID, Mode: "prompt", Preview: "{}", Kind: "path"})})
 	if m.approval.active {
 		t.Fatal("approval.active = true after non-head call-A request")
 	}
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewApprovalRequestedEvent(output.ApprovalEventParams{Turn: 1, Tool: "read", CallID: "call-C", RequestID: cID, Mode: "prompt", Preview: "{}", Kind: "path"})})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewApprovalRequestedEvent(evt.ApprovalEventParams{Turn: 1, Tool: "read", CallID: "call-C", RequestID: cID, Mode: "prompt", Preview: "{}", Kind: "path"})})
 	if m.approval.active {
 		t.Fatal("approval.active = true after non-head call-C request")
 	}
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewApprovalRequestedEvent(output.ApprovalEventParams{Turn: 1, Tool: "write", CallID: "call-B", RequestID: bID, Mode: "prompt", Preview: "{}", Kind: "path"})})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewApprovalRequestedEvent(evt.ApprovalEventParams{Turn: 1, Tool: "write", CallID: "call-B", RequestID: bID, Mode: "prompt", Preview: "{}", Kind: "path"})})
 	if !m.approval.active {
 		t.Fatal("approval.active = false for coordinator head call-B request")
 	}
@@ -2328,7 +2328,7 @@ func TestModelApprovalFIFOIdentityAcrossReorderAndSubmit(t *testing.T) {
 		t.Fatalf("call-B channel received identity %q, want %q", got.Identity, bID)
 	}
 
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewApprovalAcceptedEvent(output.ApprovalEventParams{Turn: 1, Tool: "write", CallID: "call-B", RequestID: bID, Mode: "prompt", Preview: "{}", Message: "ok", Kind: "path"})})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewApprovalAcceptedEvent(evt.ApprovalEventParams{Turn: 1, Tool: "write", CallID: "call-B", RequestID: bID, Mode: "prompt", Preview: "{}", Message: "ok", Kind: "path"})})
 	if !m.approval.active {
 		t.Fatal("approval.active = false after call-B acceptance")
 	}
@@ -2346,7 +2346,7 @@ func TestModelApprovalFIFOIdentityAcrossReorderAndSubmit(t *testing.T) {
 	}
 
 	coord.Submit(interactive.SubmitApproval{Identity: aID, Tool: "read", Mode: "prompt", Decision: "allow_once"})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewApprovalAcceptedEvent(output.ApprovalEventParams{Turn: 1, Tool: "read", CallID: "call-A", RequestID: aID, Mode: "prompt", Preview: "{}", Message: "ok", Kind: "path"})})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewApprovalAcceptedEvent(evt.ApprovalEventParams{Turn: 1, Tool: "read", CallID: "call-A", RequestID: aID, Mode: "prompt", Preview: "{}", Message: "ok", Kind: "path"})})
 	if !m.approval.active {
 		t.Fatal("approval.active = false after call-A acceptance")
 	}
@@ -2364,7 +2364,7 @@ func TestModelApprovalFIFOIdentityAcrossReorderAndSubmit(t *testing.T) {
 	}
 
 	coord.Submit(interactive.SubmitApproval{Identity: cID, Tool: "read", Mode: "prompt", Decision: "allow_once"})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewApprovalAcceptedEvent(output.ApprovalEventParams{Turn: 1, Tool: "read", CallID: "call-C", RequestID: cID, Mode: "prompt", Preview: "{}", Message: "ok", Kind: "path"})})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewApprovalAcceptedEvent(evt.ApprovalEventParams{Turn: 1, Tool: "read", CallID: "call-C", RequestID: cID, Mode: "prompt", Preview: "{}", Message: "ok", Kind: "path"})})
 	if m.approval.active {
 		t.Fatal("approval.active = true after final call-C acceptance")
 	}
@@ -2378,9 +2378,9 @@ func TestModelApprovalFIFOSkipsCancelledMiddleRequest(t *testing.T) {
 	ctrl := &approvalCoordinatorController{testController: &testController{}, coordinator: coord}
 	m := newModel(Config{Controller: ctrl}, nil)
 
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewToolCallStartedEvent(1, "read", "call-A", nil)})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewToolCallStartedEvent(1, "write", "call-B", nil)})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewToolCallStartedEvent(1, "read", "call-C", nil)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewToolCallStartedEvent(1, "read", "call-A", nil)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewToolCallStartedEvent(1, "write", "call-B", nil)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewToolCallStartedEvent(1, "read", "call-C", nil)})
 
 	bID, bCh := coord.Begin("write", "", "path", "")
 	aID, aCh := coord.Begin("read", "", "path", "")
@@ -2389,15 +2389,15 @@ func TestModelApprovalFIFOSkipsCancelledMiddleRequest(t *testing.T) {
 		t.Fatalf("coordinator head = %q, want %q", got, want)
 	}
 
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewApprovalRequestedEvent(output.ApprovalEventParams{Turn: 1, Tool: "read", CallID: "call-A", RequestID: aID, Mode: "prompt", Preview: "{}", Kind: "path"})})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewApprovalRequestedEvent(evt.ApprovalEventParams{Turn: 1, Tool: "read", CallID: "call-A", RequestID: aID, Mode: "prompt", Preview: "{}", Kind: "path"})})
 	if m.approval.active {
 		t.Fatal("approval.active = true after non-head call-A request")
 	}
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewApprovalRequestedEvent(output.ApprovalEventParams{Turn: 1, Tool: "read", CallID: "call-C", RequestID: cID, Mode: "prompt", Preview: "{}", Kind: "path"})})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewApprovalRequestedEvent(evt.ApprovalEventParams{Turn: 1, Tool: "read", CallID: "call-C", RequestID: cID, Mode: "prompt", Preview: "{}", Kind: "path"})})
 	if m.approval.active {
 		t.Fatal("approval.active = true after non-head call-C request")
 	}
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewApprovalRequestedEvent(output.ApprovalEventParams{Turn: 1, Tool: "write", CallID: "call-B", RequestID: bID, Mode: "prompt", Preview: "{}", Kind: "path"})})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewApprovalRequestedEvent(evt.ApprovalEventParams{Turn: 1, Tool: "write", CallID: "call-B", RequestID: bID, Mode: "prompt", Preview: "{}", Kind: "path"})})
 	if !m.approval.active {
 		t.Fatal("approval.active = false for coordinator head call-B request")
 	}
@@ -2426,7 +2426,7 @@ func TestModelApprovalFIFOSkipsCancelledMiddleRequest(t *testing.T) {
 		t.Fatalf("call-B channel received identity %q, want %q", got.Identity, bID)
 	}
 
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewApprovalAcceptedEvent(output.ApprovalEventParams{Turn: 1, Tool: "write", CallID: "call-B", RequestID: bID, Mode: "prompt", Preview: "{}", Message: "ok", Kind: "path"})})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewApprovalAcceptedEvent(evt.ApprovalEventParams{Turn: 1, Tool: "write", CallID: "call-B", RequestID: bID, Mode: "prompt", Preview: "{}", Message: "ok", Kind: "path"})})
 	if !m.approval.active {
 		t.Fatal("approval.active = false after call-B acceptance")
 	}
@@ -2455,9 +2455,9 @@ func TestModelApprovalUnrelatedDecisionPreservesActiveTray(t *testing.T) {
 	ctrl := &approvalCoordinatorController{testController: &testController{}, coordinator: coord}
 	m := newModel(Config{Controller: ctrl}, nil)
 
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewToolCallStartedEvent(1, "write", "call-A", nil)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewToolCallStartedEvent(1, "write", "call-A", nil)})
 	aID, aCh := coord.Begin("write", "", "path", "")
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewApprovalRequestedEvent(output.ApprovalEventParams{Turn: 1, Tool: "write", CallID: "call-A", RequestID: aID, Mode: "prompt", Preview: "{}", Kind: "path"})})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewApprovalRequestedEvent(evt.ApprovalEventParams{Turn: 1, Tool: "write", CallID: "call-A", RequestID: aID, Mode: "prompt", Preview: "{}", Kind: "path"})})
 	if !m.approval.active {
 		t.Fatal("approval.active = false for coordinator head call-A request")
 	}
@@ -2468,7 +2468,7 @@ func TestModelApprovalUnrelatedDecisionPreservesActiveTray(t *testing.T) {
 
 	// A cached session grant emits a decision without ever registering with the
 	// coordinator, so the pending head keeps the tray and its selection.
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewApprovalAcceptedEvent(output.ApprovalEventParams{Turn: 1, Tool: "read", CallID: "call-cached", RequestID: "call-cached", Mode: "always allowed", Preview: "{}", Message: "always allowed", Kind: "path"})})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewApprovalAcceptedEvent(evt.ApprovalEventParams{Turn: 1, Tool: "read", CallID: "call-cached", RequestID: "call-cached", Mode: "always allowed", Preview: "{}", Message: "always allowed", Kind: "path"})})
 	if !m.approval.active {
 		t.Fatal("unrelated decision cleared the active tray")
 	}
@@ -2490,7 +2490,7 @@ func TestModelApprovalUnrelatedDecisionPreservesActiveTray(t *testing.T) {
 	}
 	coord.Submit(interactive.SubmitApproval{Identity: aID, Tool: "write", Mode: "prompt", Decision: "allow_once"})
 	coord.Finish(aCh)
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewApprovalAcceptedEvent(output.ApprovalEventParams{Turn: 1, Tool: "write", CallID: "call-A", RequestID: aID, Mode: "prompt", Preview: "{}", Message: "ok", Kind: "path"})})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewApprovalAcceptedEvent(evt.ApprovalEventParams{Turn: 1, Tool: "write", CallID: "call-A", RequestID: aID, Mode: "prompt", Preview: "{}", Message: "ok", Kind: "path"})})
 	if m.approval.active {
 		t.Fatal("approval.active = true after the call-A decision")
 	}
@@ -2506,7 +2506,7 @@ func TestModelApprovalModeTransitions(t *testing.T) {
 	m := newModel(Config{
 		Controller: ctrl,
 	}, nil)
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewApprovalRequestedEvent(output.ApprovalEventParams{Turn: 1, Tool: "write", RequestID: "req-write", Mode: "prompt", Preview: `{"path":"note.txt"}`, Kind: "path"})})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewApprovalRequestedEvent(evt.ApprovalEventParams{Turn: 1, Tool: "write", RequestID: "req-write", Mode: "prompt", Preview: `{"path":"note.txt"}`, Kind: "path"})})
 	if !m.approval.active {
 		t.Fatal("expected approval mode to be active")
 	}
@@ -2535,7 +2535,7 @@ func TestModelApprovalMCPRendersServerToolAndSessionButton(t *testing.T) {
 	t.Parallel()
 	m := newModel(Config{}, nil)
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 12})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewApprovalRequestedEvent(output.ApprovalEventParams{Turn: 1, Tool: "mcp__fixture__echo", RequestID: "req-mcp", Mode: "MCP tool call", Preview: `{"message":"hi"}`, Kind: "mcp", Server: "fixture", ToolName: "echo"})})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewApprovalRequestedEvent(evt.ApprovalEventParams{Turn: 1, Tool: "mcp__fixture__echo", RequestID: "req-mcp", Mode: "MCP tool call", Preview: `{"message":"hi"}`, Kind: "mcp", Server: "fixture", ToolName: "echo"})})
 
 	if got, want := m.approval.kind, "mcp"; got != want {
 		t.Fatalf("approval.kind = %q, want %q", got, want)
@@ -2561,7 +2561,7 @@ func TestModelThinkingToggleShowsOnlyAfterToggle(t *testing.T) {
 		ShowThinking: false,
 	}, nil)
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 10})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewThinkingChunkEventWithSource(1, "normal reasoning", output.ChunkSourceAssistant)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewThinkingChunkEventWithSource(1, "normal reasoning", evt.ChunkSourceAssistant)})
 
 	if got := m.content.String(m.viewport.Width()); strings.Contains(got, "normal reasoning") {
 		t.Fatalf("content = %q, want no thinking while toggle is off", got)
@@ -2579,7 +2579,7 @@ func TestContextDiagnosticsHiddenByDefault(t *testing.T) {
 	t.Parallel()
 	m := newModel(Config{}, nil)
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 20})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewContextTokenBudgetEvent("conversation", 1, 100, 100, 4096, 2, 70, 32, 200, "ok", false)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewContextTokenBudgetEvent("conversation", 1, 100, 100, 4096, 2, 70, 32, 200, "ok", false)})
 	m.syncViewport()
 
 	got := m.visibleViewportContent()
@@ -2596,9 +2596,9 @@ func TestModelApprovalEnterAllowedWhileStreaming(t *testing.T) {
 		Controller: ctrl,
 	}, nil)
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 10})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewRunStartedEvent("interactive", "gpt-test", "", 4, 256)})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewAssistantChunkEventWithSource(1, "streaming", output.ChunkSourceAssistant)})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewApprovalRequestedEvent(output.ApprovalEventParams{Turn: 1, Tool: "write", RequestID: "req-write", Mode: "prompt", Preview: `{"path":"note.txt"}`, Kind: "path"})})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewRunStartedEvent("interactive", "gpt-test", "", 4, 256)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewAssistantChunkEventWithSource(1, "streaming", evt.ChunkSourceAssistant)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewApprovalRequestedEvent(evt.ApprovalEventParams{Turn: 1, Tool: "write", RequestID: "req-write", Mode: "prompt", Preview: `{"path":"note.txt"}`, Kind: "path"})})
 
 	m.input.SetValue("yes")
 	m = updateModel(t, m, tea.KeyPressMsg{Code: tea.KeyEnter})
@@ -2622,7 +2622,7 @@ func TestModelApprovalSelectionAndConfirmation(t *testing.T) {
 	m := newModel(Config{
 		Controller: ctrl,
 	}, nil)
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewApprovalRequestedEvent(output.ApprovalEventParams{Turn: 1, Tool: "bash", RequestID: "req-bash", Mode: "prompt", Preview: `{"command":"pwd"}`, Kind: "path"})})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewApprovalRequestedEvent(evt.ApprovalEventParams{Turn: 1, Tool: "bash", RequestID: "req-bash", Mode: "prompt", Preview: `{"command":"pwd"}`, Kind: "path"})})
 
 	if got, want := m.approval.selectedAction, 0; got != want {
 		t.Fatalf("selectedAction = %d, want %d", got, want)
@@ -2657,7 +2657,7 @@ func TestModelApprovalEscDenies(t *testing.T) {
 	m := newModel(Config{
 		Controller: ctrl,
 	}, nil)
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewApprovalRequestedEvent(output.ApprovalEventParams{Turn: 1, Tool: "write", RequestID: "req-write", Mode: "prompt", Preview: `{"path":"note.txt"}`, Kind: "path"})})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewApprovalRequestedEvent(evt.ApprovalEventParams{Turn: 1, Tool: "write", RequestID: "req-write", Mode: "prompt", Preview: `{"path":"note.txt"}`, Kind: "path"})})
 	m.input.SetValue("stale text")
 
 	m = updateModel(t, m, tea.KeyPressMsg{Code: tea.KeyEsc})
@@ -2685,8 +2685,8 @@ func TestModelApprovalCtrlCInterrupts(t *testing.T) {
 			ctrl := &testController{}
 			m := newModel(Config{Controller: ctrl}, nil)
 			m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 10})
-			m = updateModel(t, m, runtimeEventMsg{Event: output.NewRunStartedEvent("interactive", "gpt-test", "", 4, 256)})
-			m = updateModel(t, m, runtimeEventMsg{Event: output.NewApprovalRequestedEvent(output.ApprovalEventParams{Turn: 1, Tool: "bash", RequestID: "req-bash", Mode: "prompt", Preview: `{"command":"pwd"}`, Kind: "path"})})
+			m = updateModel(t, m, runtimeEventMsg{Event: evt.NewRunStartedEvent("interactive", "gpt-test", "", 4, 256)})
+			m = updateModel(t, m, runtimeEventMsg{Event: evt.NewApprovalRequestedEvent(evt.ApprovalEventParams{Turn: 1, Tool: "bash", RequestID: "req-bash", Mode: "prompt", Preview: `{"command":"pwd"}`, Kind: "path"})})
 			if !m.approval.active {
 				t.Fatal("approval.active = false, want true")
 			}
@@ -2714,7 +2714,7 @@ func TestModelApprovalStopReasonRestoresComposerFocus(t *testing.T) {
 		t.Fatal("input.Focused() = false, want true at start")
 	}
 
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewApprovalRequestedEvent(output.ApprovalEventParams{Turn: 1, Tool: "bash", RequestID: "req-bash", Mode: "prompt", Preview: `{"command":"pwd"}`, Kind: "path"})})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewApprovalRequestedEvent(evt.ApprovalEventParams{Turn: 1, Tool: "bash", RequestID: "req-bash", Mode: "prompt", Preview: `{"command":"pwd"}`, Kind: "path"})})
 	if m.input.Focused() {
 		t.Fatal("input.Focused() = true, want false while approval is open")
 	}
@@ -2722,7 +2722,7 @@ func TestModelApprovalStopReasonRestoresComposerFocus(t *testing.T) {
 		t.Fatal("approval.active = false, want true before stop")
 	}
 
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewStopReasonEvent(1, "error", nil)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewStopReasonEvent(1, "error", nil)})
 
 	if !m.input.Focused() {
 		t.Fatal("input.Focused() = false, want true after stop")
@@ -2739,12 +2739,12 @@ func TestModelApprovalRunFinishedRestoresComposerFocus(t *testing.T) {
 	t.Parallel()
 	m := newModel(Config{}, nil)
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 20})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewApprovalRequestedEvent(output.ApprovalEventParams{Turn: 1, Tool: "mutate", RequestID: "req-mutate", Mode: "prompt", Preview: `{"path":"note.txt"}`, Kind: "path"})})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewApprovalRequestedEvent(evt.ApprovalEventParams{Turn: 1, Tool: "mutate", RequestID: "req-mutate", Mode: "prompt", Preview: `{"path":"note.txt"}`, Kind: "path"})})
 	if m.input.Focused() {
 		t.Fatal("input.Focused() = true, want false while approval is open")
 	}
 
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewRunFinishedEvent(1, "cancelled", "", "", nil)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewRunFinishedEvent(1, "cancelled", "", "", nil)})
 
 	if !m.input.Focused() {
 		t.Fatal("input.Focused() = false, want true after run finish")
@@ -2765,8 +2765,8 @@ func TestModelEscInterruptsStreaming(t *testing.T) {
 		Controller: ctrl,
 	}, nil)
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 10})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewRunStartedEvent("interactive", "gpt-test", "", 4, 256)})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewAssistantChunkEventWithSource(1, "streaming", output.ChunkSourceAssistant)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewRunStartedEvent("interactive", "gpt-test", "", 4, 256)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewAssistantChunkEventWithSource(1, "streaming", evt.ChunkSourceAssistant)})
 	m.input.SetValue("stale")
 
 	m = updateModel(t, m, tea.KeyPressMsg{Code: tea.KeyEsc})
@@ -2796,8 +2796,8 @@ func TestModelEscClosesHelpDuringActiveConversation(t *testing.T) {
 		Controller: ctrl,
 	}, nil)
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 10})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewRunStartedEvent("interactive", "gpt-test", "", 4, 256)})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewAssistantChunkEventWithSource(1, "streaming", output.ChunkSourceAssistant)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewRunStartedEvent("interactive", "gpt-test", "", 4, 256)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewAssistantChunkEventWithSource(1, "streaming", evt.ChunkSourceAssistant)})
 
 	// Open help via Ctrl+F1 during active conversation.
 	m = updateModel(t, m, tea.KeyPressMsg{Code: tea.KeyF1, Mod: tea.ModCtrl})
@@ -2946,8 +2946,8 @@ func TestModelCtrlCInterruptsStreamingInsteadOfQuitting(t *testing.T) {
 		Controller: ctrl,
 	}, nil)
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 10})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewRunStartedEvent("interactive", "gpt-test", "", 4, 256)})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewAssistantChunkEventWithSource(1, "streaming", output.ChunkSourceAssistant)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewRunStartedEvent("interactive", "gpt-test", "", 4, 256)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewAssistantChunkEventWithSource(1, "streaming", evt.ChunkSourceAssistant)})
 
 	next, cmd := m.Update(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
 	updated, ok := next.(*Model)
@@ -2980,7 +2980,7 @@ func TestModelEscInterruptsActiveRunWithoutStreamingChunks(t *testing.T) {
 		Controller: ctrl,
 	}, nil)
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 10})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewRunStartedEvent("interactive", "gpt-test", "", 4, 256)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewRunStartedEvent("interactive", "gpt-test", "", 4, 256)})
 
 	if m.content.streamingPhase != "" {
 		t.Fatalf("streamingPhase = %q, want empty while waiting for model", m.content.streamingPhase)
@@ -3007,8 +3007,8 @@ func TestModelEscInterruptsToolPhase(t *testing.T) {
 		Controller: ctrl,
 	}, nil)
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 10})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewRunStartedEvent("interactive", "gpt-test", "", 4, 256)})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewToolCallStartedEvent(1, "bash", "call_1", map[string]any{"command": "git log --oneline -10"})})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewRunStartedEvent("interactive", "gpt-test", "", 4, 256)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewToolCallStartedEvent(1, "bash", "call_1", map[string]any{"command": "git log --oneline -10"})})
 
 	if got := m.content.streamingPhase; got != "tool" {
 		t.Fatalf("streamingPhase = %q, want tool before interrupt", got)
@@ -3038,13 +3038,13 @@ func TestModelInterruptSuppressesStaleRunEventsUntilRunFinished(t *testing.T) {
 		Controller: ctrl,
 	}, nil)
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 10})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewRunStartedEvent("interactive", "gpt-test", "", 4, 256)})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewToolCallStartedEvent(1, "bash", "call_0", map[string]any{"command": "git diff"})})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewRunStartedEvent("interactive", "gpt-test", "", 4, 256)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewToolCallStartedEvent(1, "bash", "call_0", map[string]any{"command": "git diff"})})
 	m = updateModel(t, m, tea.KeyPressMsg{Code: tea.KeyEsc})
 
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewToolCallStartedEvent(1, "bash", "call_1", map[string]any{"command": "git status"})})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewApprovalAcceptedEvent(output.ApprovalEventParams{Turn: 1, Tool: "bash", RequestID: "req-bash", Mode: "prompt", Preview: `{"command":"git status"}`, Message: "approved", Kind: "path"})})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewAssistantChunkEventWithSource(1, "still streaming", output.ChunkSourceAssistant)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewToolCallStartedEvent(1, "bash", "call_1", map[string]any{"command": "git status"})})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewApprovalAcceptedEvent(evt.ApprovalEventParams{Turn: 1, Tool: "bash", RequestID: "req-bash", Mode: "prompt", Preview: `{"command":"git status"}`, Message: "approved", Kind: "path"})})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewAssistantChunkEventWithSource(1, "still streaming", evt.ChunkSourceAssistant)})
 
 	if ctrl.countInterruptActiveRun() != 1 {
 		t.Fatalf("interrupt count = %d, want 1", ctrl.countInterruptActiveRun())
@@ -3063,7 +3063,7 @@ func TestModelInterruptSuppressesStaleRunEventsUntilRunFinished(t *testing.T) {
 	}
 
 	// ToolCallFinishedEvent must NOT be suppressed during interrupt.
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewToolCallFinishedEvent(1, "bash", "call_0", "{}", nil)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewToolCallFinishedEvent(1, "bash", "call_0", "{}", nil)})
 
 	// Verify the tool segment for call_0 was updated with completion meta.
 	foundCall := false
@@ -3086,12 +3086,12 @@ func TestModelInterruptSuppressesStaleRunEventsUntilRunFinished(t *testing.T) {
 		t.Fatal("no tool call segment with callID call_0 found after ToolCallFinishedEvent")
 	}
 
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewStopReasonEvent(1, "cancelled", nil)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewStopReasonEvent(1, "cancelled", nil)})
 	if got, want := m.status.mode, "cancelled"; got != want {
 		t.Fatalf("status.mode = %q, want %q after stop", got, want)
 	}
 
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewRunFinishedEvent(1, "cancelled", "", "", nil)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewRunFinishedEvent(1, "cancelled", "", "", nil)})
 	rendered := m.content.String(m.viewport.Width())
 	if !strings.Contains(rendered, "cancelled") {
 		t.Fatal("expected cancelled stop reason to remain visible")
@@ -3100,8 +3100,8 @@ func TestModelInterruptSuppressesStaleRunEventsUntilRunFinished(t *testing.T) {
 		t.Fatal("expected cancelled stop reason to render with the status tag")
 	}
 
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewRunStartedEvent("interactive", "gpt-test", "", 4, 256)})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewAssistantChunkEventWithSource(2, "fresh run", output.ChunkSourceAssistant)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewRunStartedEvent("interactive", "gpt-test", "", 4, 256)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewAssistantChunkEventWithSource(2, "fresh run", evt.ChunkSourceAssistant)})
 	if got := m.content.streamingPhase; got != "answer" {
 		t.Fatalf("streamingPhase = %q, want answer after next run resumes", got)
 	}
@@ -3117,8 +3117,8 @@ func TestModelStreamingEnterQueuesSteerPrompt(t *testing.T) {
 		SteerQueue: q,
 	}, nil)
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 10})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewRunStartedEvent("interactive", "gpt-test", "", 4, 256)})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewAssistantChunkEventWithSource(1, "streaming", output.ChunkSourceAssistant)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewRunStartedEvent("interactive", "gpt-test", "", 4, 256)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewAssistantChunkEventWithSource(1, "streaming", evt.ChunkSourceAssistant)})
 	m.input.SetValue("steer message")
 
 	m = updateModel(t, m, tea.KeyPressMsg{Code: tea.KeyEnter})
@@ -3156,8 +3156,8 @@ func TestModelStreamingEnterRendersSteerImmediately(t *testing.T) {
 		SteerQueue: q,
 	}, nil)
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 10})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewRunStartedEvent("interactive", "gpt-test", "", 4, 256)})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewAssistantChunkEventWithSource(1, "streaming", output.ChunkSourceAssistant)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewRunStartedEvent("interactive", "gpt-test", "", 4, 256)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewAssistantChunkEventWithSource(1, "streaming", evt.ChunkSourceAssistant)})
 	m.input.SetValue("queued steer text")
 
 	m = updateModel(t, m, tea.KeyPressMsg{Code: tea.KeyEnter})
@@ -3179,8 +3179,8 @@ func TestModelStreamingEmptyEnterIsNoop(t *testing.T) {
 		SteerQueue: q,
 	}, nil)
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 10})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewRunStartedEvent("interactive", "gpt-test", "", 4, 256)})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewAssistantChunkEventWithSource(1, "streaming", output.ChunkSourceAssistant)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewRunStartedEvent("interactive", "gpt-test", "", 4, 256)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewAssistantChunkEventWithSource(1, "streaming", evt.ChunkSourceAssistant)})
 	// Leave input empty.
 
 	updateModel(t, m, tea.KeyPressMsg{Code: tea.KeyEnter})
@@ -3207,8 +3207,8 @@ func TestModelSteerReceivedEventPartialConsumption(t *testing.T) {
 		SteerQueue: q,
 	}, nil)
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 10})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewRunStartedEvent("interactive", "gpt-test", "", 4, 256)})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewAssistantChunkEventWithSource(1, "streaming", output.ChunkSourceAssistant)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewRunStartedEvent("interactive", "gpt-test", "", 4, 256)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewAssistantChunkEventWithSource(1, "streaming", evt.ChunkSourceAssistant)})
 
 	q.Add(agent.SteerMessage{Text: "A"})
 	q.Add(agent.SteerMessage{Text: "B"})
@@ -3216,9 +3216,9 @@ func TestModelSteerReceivedEventPartialConsumption(t *testing.T) {
 	merged := agent.MergeSteers(drained)
 	q.Add(agent.SteerMessage{Text: "C"})
 
-	steerReceivedEvent := output.Event{
-		Type:    output.EventTypeSteerReceived,
-		Payload: output.SteerReceivedEvent{Text: merged.Content},
+	steerReceivedEvent := evt.Event{
+		Type:    evt.EventTypeSteerReceived,
+		Payload: evt.SteerReceivedEvent{Text: merged.Content},
 	}
 	m = updateModel(t, m, runtimeEventMsg{Event: steerReceivedEvent})
 
@@ -3860,7 +3860,7 @@ func TestNotifyApprovalEventFiresNotification(t *testing.T) {
 	m := newModel(Config{WorkingDir: "/home/user/myproject", Notifier: fn}, nil)
 	m.sidebar.branch = "main"
 
-	_ = m.applyEvent(output.NewApprovalRequestedEvent(output.ApprovalEventParams{Turn: 1, Tool: "bash", RequestID: "req-bash", Mode: "approve", Preview: "some preview", Kind: "path"}))
+	_ = m.applyEvent(evt.NewApprovalRequestedEvent(evt.ApprovalEventParams{Turn: 1, Tool: "bash", RequestID: "req-bash", Mode: "approve", Preview: "some preview", Kind: "path"}))
 
 	calls := fn.waitForCall(t)
 	if len(calls) != 1 {
@@ -3883,7 +3883,7 @@ func TestNotifyWorkflowHandoffFiresNotification(t *testing.T) {
 	m := newModel(Config{WorkingDir: "/home/user/myproject", Notifier: fn}, nil)
 	m.sidebar.branch = "main"
 
-	_ = m.applyEvent(output.NewWorkflowHandoffRequestedEvent("next", "target", "message", ""))
+	_ = m.applyEvent(evt.NewWorkflowHandoffRequestedEvent("next", "target", "message", ""))
 
 	calls := fn.waitForCall(t)
 	if len(calls) != 1 {
@@ -3898,7 +3898,7 @@ func TestNotifyNilNotifierIsSafe(t *testing.T) {
 	t.Parallel()
 	m := newModel(Config{WorkingDir: "/home/user/myproject"}, nil)
 	// must not panic
-	_ = m.applyEvent(output.NewApprovalRequestedEvent(output.ApprovalEventParams{Turn: 1, Tool: "bash", RequestID: "req-bash", Mode: "approve", Preview: "preview", Kind: "path"}))
+	_ = m.applyEvent(evt.NewApprovalRequestedEvent(evt.ApprovalEventParams{Turn: 1, Tool: "bash", RequestID: "req-bash", Mode: "approve", Preview: "preview", Kind: "path"}))
 }
 
 func TestNotifyUnavailableEmitsStartupWarning(t *testing.T) {
@@ -4386,7 +4386,7 @@ func TestModelWorkflowHandoffOpensModalImmediately(t *testing.T) {
 	}, nil)
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 100, Height: 30})
 
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewWorkflowHandoffRequestedEvent("implement", ".steiner/plans/step-3", "handoff now", "")})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewWorkflowHandoffRequestedEvent("implement", ".steiner/plans/step-3", "handoff now", "")})
 
 	if !m.workflowHandoff.IsOpen() {
 		t.Fatal("expected workflow handoff modal to open")
@@ -4438,7 +4438,7 @@ func TestModelWorkflowHandoffRendersReviewCopy(t *testing.T) {
 	}, nil)
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 100, Height: 30})
 
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewWorkflowHandoffRequestedEvent("review", ".steiner/plans/step-3", "handoff now", "")})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewWorkflowHandoffRequestedEvent("review", ".steiner/plans/step-3", "handoff now", "")})
 
 	if !m.workflowHandoff.IsOpen() {
 		t.Fatal("expected workflow handoff modal to open")
@@ -4486,7 +4486,7 @@ func TestModelWorkflowHandoffChangeModelOpensAttachedPickerAndUpdatesSelection(t
 	}, nil)
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 100, Height: 30})
 
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewWorkflowHandoffRequestedEvent("implement", ".steiner/plans/step-3", "handoff now", "")})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewWorkflowHandoffRequestedEvent("implement", ".steiner/plans/step-3", "handoff now", "")})
 	m = updateModel(t, m, tea.KeyPressMsg{Code: tea.KeyTab})
 	m = updateModel(t, m, tea.KeyPressMsg{Code: tea.KeyEnter})
 
@@ -4567,7 +4567,7 @@ func TestModelWorkflowHandoffChangeModelCancelPreservesSelection(t *testing.T) {
 	}, nil)
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 100, Height: 30})
 
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewWorkflowHandoffRequestedEvent("review", ".steiner/plans/step-3", "", "")})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewWorkflowHandoffRequestedEvent("review", ".steiner/plans/step-3", "", "")})
 	m = updateModel(t, m, tea.KeyPressMsg{Code: tea.KeyTab})
 	m = updateModel(t, m, tea.KeyPressMsg{Code: tea.KeyEnter})
 	m = updateModel(t, m, tea.KeyPressMsg{Code: tea.KeyDown})
@@ -4607,7 +4607,7 @@ func TestModelWorkflowHandoffDismissDeclinesAndKeepsTranscript(t *testing.T) {
 	m.content.AppendLine("existing transcript")
 	m.syncViewport()
 
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewWorkflowHandoffRequestedEvent("review", ".steiner/plans/step-3", "", "")})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewWorkflowHandoffRequestedEvent("review", ".steiner/plans/step-3", "", "")})
 	rendered := ansi.Strip(m.renderWorkflowHandoffModal())
 	for _, want := range []string{
 		"Continue to review?",
@@ -4640,15 +4640,15 @@ func TestModelWorkflowHandoffTerminalEventsCloseModalAndRestoreFocus(t *testing.
 	t.Parallel()
 	tests := []struct {
 		name  string
-		event output.Event
+		event evt.Event
 	}{
 		{
 			name:  "stop reason",
-			event: output.NewStopReasonEvent(1, "error", nil),
+			event: evt.NewStopReasonEvent(1, "error", nil),
 		},
 		{
 			name:  "run finished",
-			event: output.NewRunFinishedEvent(1, "cancelled", "", "", nil),
+			event: evt.NewRunFinishedEvent(1, "cancelled", "", "", nil),
 		},
 	}
 
@@ -4657,7 +4657,7 @@ func TestModelWorkflowHandoffTerminalEventsCloseModalAndRestoreFocus(t *testing.
 			t.Parallel()
 			m := newModel(Config{}, nil)
 			m = updateModel(t, m, tea.WindowSizeMsg{Width: 100, Height: 30})
-			m = updateModel(t, m, runtimeEventMsg{Event: output.NewWorkflowHandoffRequestedEvent("review", ".steiner/plans/step-3", "handoff now", "")})
+			m = updateModel(t, m, runtimeEventMsg{Event: evt.NewWorkflowHandoffRequestedEvent("review", ".steiner/plans/step-3", "handoff now", "")})
 
 			if !m.workflowHandoff.IsOpen() {
 				t.Fatal("workflowHandoff.IsOpen() = false, want true before terminal event")
@@ -4700,7 +4700,7 @@ func TestModelWorkflowHandoffAcceptClearsAndLaunchesNextWorkflow(t *testing.T) {
 	m.content.AppendLine("old transcript")
 	m.syncViewport()
 
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewWorkflowHandoffRequestedEvent("review", ".steiner/plans/step-3", "handoff now", "")})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewWorkflowHandoffRequestedEvent("review", ".steiner/plans/step-3", "handoff now", "")})
 	rendered := ansi.Strip(m.renderWorkflowHandoffModal())
 	for _, want := range []string{
 		"Continue to review?",
@@ -4736,10 +4736,10 @@ func TestModelWorkflowHandoffAcceptClearsAndLaunchesNextWorkflow(t *testing.T) {
 			t.Fatalf("session mutation before settlement: %T", a)
 		}
 	}
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewWorkflowHandoffAcceptedEvent("review", ".steiner/plans/step-3", "handoff now")})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewToolCallFinishedEvent(1, "workflow_handoff", "call_1", "", nil)})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewModelCallFinishedEvent(output.ModelCallFinishedParams{Turn: 1, ToolCalls: 1})})
-	_, settleCmd := m.Update(runtimeEventMsg{Event: output.NewStopReasonEvent(1, "workflow_handoff", nil)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewWorkflowHandoffAcceptedEvent("review", ".steiner/plans/step-3", "handoff now")})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewToolCallFinishedEvent(1, "workflow_handoff", "call_1", "", nil)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewModelCallFinishedEvent(evt.ModelCallFinishedParams{Turn: 1, ToolCalls: 1})})
+	_, settleCmd := m.Update(runtimeEventMsg{Event: evt.NewStopReasonEvent(1, "workflow_handoff", nil)})
 	if settleCmd == nil {
 		t.Fatal("workflow handoff stop returned no settlement command")
 	}
@@ -4792,7 +4792,7 @@ func TestModelWorkflowHandoffAcceptLaunchesLiteralPromptForBuildTarget(t *testin
 	m.syncViewport()
 
 	submission := "Implement the plan at .steiner/plans/step-9/plan.md. It is the complete record of what was agreed — read it before making any changes."
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewWorkflowHandoffRequestedEvent("build", ".steiner/plans/step-9", "handoff now", submission)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewWorkflowHandoffRequestedEvent("build", ".steiner/plans/step-9", "handoff now", submission)})
 	rendered := ansi.Strip(m.renderWorkflowHandoffModal())
 	for _, want := range []string{
 		"Continue to the next workflow?",
@@ -4828,10 +4828,10 @@ func TestModelWorkflowHandoffAcceptLaunchesLiteralPromptForBuildTarget(t *testin
 		}
 	}
 
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewWorkflowHandoffAcceptedEvent("build", ".steiner/plans/step-9", "handoff now")})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewToolCallFinishedEvent(1, "workflow_handoff", "call_1", "", nil)})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewModelCallFinishedEvent(output.ModelCallFinishedParams{Turn: 1, ToolCalls: 1})})
-	_, settleCmd := m.Update(runtimeEventMsg{Event: output.NewStopReasonEvent(1, "workflow_handoff", nil)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewWorkflowHandoffAcceptedEvent("build", ".steiner/plans/step-9", "handoff now")})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewToolCallFinishedEvent(1, "workflow_handoff", "call_1", "", nil)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewModelCallFinishedEvent(evt.ModelCallFinishedParams{Turn: 1, ToolCalls: 1})})
+	_, settleCmd := m.Update(runtimeEventMsg{Event: evt.NewStopReasonEvent(1, "workflow_handoff", nil)})
 	if settleCmd == nil {
 		t.Fatal("workflow handoff stop returned no settlement command")
 	}
@@ -4880,7 +4880,7 @@ func TestModelWorkflowHandoffAcceptSwitchFailureKeepsConversationAndSkipsLaunch(
 	m.content.AppendLine("old transcript")
 	m.syncViewport()
 
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewWorkflowHandoffRequestedEvent("review", ".steiner/plans/step-3", "handoff now", "")})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewWorkflowHandoffRequestedEvent("review", ".steiner/plans/step-3", "handoff now", "")})
 	m = updateModel(t, m, tea.KeyPressMsg{Code: tea.KeyEnter})
 	if m.workflowHandoff.IsOpen() {
 		t.Fatal("handoff modal stayed open after accept")
@@ -4929,12 +4929,12 @@ func TestModelWorkflowHandoffAcceptWithCurrentSessionModelDoesNotSwitch(t *testi
 	}, nil)
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 100, Height: 30})
 
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewWorkflowHandoffRequestedEvent("implement", ".steiner/plans/step-4", "", "")})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewWorkflowHandoffRequestedEvent("implement", ".steiner/plans/step-4", "", "")})
 	m = updateModel(t, m, tea.KeyPressMsg{Code: tea.KeyEnter})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewWorkflowHandoffAcceptedEvent("implement", ".steiner/plans/step-4", "")})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewToolCallFinishedEvent(1, "workflow_handoff", "call_1", "", nil)})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewModelCallFinishedEvent(output.ModelCallFinishedParams{Turn: 1, ToolCalls: 1})})
-	_, settleCmd := m.Update(runtimeEventMsg{Event: output.NewStopReasonEvent(1, "workflow_handoff", nil)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewWorkflowHandoffAcceptedEvent("implement", ".steiner/plans/step-4", "")})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewToolCallFinishedEvent(1, "workflow_handoff", "call_1", "", nil)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewModelCallFinishedEvent(evt.ModelCallFinishedParams{Turn: 1, ToolCalls: 1})})
+	_, settleCmd := m.Update(runtimeEventMsg{Event: evt.NewStopReasonEvent(1, "workflow_handoff", nil)})
 	if settleCmd == nil {
 		t.Fatal("workflow handoff stop returned no settlement command")
 	}
@@ -4953,7 +4953,7 @@ func TestModelTopLevelTerminalEventsPreserveStatusAndContentWithoutPriorBlur(t *
 	t.Parallel()
 	tests := []struct {
 		name        string
-		event       output.Event
+		event       evt.Event
 		wantMode    string
 		wantLabel   string
 		wantDetail  string
@@ -4961,7 +4961,7 @@ func TestModelTopLevelTerminalEventsPreserveStatusAndContentWithoutPriorBlur(t *
 	}{
 		{
 			name:        "stop reason",
-			event:       output.NewStopReasonEvent(1, "cancelled", nil),
+			event:       evt.NewStopReasonEvent(1, "cancelled", nil),
 			wantMode:    "cancelled",
 			wantLabel:   "stopped",
 			wantDetail:  "cancelled",
@@ -4969,7 +4969,7 @@ func TestModelTopLevelTerminalEventsPreserveStatusAndContentWithoutPriorBlur(t *
 		},
 		{
 			name:        "run finished",
-			event:       output.NewRunFinishedEvent(1, "error", "", "", nil),
+			event:       evt.NewRunFinishedEvent(1, "error", "", "", nil),
 			wantMode:    "error",
 			wantLabel:   "run finished",
 			wantDetail:  "error",
@@ -5017,7 +5017,7 @@ func TestModelScopedTerminalEventDoesNotChangeMainComposerState(t *testing.T) {
 	t.Parallel()
 	m := newModel(Config{}, nil)
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 20})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewApprovalRequestedEvent(output.ApprovalEventParams{Turn: 1, Tool: "bash", RequestID: "req-bash", Mode: "prompt", Preview: `{"command":"pwd"}`, Kind: "path"})})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewApprovalRequestedEvent(evt.ApprovalEventParams{Turn: 1, Tool: "bash", RequestID: "req-bash", Mode: "prompt", Preview: `{"command":"pwd"}`, Kind: "path"})})
 	if m.input.Focused() {
 		t.Fatal("input.Focused() = true, want false while approval is open")
 	}
@@ -5025,7 +5025,7 @@ func TestModelScopedTerminalEventDoesNotChangeMainComposerState(t *testing.T) {
 		t.Fatal("approval.active = false, want true before scoped event")
 	}
 
-	scoped := output.WithAgentScope(output.NewStopReasonEvent(1, "error", nil), "child-1")
+	scoped := evt.WithAgentScope(evt.NewStopReasonEvent(1, "error", nil), "child-1")
 	m = updateModel(t, m, runtimeEventMsg{Event: scoped})
 
 	if !m.approval.active {
@@ -5081,7 +5081,7 @@ func TestContentBlocksCacheInvalidationOnDirtySegment(t *testing.T) {
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
 
 	// Add content and populate cache.
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewAssistantChunkEventWithSource(1, "test content", output.ChunkSourceAssistant)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewAssistantChunkEventWithSource(1, "test content", evt.ChunkSourceAssistant)})
 	firstCall := m.content.String(80)
 
 	// Mark a segment dirty and verify cache is invalidated.
@@ -5101,7 +5101,7 @@ func TestContentBlocksCacheInvalidationOnWidthChange(t *testing.T) {
 
 	// Add long content that wraps differently at different widths.
 	longContent := strings.Repeat("word ", 100)
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewAssistantChunkEventWithSource(1, longContent, output.ChunkSourceAssistant)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewAssistantChunkEventWithSource(1, longContent, evt.ChunkSourceAssistant)})
 	result1 := m.content.String(40)
 	width1 := m.content.stringCacheWidth
 
@@ -5134,7 +5134,7 @@ func TestHiddenThinkingSegmentCleared(t *testing.T) {
 			body: "thinking content",
 		},
 	})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewAssistantChunkEventWithSource(1, "regular content", output.ChunkSourceAssistant)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewAssistantChunkEventWithSource(1, "regular content", evt.ChunkSourceAssistant)})
 
 	// With thinking hidden, skipHiddenSegment should clear renderDirty.
 	m.content.showThinking = false
@@ -5151,12 +5151,12 @@ func TestContentBlocksCacheInvalidationOnActiveDelegation(t *testing.T) {
 	m := newModel(Config{}, nil)
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
 
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewAssistantChunkEventWithSource(1, "test", output.ChunkSourceAssistant)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewAssistantChunkEventWithSource(1, "test", evt.ChunkSourceAssistant)})
 	m.content.streaming = false // Stop streaming so cache behavior is measurable.
 	cache1 := m.content.String(80)
 
 	// Create actual delegation segment with active status.
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewDelegationStartedEvent(agentOcc("agent_1"), "test task", "", "")})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewDelegationStartedEvent(agentOcc("agent_1"), "test task", "", "")})
 	cache2 := m.content.String(80)
 
 	// With active delegation, checkBufferDirty returns true (forces rebuild).
@@ -5175,7 +5175,7 @@ func TestScrollbarCacheInvalidationOnScroll(t *testing.T) {
 
 	// Add enough content to require scrollbar.
 	longContent := strings.Repeat("line of content\n", 100)
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewAssistantChunkEventWithSource(1, longContent, output.ChunkSourceAssistant)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewAssistantChunkEventWithSource(1, longContent, evt.ChunkSourceAssistant)})
 
 	// Prepare viewport content.
 	m.syncViewport()
@@ -5886,7 +5886,7 @@ func TestViewportSelectionSurvivesDragEndOnUserSeparator(t *testing.T) {
 	m := newModel(Config{}, nil)
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
 	m.content.AppendUser("select this user line")
-	m.content.AppendEvent(output.NewDelegationStartedEvent(agentOcc("child-1"), "do work", "", ""))
+	m.content.AppendEvent(evt.NewDelegationStartedEvent(agentOcc("child-1"), "do work", "", ""))
 	m.syncViewport()
 
 	// The blank separator line between the user segment and the delegation box
@@ -5951,7 +5951,7 @@ func TestViewportSelectionRemapsWhenContentShiftsAboveUnanchoredEndpoint(t *test
 		{kind: segmentThinkingBlock, thinkData: &thinkingBlockData{body: "secret reasoning", collapsed: true}, renderDirty: true},
 	}
 	m.content.AppendUser("select this user line")
-	m.content.AppendEvent(output.NewDelegationStartedEvent(agentOcc("child-1"), "do work", "", ""))
+	m.content.AppendEvent(evt.NewDelegationStartedEvent(agentOcc("child-1"), "do work", "", ""))
 	m.syncViewport()
 
 	// The blank separator below the user segment maps to no segment; the drag
@@ -6008,7 +6008,7 @@ func TestViewportSelectionDragSnapsBlankLineViaMouseHandlers(t *testing.T) {
 	m := newModel(Config{}, nil)
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
 	m.content.AppendUser("select this user line")
-	m.content.AppendEvent(output.NewDelegationStartedEvent(agentOcc("child-1"), "do work", "", ""))
+	m.content.AppendEvent(evt.NewDelegationStartedEvent(agentOcc("child-1"), "do work", "", ""))
 	m.syncViewport()
 
 	userLine, _, blankLine := findUserLineAndUnmappableLine(t, m, "select this user line")
@@ -6406,7 +6406,7 @@ func TestClearConversationRefusesDuringCompaction(t *testing.T) {
 func TestClearConversationRefusesDuringActiveToolCalls(t *testing.T) {
 	t.Parallel()
 	m := newModel(Config{}, nil)
-	m.content.AppendEvent(output.NewToolCallStartedEvent(1, "bash", "call-1", nil))
+	m.content.AppendEvent(evt.NewToolCallStartedEvent(1, "bash", "call-1", nil))
 
 	m.executeClearAction()
 
@@ -6489,7 +6489,7 @@ func TestWorkflowHandoffNilControllerRefusesAcceptance(t *testing.T) {
 	m.content.AppendLine("old transcript")
 	hookCalls := 0
 	m.clearConversationHooks = func() { hookCalls++ }
-	m.workflowHandoff = openWorkflowHandoffModal(80, 24, output.WorkflowHandoffEvent{
+	m.workflowHandoff = openWorkflowHandoffModal(80, 24, evt.WorkflowHandoffEvent{
 		Next:   "review",
 		Target: ".steiner/plans/step-3",
 	}, interactive.WorkflowHandoffModelSelection{})
@@ -6514,9 +6514,9 @@ func TestWorkflowHandoffAcceptKeepsActiveToolCallUntilSettlement(t *testing.T) {
 	ctrl := &testController{config: workflowHandoffConfig()}
 	m := newModel(Config{Controller: ctrl}, nil)
 	m.content.AppendLine("old transcript")
-	m.content.appendToolCallStartedEvent(output.Event{
-		Type: output.EventTypeToolCallStarted,
-		Payload: output.ToolCallStartedEvent{
+	m.content.appendToolCallStartedEvent(evt.Event{
+		Type: evt.EventTypeToolCallStarted,
+		Payload: evt.ToolCallStartedEvent{
 			Tool:   "workflow_handoff",
 			CallID: "call-1",
 		},
@@ -6524,7 +6524,7 @@ func TestWorkflowHandoffAcceptKeepsActiveToolCallUntilSettlement(t *testing.T) {
 	if !m.content.HasActiveToolCalls() {
 		t.Fatal("setup: expected active tool call to be registered")
 	}
-	m.workflowHandoff = openWorkflowHandoffModal(80, 24, output.WorkflowHandoffEvent{
+	m.workflowHandoff = openWorkflowHandoffModal(80, 24, evt.WorkflowHandoffEvent{
 		Next:   "review",
 		Target: ".steiner/plans/step-3",
 	}, interactive.WorkflowHandoffModelSelection{})
@@ -6537,7 +6537,7 @@ func TestWorkflowHandoffAcceptKeepsActiveToolCallUntilSettlement(t *testing.T) {
 	if !accepted.content.HasActiveToolCalls() || !strings.Contains(accepted.content.String(accepted.viewport.Width()), "old transcript") {
 		t.Fatal("accept did not retain active tool call and transcript")
 	}
-	accepted = updateModel(t, accepted, runtimeEventMsg{Event: output.NewToolCallFinishedEvent(1, "workflow_handoff", "call-1", "", nil)})
+	accepted = updateModel(t, accepted, runtimeEventMsg{Event: evt.NewToolCallFinishedEvent(1, "workflow_handoff", "call-1", "", nil)})
 	accepted = settleMessage(t, accepted)
 	if strings.Contains(accepted.content.String(accepted.viewport.Width()), "old transcript") || ctrl.countByType(interactive.ClearConversation{}) != 1 {
 		t.Fatal("settlement did not clear transcript after driver acceptance")

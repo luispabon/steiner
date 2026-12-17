@@ -1,6 +1,7 @@
 package output
 
 import (
+	"github.com/luispabon/steiner/internal/evt"
 	"slices"
 	"strings"
 	"testing"
@@ -9,12 +10,12 @@ import (
 func TestFormatContextDiagnosticsEvent(t *testing.T) {
 	tests := []struct {
 		name    string
-		payload ContextDiagnosticsEvent
+		payload evt.ContextDiagnosticsEvent
 		check   func(t *testing.T, result string)
 	}{
 		{
 			name: "budget kind with bytes",
-			payload: ContextDiagnosticsEvent{
+			payload: evt.ContextDiagnosticsEvent{
 				Kind:        "budget",
 				Scope:       "context",
 				UsedBytes:   500,
@@ -32,7 +33,7 @@ func TestFormatContextDiagnosticsEvent(t *testing.T) {
 		},
 		{
 			name: "budget kind with tokens",
-			payload: ContextDiagnosticsEvent{
+			payload: evt.ContextDiagnosticsEvent{
 				Kind:                      "budget",
 				PromptTokens:              100,
 				ContextWindow:             4096,
@@ -57,7 +58,7 @@ func TestFormatContextDiagnosticsEvent(t *testing.T) {
 		},
 		{
 			name: "compaction kind",
-			payload: ContextDiagnosticsEvent{
+			payload: evt.ContextDiagnosticsEvent{
 				Kind:               "compaction",
 				SummarizedMessages: 20,
 				RetainedMessages:   8,
@@ -74,7 +75,7 @@ func TestFormatContextDiagnosticsEvent(t *testing.T) {
 		},
 		{
 			name: "file_annotation kind",
-			payload: ContextDiagnosticsEvent{
+			payload: evt.ContextDiagnosticsEvent{
 				Kind:   "file_annotation",
 				Action: "read",
 				Path:   "/tmp/test.txt",
@@ -91,7 +92,7 @@ func TestFormatContextDiagnosticsEvent(t *testing.T) {
 		},
 		{
 			name: "session_health kind",
-			payload: ContextDiagnosticsEvent{
+			payload: evt.ContextDiagnosticsEvent{
 				Kind:            "session_health",
 				CompactionCount: 3,
 				Severity:        "warn",
@@ -107,7 +108,7 @@ func TestFormatContextDiagnosticsEvent(t *testing.T) {
 		},
 		{
 			name: "unknown kind",
-			payload: ContextDiagnosticsEvent{
+			payload: evt.ContextDiagnosticsEvent{
 				Kind:  "unknown_diagnostic",
 				Scope: "test",
 			},
@@ -122,7 +123,7 @@ func TestFormatContextDiagnosticsEvent(t *testing.T) {
 		},
 		{
 			name: "empty kind defaults to diagnostic",
-			payload: ContextDiagnosticsEvent{
+			payload: evt.ContextDiagnosticsEvent{
 				Kind: "",
 			},
 			check: func(t *testing.T, result string) {
@@ -149,7 +150,7 @@ func TestFormatAnyContextDiagnosticsEvent(t *testing.T) {
 	}{
 		{
 			name: "typed compaction event",
-			payload: ContextCompactionEvent{
+			payload: evt.ContextCompactionEvent{
 				SummarizedMessages:      3,
 				RetainedMessages:        4,
 				RetainedUnits:           1,
@@ -167,7 +168,7 @@ func TestFormatAnyContextDiagnosticsEvent(t *testing.T) {
 		},
 		{
 			name: "typed session health event",
-			payload: ContextSessionHealthEvent{
+			payload: evt.ContextSessionHealthEvent{
 				CompactionCount: 2,
 				Severity:        "info",
 			},
@@ -185,7 +186,7 @@ func TestFormatAnyContextDiagnosticsEvent(t *testing.T) {
 		},
 		{
 			name: "typed budget event",
-			payload: ContextBudgetEvent{
+			payload: evt.ContextBudgetEvent{
 				UsedBytes:   100,
 				BudgetBytes: 500,
 			},
@@ -197,7 +198,7 @@ func TestFormatAnyContextDiagnosticsEvent(t *testing.T) {
 		},
 		{
 			name: "typed file annotation event",
-			payload: ContextFileAnnotationEvent{
+			payload: evt.ContextFileAnnotationEvent{
 				Action: "skip",
 				Path:   "file.txt",
 			},
@@ -238,12 +239,12 @@ func TestFormatAnyContextDiagnosticsEvent(t *testing.T) {
 func TestFormatCompactionUsage(t *testing.T) {
 	tests := []struct {
 		name    string
-		payload ContextDiagnosticsEvent
+		payload evt.ContextDiagnosticsEvent
 		want    []string
 	}{
 		{
 			name: "all zero",
-			payload: ContextDiagnosticsEvent{
+			payload: evt.ContextDiagnosticsEvent{
 				BeforePromptTokens: 0,
 				BeforeUsagePercent: 0,
 				AfterPromptTokens:  0,
@@ -253,7 +254,7 @@ func TestFormatCompactionUsage(t *testing.T) {
 		},
 		{
 			name: "before tokens set",
-			payload: ContextDiagnosticsEvent{
+			payload: evt.ContextDiagnosticsEvent{
 				BeforePromptTokens: 100,
 				BeforeUsagePercent: 50.0,
 				AfterPromptTokens:  80,
@@ -266,7 +267,7 @@ func TestFormatCompactionUsage(t *testing.T) {
 		},
 		{
 			name: "only after tokens",
-			payload: ContextDiagnosticsEvent{
+			payload: evt.ContextDiagnosticsEvent{
 				AfterPromptTokens: 50,
 				AfterUsagePercent: 25.0,
 			},
@@ -277,7 +278,7 @@ func TestFormatCompactionUsage(t *testing.T) {
 		},
 		{
 			name: "fractional percentages",
-			payload: ContextDiagnosticsEvent{
+			payload: evt.ContextDiagnosticsEvent{
 				BeforePromptTokens: 1000,
 				BeforeUsagePercent: 33.333,
 				AfterPromptTokens:  900,
@@ -301,7 +302,7 @@ func TestFormatCompactionUsage(t *testing.T) {
 }
 
 func TestFormatContextBudgetSummaryExactOrdering(t *testing.T) {
-	base := ContextDiagnosticsEvent{
+	base := evt.ContextDiagnosticsEvent{
 		PromptTokens:        100,
 		ContextWindow:       4096,
 		ContextUsagePercent: 42.5,
@@ -433,12 +434,12 @@ func TestFormatPercent(t *testing.T) {
 func TestCompactionSummaryPreview(t *testing.T) {
 	tests := []struct {
 		name    string
-		payload ContextDiagnosticsEvent
+		payload evt.ContextDiagnosticsEvent
 		want    string
 	}{
 		{
 			name: "title and preview",
-			payload: ContextDiagnosticsEvent{
+			payload: evt.ContextDiagnosticsEvent{
 				SummaryTitle:   "Summary",
 				SummaryPreview: "This is a preview",
 			},
@@ -446,26 +447,26 @@ func TestCompactionSummaryPreview(t *testing.T) {
 		},
 		{
 			name: "title only",
-			payload: ContextDiagnosticsEvent{
+			payload: evt.ContextDiagnosticsEvent{
 				SummaryTitle: "Just Title",
 			},
 			want: "Just Title",
 		},
 		{
 			name: "preview only",
-			payload: ContextDiagnosticsEvent{
+			payload: evt.ContextDiagnosticsEvent{
 				SummaryPreview: "Just preview",
 			},
 			want: "Just preview",
 		},
 		{
 			name:    "empty",
-			payload: ContextDiagnosticsEvent{},
+			payload: evt.ContextDiagnosticsEvent{},
 			want:    "",
 		},
 		{
 			name: "whitespace stripped",
-			payload: ContextDiagnosticsEvent{
+			payload: evt.ContextDiagnosticsEvent{
 				SummaryTitle:   "  Title  ",
 				SummaryPreview: "  Preview  ",
 			},
@@ -486,13 +487,13 @@ func TestCompactionSummaryPreview(t *testing.T) {
 func TestFormatDiagnosticHeadline(t *testing.T) {
 	tests := []struct {
 		name    string
-		payload ContextDiagnosticsEvent
+		payload evt.ContextDiagnosticsEvent
 		subject string
 		check   func(t *testing.T, result string)
 	}{
 		{
 			name: "with severity",
-			payload: ContextDiagnosticsEvent{
+			payload: evt.ContextDiagnosticsEvent{
 				Severity: "warn",
 			},
 			subject: "compaction",
@@ -504,7 +505,7 @@ func TestFormatDiagnosticHeadline(t *testing.T) {
 		},
 		{
 			name: "with turn",
-			payload: ContextDiagnosticsEvent{
+			payload: evt.ContextDiagnosticsEvent{
 				Turn: 5,
 			},
 			subject: "budget",
@@ -516,7 +517,7 @@ func TestFormatDiagnosticHeadline(t *testing.T) {
 		},
 		{
 			name: "compaction subject includes counts",
-			payload: ContextDiagnosticsEvent{
+			payload: evt.ContextDiagnosticsEvent{
 				SummarizedMessages: 8,
 				RetainedMessages:   3,
 				RetainedUnits:      2,
@@ -541,12 +542,12 @@ func TestFormatDiagnosticHeadline(t *testing.T) {
 func TestFormatDiagnosticEscalation(t *testing.T) {
 	tests := []struct {
 		name    string
-		payload ContextDiagnosticsEvent
+		payload evt.ContextDiagnosticsEvent
 		check   func(t *testing.T, result []string)
 	}{
 		{
 			name: "with session state",
-			payload: ContextDiagnosticsEvent{
+			payload: evt.ContextDiagnosticsEvent{
 				SessionState: "degraded",
 			},
 			check: func(t *testing.T, result []string) {
@@ -567,7 +568,7 @@ func TestFormatDiagnosticEscalation(t *testing.T) {
 		},
 		{
 			name: "with restart guidance",
-			payload: ContextDiagnosticsEvent{
+			payload: evt.ContextDiagnosticsEvent{
 				RestartGuidance: "start fresh",
 			},
 			check: func(t *testing.T, result []string) {
@@ -588,7 +589,7 @@ func TestFormatDiagnosticEscalation(t *testing.T) {
 		},
 		{
 			name: "budget kind with compactions",
-			payload: ContextDiagnosticsEvent{
+			payload: evt.ContextDiagnosticsEvent{
 				Kind:            "budget",
 				CompactionCount: 3,
 			},
@@ -617,7 +618,7 @@ func TestFormatDiagnosticEscalation(t *testing.T) {
 }
 
 func TestFormatGenericContextDiagnostics(t *testing.T) {
-	payload := ContextDiagnosticsEvent{
+	payload := evt.ContextDiagnosticsEvent{
 		Kind:  "custom_kind",
 		Scope: "custom_scope",
 		Turn:  7,

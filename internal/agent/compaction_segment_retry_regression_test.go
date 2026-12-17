@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 )
@@ -108,11 +108,11 @@ func TestSegmentedRetrySteeredNoFitKeepsStateAndReportsFailure(t *testing.T) {
 	}
 	var failed bool
 	for _, event := range rec.snapshot() {
-		if event.Type != output.EventTypeContextDiagnostics {
+		if event.Type != evt.EventTypeContextDiagnostics {
 			continue
 		}
-		payload, ok := output.AsContextCompactionEvent(event.Payload)
-		if ok && payload.CompactionResult == output.CompactionResultFailed {
+		payload, ok := evt.AsContextCompactionEvent(event.Payload)
+		if ok && payload.CompactionResult == evt.CompactionResultFailed {
 			failed = payload.SummaryFailureReason == summaryFailRetryNoFit && payload.SummaryAttempts == 1
 		}
 	}
@@ -200,7 +200,7 @@ func TestSegmentedPlainEmptySourceDropsBlockOnlyAndRetainsSummary(t *testing.T) 
 	if outcome.segmentDecision == nil || outcome.segmentDecision.Reason != segmentReasonEmptySource {
 		t.Fatalf("plain outcome decision = %+v, want empty-source fallback", outcome.segmentDecision)
 	}
-	if outcome.RequestBlock != output.RequestBlockCarried {
+	if outcome.RequestBlock != evt.RequestBlockCarried {
 		t.Fatalf("plain outcome request block = %q, want carried", outcome.RequestBlock)
 	}
 	// The state below is synthetic on purpose. A summarizer must return text, so
@@ -231,7 +231,7 @@ func TestSegmentedPlainEmptySourceDropsBlockOnlyAndRetainsSummary(t *testing.T) 
 	if len(prefix) != 1 || prefix[0].Segment != nil || prefix[0].Content != "" {
 		t.Fatalf("plain summary prefix = %+v, want one preserved empty summary", prefix)
 	}
-	if adopted.SummaryText != "" || adopted.RequestBlock != output.RequestBlockDropped {
+	if adopted.SummaryText != "" || adopted.RequestBlock != evt.RequestBlockDropped {
 		t.Fatalf("adopted summary = %q, block status = %q, want retained empty body and dropped block", adopted.SummaryText, adopted.RequestBlock)
 	}
 }

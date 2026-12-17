@@ -7,22 +7,22 @@ import (
 	"time"
 
 	"github.com/luispabon/steiner/internal/agent"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/tool"
 )
 
 type blockedAcceptedSink struct {
 	entered chan struct{}
 	release chan struct{}
-	queued  chan output.Event
+	queued  chan evt.Event
 	enabled *atomic.Bool
 }
 
-func (s blockedAcceptedSink) Emit(event output.Event) {
-	if event.Type == output.EventTypeDelegationQueued && s.queued != nil {
+func (s blockedAcceptedSink) Emit(event evt.Event) {
+	if event.Type == evt.EventTypeDelegationQueued && s.queued != nil {
 		s.queued <- event
 	}
-	if event.Type == output.EventTypeDelegationAccepted && (s.enabled == nil || s.enabled.Load()) {
+	if event.Type == evt.EventTypeDelegationAccepted && (s.enabled == nil || s.enabled.Load()) {
 		close(s.entered)
 		<-s.release
 	}

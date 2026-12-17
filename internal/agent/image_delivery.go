@@ -9,7 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 // ImageReference contains image metadata without image payload bytes.
@@ -366,14 +366,14 @@ func clearImageDeliveryPermits(lineage ConversationLineage) ConversationLineage 
 }
 
 // imageDeliveryFailedEvent builds the bounded failure event for records.
-func imageDeliveryFailedEvent(attemptID, cause string, records []ImageRecoveryRecord) output.Event {
-	out := make([]output.ImageDeliveryRecord, 0, len(records))
+func imageDeliveryFailedEvent(attemptID, cause string, records []ImageRecoveryRecord) evt.Event {
+	out := make([]evt.ImageDeliveryRecord, 0, len(records))
 	for _, record := range records {
-		recordOut := output.ImageDeliveryRecord{ID: record.ID, Text: record.Text, Status: string(record.Status)}
+		recordOut := evt.ImageDeliveryRecord{ID: record.ID, Text: record.Text, Status: string(record.Status)}
 		for _, image := range record.Images {
-			recordOut.Images = append(recordOut.Images, output.ImageDeliveryRef{ID: image.ID, FilePath: image.FilePath, MediaType: image.MediaType, Width: image.Width, Height: image.Height, SizeBytes: image.SizeBytes})
+			recordOut.Images = append(recordOut.Images, evt.ImageDeliveryRef{ID: image.ID, FilePath: image.FilePath, MediaType: image.MediaType, Width: image.Width, Height: image.Height, SizeBytes: image.SizeBytes})
 		}
 		out = append(out, recordOut)
 	}
-	return output.NewImageDeliveryFailedEvent(attemptID, cause, out)
+	return evt.NewImageDeliveryFailedEvent(attemptID, cause, out)
 }

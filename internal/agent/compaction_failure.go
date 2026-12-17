@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 )
@@ -28,7 +28,7 @@ type compactionSummaryError struct {
 	Attempts  int
 	ToolCalls int
 	// Details lists every reply of the stage in order, with its classification.
-	Details []output.CompactionSummaryAttempt
+	Details []evt.CompactionSummaryAttempt
 }
 
 // Error describes the failure by its reason.
@@ -64,7 +64,7 @@ func CompactionFailureReported(err error) bool {
 // adopted no state and marks err as reported. Cancellation is not reported: the
 // caller closes that run with its own skipped event. With no sink nothing is
 // emitted, so err is returned unmarked and the caller still closes the run.
-func reportCompactionFailure(sink output.EventSink, turn int, stages []output.ContextCompactionStage, err error) error {
+func reportCompactionFailure(sink evt.EventSink, turn int, stages []evt.ContextCompactionStage, err error) error {
 	if err == nil || sink == nil || errors.Is(err, context.Canceled) {
 		return err
 	}
@@ -78,20 +78,20 @@ func reportCompactionFailure(sink output.EventSink, turn int, stages []output.Co
 // carries its attempts, reason and tool-call count. A newest unit that does not
 // fit the main budget also appends its failed emergency stage with the breakdown
 // the error measured.
-func emitCompactionFailedDiagnostics(sink output.EventSink, turn int, stages []output.ContextCompactionStage, err error) {
-	payload := output.ContextDiagnosticsEvent{
+func emitCompactionFailedDiagnostics(sink evt.EventSink, turn int, stages []evt.ContextCompactionStage, err error) {
+	payload := evt.ContextDiagnosticsEvent{
 		Kind:  "compaction",
 		Scope: "conversation",
 		Turn:  turn,
 		// "skipped" keeps the TUI on its skipped banner: other non-compacting severities render as a finished compaction and reset the budget.
 		Severity:         "skipped",
-		CompactionResult: output.CompactionResultFailed,
+		CompactionResult: evt.CompactionResultFailed,
 		Notes:            []string{"compaction failed: " + err.Error()},
 	}
 	payload.ProviderErrorClass, payload.HTTPStatus = compactionProviderErrorFields(err)
 	var tooLarge *compactionTailTooLargeError
 	if errors.As(err, &tooLarge) {
-		stages = append(stages, output.ContextCompactionStage{
+		stages = append(stages, evt.ContextCompactionStage{
 			Stage:           string(prompt.CompactionModeEmergency),
 			RetainedUnits:   emergencyCompactionRetainTurns,
 			RetainedTokens:  tooLarge.RetainedTokens,
@@ -108,7 +108,7 @@ func emitCompactionFailedDiagnostics(sink output.EventSink, turn int, stages []o
 		payload.SummaryAttemptDetails = summaryErr.Details
 	}
 	payload.Stages = stages
-	emitEvent(sink, output.NewContextDiagnosticsEvent(payload))
+	emitEvent(sink, evt.NewContextDiagnosticsEvent(payload))
 }
 
 // compactionProviderErrorFields returns the provider error class and HTTP status

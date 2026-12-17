@@ -6,16 +6,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/provider"
 )
 
 // modelCallFinishedPayloads returns the ModelCallFinishedEvent payloads in
 // events, in emission order.
-func modelCallFinishedPayloads(events []output.Event) []output.ModelCallFinishedEvent {
-	var out []output.ModelCallFinishedEvent
+func modelCallFinishedPayloads(events []evt.Event) []evt.ModelCallFinishedEvent {
+	var out []evt.ModelCallFinishedEvent
 	for _, event := range events {
-		if payload, ok := event.Payload.(output.ModelCallFinishedEvent); ok {
+		if payload, ok := event.Payload.(evt.ModelCallFinishedEvent); ok {
 			out = append(out, payload)
 		}
 	}
@@ -61,13 +61,13 @@ func TestModelCallFinishedCarriesPromptCacheDeadline(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			var events []output.Event
+			var events []evt.Event
 			prov := &fakeProvider{responses: []provider.ChatResponse{{
 				Message:      provider.Message{Role: provider.MessageRoleAssistant, Content: "ok"},
 				FinishReason: "stop",
 			}}}
 			req := mainRequestRun(prov, &steppingClock{base: start})
-			req.Events = output.SinkFunc(func(event output.Event) { events = append(events, event) })
+			req.Events = evt.SinkFunc(func(event evt.Event) { events = append(events, event) })
 			req.CompactionFallback = tt.fallback
 			req.PromptCacheTTL = tt.ttl
 
@@ -97,12 +97,12 @@ func TestModelCallFinishedFailureAndCancellationAreNotSuccess(t *testing.T) {
 
 	t.Run("provider error", func(t *testing.T) {
 		t.Parallel()
-		var events []output.Event
+		var events []evt.Event
 		prov := &fakeProvider{chatFn: func(context.Context, provider.ChatRequest) (provider.ChatResponse, error) {
 			return provider.ChatResponse{}, errors.New("upstream failed")
 		}}
 		req := mainRequestRun(prov, &steppingClock{base: start})
-		req.Events = output.SinkFunc(func(event output.Event) { events = append(events, event) })
+		req.Events = evt.SinkFunc(func(event evt.Event) { events = append(events, event) })
 		req.CompactionFallback = CompactionFallback{After: 5 * time.Minute, Resolve: func(context.Context) (CompactionTarget, error) {
 			return CompactionTarget{}, nil
 		}}
@@ -125,7 +125,7 @@ func TestModelCallFinishedFailureAndCancellationAreNotSuccess(t *testing.T) {
 
 	t.Run("cancellation", func(t *testing.T) {
 		t.Parallel()
-		var events []output.Event
+		var events []evt.Event
 		ctx, cancel := context.WithCancel(context.Background())
 		t.Cleanup(cancel)
 		prov := &fakeProvider{chatFn: func(context.Context, provider.ChatRequest) (provider.ChatResponse, error) {
@@ -133,7 +133,7 @@ func TestModelCallFinishedFailureAndCancellationAreNotSuccess(t *testing.T) {
 			return provider.ChatResponse{}, ctx.Err()
 		}}
 		req := mainRequestRun(prov, &steppingClock{base: start})
-		req.Events = output.SinkFunc(func(event output.Event) { events = append(events, event) })
+		req.Events = evt.SinkFunc(func(event evt.Event) { events = append(events, event) })
 		req.CompactionFallback = CompactionFallback{After: 5 * time.Minute, Resolve: func(context.Context) (CompactionTarget, error) {
 			return CompactionTarget{}, nil
 		}}

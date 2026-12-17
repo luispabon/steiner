@@ -2,6 +2,7 @@ package output
 
 import (
 	"bytes"
+	"github.com/luispabon/steiner/internal/evt"
 	"strings"
 	"testing"
 )
@@ -13,7 +14,7 @@ func TestPlainRendererSanitizesApprovalPreview(t *testing.T) {
 	t.Parallel()
 
 	const raw = "{\"query\":\"\x1b]0;pwned\x07visible\r\"}"
-	event := NewApprovalRequestedEvent(ApprovalEventParams{
+	event := evt.NewApprovalRequestedEvent(evt.ApprovalEventParams{
 		Turn:     1,
 		Tool:     "mcp__srv__search",
 		CallID:   "call-1",
@@ -33,7 +34,7 @@ func TestPlainRendererSanitizesApprovalPreview(t *testing.T) {
 	if !strings.Contains(out, "visible") {
 		t.Errorf("plain approval output = %q, want visible text kept", out)
 	}
-	payload, ok := event.Payload.(ApprovalEvent)
+	payload, ok := event.Payload.(evt.ApprovalEvent)
 	if !ok {
 		t.Fatalf("payload type = %T, want ApprovalEvent", event.Payload)
 	}

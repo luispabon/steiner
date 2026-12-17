@@ -10,8 +10,8 @@ import (
 	sdk "github.com/caelis-labs/acp-go-sdk"
 
 	"github.com/luispabon/steiner/internal/agent"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/interactive"
-	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/tool"
 )
 
@@ -63,7 +63,7 @@ func TestProtocolHandoffAcceptContinuesOwner(t *testing.T) {
 				if !resp.Accepted {
 					return interactive.RunResult{}, fmt.Errorf("workflow handoff accepted = false, want true")
 				}
-				live.EventSink().Emit(output.NewStopReasonEvent(1, string(agent.StopReasonWorkflowHandoff), nil))
+				live.EventSink().Emit(evt.NewStopReasonEvent(1, string(agent.StopReasonWorkflowHandoff), nil))
 				return interactive.RunResult{Conversation: in.Conversation, StopReason: agent.StopReasonWorkflowHandoff}, nil
 			case 2:
 				if releaseSecond.wait(ctx) {

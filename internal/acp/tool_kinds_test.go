@@ -10,7 +10,7 @@ import (
 
 	sdk "github.com/caelis-labs/acp-go-sdk"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 func TestToolKindTable(t *testing.T) {
@@ -69,21 +69,21 @@ func TestToolKindTable(t *testing.T) {
 func TestTranslateToolEventRejectsMalformedInput(t *testing.T) {
 	tests := []struct {
 		name  string
-		event output.Event
+		event evt.Event
 	}{
-		{name: "unrelated type", event: output.Event{Type: output.EventTypeAssistantChunk, Payload: output.AssistantChunkEvent{Content: "hi"}}},
-		{name: "nil payload", event: output.Event{Type: output.EventTypeToolCallStarted}},
-		{name: "wrong started payload", event: output.Event{
-			Type:    output.EventTypeToolCallStarted,
-			Payload: output.NewToolCallFinishedEvent(1, "read", "call-1", "ok", nil).Payload,
+		{name: "unrelated type", event: evt.Event{Type: evt.EventTypeAssistantChunk, Payload: evt.AssistantChunkEvent{Content: "hi"}}},
+		{name: "nil payload", event: evt.Event{Type: evt.EventTypeToolCallStarted}},
+		{name: "wrong started payload", event: evt.Event{
+			Type:    evt.EventTypeToolCallStarted,
+			Payload: evt.NewToolCallFinishedEvent(1, "read", "call-1", "ok", nil).Payload,
 		}},
-		{name: "wrong finished payload", event: output.Event{
-			Type:    output.EventTypeToolCallFinished,
-			Payload: output.NewToolCallStartedEvent(1, "read", "call-1", nil).Payload,
+		{name: "wrong finished payload", event: evt.Event{
+			Type:    evt.EventTypeToolCallFinished,
+			Payload: evt.NewToolCallStartedEvent(1, "read", "call-1", nil).Payload,
 		}},
-		{name: "started missing call id", event: output.NewToolCallStartedEvent(1, "read", "", map[string]any{"path": "a.go"})},
-		{name: "started whitespace call id", event: output.NewToolCallStartedEvent(1, "read", "   ", nil)},
-		{name: "finished missing call id", event: output.NewToolCallFinishedEvent(1, "read", "", "ok", nil)},
+		{name: "started missing call id", event: evt.NewToolCallStartedEvent(1, "read", "", map[string]any{"path": "a.go"})},
+		{name: "started whitespace call id", event: evt.NewToolCallStartedEvent(1, "read", "   ", nil)},
+		{name: "finished missing call id", event: evt.NewToolCallFinishedEvent(1, "read", "", "ok", nil)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -246,7 +246,7 @@ func TestTranslateToolCallStarted(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			original := cloneAnyMap(tt.args)
-			ev := output.NewToolCallStartedEvent(1, tt.tool, tt.callID, tt.args)
+			ev := evt.NewToolCallStartedEvent(1, tt.tool, tt.callID, tt.args)
 			update, ok := translateToolEvent(ev)
 			if !ok {
 				t.Fatal("translateToolEvent() ok = false, want true")
@@ -298,31 +298,31 @@ func TestTranslateToolCallStarted(t *testing.T) {
 func TestTranslateToolCallFinishedStatusAndContent(t *testing.T) {
 	tests := []struct {
 		name        string
-		payload     output.ToolCallFinishedEvent
+		payload     evt.ToolCallFinishedEvent
 		wantStatus  sdk.ToolCallStatus
 		wantContent string
 	}{
 		{
 			name:        "completed",
-			payload:     output.ToolCallFinishedEvent{Turn: 1, Tool: "read", CallID: "call-1", Result: "file contents"},
+			payload:     evt.ToolCallFinishedEvent{Turn: 1, Tool: "read", CallID: "call-1", Result: "file contents"},
 			wantStatus:  sdk.ToolCallStatusCompleted,
 			wantContent: "file contents",
 		},
 		{
 			name:        "failed error wins over result",
-			payload:     output.ToolCallFinishedEvent{Turn: 1, Tool: "bash", CallID: "call-2", Result: "partial", Error: "command failed"},
+			payload:     evt.ToolCallFinishedEvent{Turn: 1, Tool: "bash", CallID: "call-2", Result: "partial", Error: "command failed"},
 			wantStatus:  sdk.ToolCallStatusFailed,
 			wantContent: "command failed",
 		},
 		{
 			name:       "empty result has no content",
-			payload:    output.ToolCallFinishedEvent{Turn: 1, Tool: "read", CallID: "call-3"},
+			payload:    evt.ToolCallFinishedEvent{Turn: 1, Tool: "read", CallID: "call-3"},
 			wantStatus: sdk.ToolCallStatusCompleted,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ev := output.Event{Type: output.EventTypeToolCallFinished, Payload: tt.payload}
+			ev := evt.Event{Type: evt.EventTypeToolCallFinished, Payload: tt.payload}
 			update, ok := translateToolEvent(ev)
 			if !ok {
 				t.Fatal("translateToolEvent() ok = false, want true")
@@ -372,9 +372,9 @@ func TestTranslateToolCallFinishedBoundsPayload(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ev := output.Event{
-				Type: output.EventTypeToolCallFinished,
-				Payload: output.ToolCallFinishedEvent{
+			ev := evt.Event{
+				Type: evt.EventTypeToolCallFinished,
+				Payload: evt.ToolCallFinishedEvent{
 					Turn: 1, Tool: "bash", CallID: "call-1", Result: tt.text,
 				},
 			}
@@ -411,7 +411,7 @@ func TestTranslateToolCallFinishedBoundsPayload(t *testing.T) {
 
 func TestTranslateToolCallErrorUsesSameBound(t *testing.T) {
 	longErr := strings.Repeat("e", maxToolResultBytes+100)
-	ev := output.NewToolCallFinishedEvent(1, "bash", "call-err", "ignored", errFromString(longErr))
+	ev := evt.NewToolCallFinishedEvent(1, "bash", "call-err", "ignored", errFromString(longErr))
 	update, ok := translateToolEvent(ev)
 	if !ok {
 		t.Fatal("translateToolEvent() ok = false, want true")
@@ -454,7 +454,7 @@ func TestTranslateToolCallStartedBoundsRawInput(t *testing.T) {
 			if (len(data) > maxToolResultBytes) != tt.wantBounded {
 				t.Fatalf("encoded length = %d, wantBounded = %v: fixture out of step with maxToolResultBytes", len(data), tt.wantBounded)
 			}
-			update, ok := translateToolEvent(output.NewToolCallStartedEvent(1, "bash", "call-1", args))
+			update, ok := translateToolEvent(evt.NewToolCallStartedEvent(1, "bash", "call-1", args))
 			if !ok {
 				t.Fatal("translateToolEvent() ok = false, want true")
 			}
@@ -541,7 +541,7 @@ func TestToolCallTitleAndLocationsAreBounded(t *testing.T) {
 	}
 	paths[1] = "ordinary.go"
 	args := map[string]any{"command": longTitle, "files": paths}
-	update, ok := translateToolEvent(output.NewToolCallStartedEvent(1, "bash", "call-bounds", args))
+	update, ok := translateToolEvent(evt.NewToolCallStartedEvent(1, "bash", "call-bounds", args))
 	if !ok {
 		t.Fatal("translateToolEvent() ok = false, want true")
 	}
@@ -573,7 +573,7 @@ func TestToolCallTitleAndLocationsAreBounded(t *testing.T) {
 	for i := range manyPaths {
 		manyPaths[i] = strings.Repeat("x", maxToolLocationPathBytes-1) + string(rune('a'+i))
 	}
-	many, ok := translateToolEvent(output.NewToolCallStartedEvent(1, "read", "call-many", map[string]any{"files": manyPaths}))
+	many, ok := translateToolEvent(evt.NewToolCallStartedEvent(1, "read", "call-many", map[string]any{"files": manyPaths}))
 	if !ok {
 		t.Fatal("translateToolEvent() ok = false, want true")
 	}
@@ -595,7 +595,7 @@ func TestToolCallTitleAndLocationsAreBounded(t *testing.T) {
 }
 
 func TestTranslateToolCallStartedOmitsUnencodableRawInput(t *testing.T) {
-	update, ok := translateToolEvent(output.NewToolCallStartedEvent(1, "bash", "call-1", map[string]any{"c": make(chan int)}))
+	update, ok := translateToolEvent(evt.NewToolCallStartedEvent(1, "bash", "call-1", map[string]any{"c": make(chan int)}))
 	if !ok {
 		t.Fatal("translateToolEvent() ok = false, want true")
 	}
@@ -605,7 +605,7 @@ func TestTranslateToolCallStartedOmitsUnencodableRawInput(t *testing.T) {
 }
 
 func TestTranslateToolEventMarshalShape(t *testing.T) {
-	started, ok := translateToolEvent(output.NewToolCallStartedEvent(1, "read", "call-1", map[string]any{"path": "a.go"}))
+	started, ok := translateToolEvent(evt.NewToolCallStartedEvent(1, "read", "call-1", map[string]any{"path": "a.go"}))
 	if !ok {
 		t.Fatal("started translate ok = false")
 	}
@@ -638,7 +638,7 @@ func TestTranslateToolEventMarshalShape(t *testing.T) {
 		t.Errorf("started location = %#v, want path a.go", loc)
 	}
 
-	finished, ok := translateToolEvent(output.NewToolCallFinishedEvent(1, "read", "call-1", "done", nil))
+	finished, ok := translateToolEvent(evt.NewToolCallFinishedEvent(1, "read", "call-1", "done", nil))
 	if !ok {
 		t.Fatal("finished translate ok = false")
 	}

@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 const markdownRenderPadding = 4
@@ -26,8 +26,8 @@ func shouldSuppressLine(line string) bool {
 	return false
 }
 
-func formatStopReasonEvent(event output.Event) string {
-	payload, ok := event.Payload.(output.StopReasonEvent)
+func formatStopReasonEvent(event evt.Event) string {
+	payload, ok := event.Payload.(evt.StopReasonEvent)
 	if !ok {
 		return ""
 	}
@@ -40,8 +40,8 @@ func formatStopReasonEvent(event output.Event) string {
 	return ""
 }
 
-func formatApprovalEvent(event output.Event) string {
-	if payload, ok := event.Payload.(output.ApprovalEvent); ok {
+func formatApprovalEvent(event evt.Event) string {
+	if payload, ok := event.Payload.(evt.ApprovalEvent); ok {
 		parts := []string{"approval"}
 		if payload.Tool != "" {
 			parts = append(parts, payload.Tool)
@@ -50,11 +50,11 @@ func formatApprovalEvent(event output.Event) string {
 			parts = append(parts, payload.Mode)
 		}
 		switch event.Type {
-		case output.EventTypeApprovalRequested:
+		case evt.EventTypeApprovalRequested:
 			parts = append(parts, "(yes/no)")
-		case output.EventTypeApprovalAccepted:
+		case evt.EventTypeApprovalAccepted:
 			parts = append(parts, "accepted")
-		case output.EventTypeApprovalDenied:
+		case evt.EventTypeApprovalDenied:
 			parts = append(parts, "denied")
 		}
 		return strings.Join(parts, " ")
@@ -62,15 +62,15 @@ func formatApprovalEvent(event output.Event) string {
 	return "approval requested"
 }
 
-func formatDelegationEvent(event output.Event) string {
+func formatDelegationEvent(event evt.Event) string {
 	switch event.Type {
-	case output.EventTypeDelegationStarted:
-		if payload, ok := event.Payload.(output.DelegationStartedEvent); ok {
+	case evt.EventTypeDelegationStarted:
+		if payload, ok := event.Payload.(evt.DelegationStartedEvent); ok {
 			return "delegate: starting " + payload.AgentID
 		}
 		return "delegate: starting"
-	case output.EventTypeDelegationComplete:
-		if payload, ok := event.Payload.(output.DelegationCompleteEvent); ok {
+	case evt.EventTypeDelegationComplete:
+		if payload, ok := event.Payload.(evt.DelegationCompleteEvent); ok {
 			summary := "delegate: complete " + payload.AgentID + " (" + pluralTurns(payload.TurnCount)
 			if payload.ToolCallCount > 0 {
 				summary += ", " + pluralToolCalls(payload.ToolCallCount)
@@ -79,8 +79,8 @@ func formatDelegationEvent(event output.Event) string {
 			return summary
 		}
 		return "delegate: complete"
-	case output.EventTypeDelegationFailed:
-		if payload, ok := event.Payload.(output.DelegationFailedEvent); ok {
+	case evt.EventTypeDelegationFailed:
+		if payload, ok := event.Payload.(evt.DelegationFailedEvent); ok {
 			return "delegate: failed " + payload.AgentID
 		}
 		return "delegate: failed"

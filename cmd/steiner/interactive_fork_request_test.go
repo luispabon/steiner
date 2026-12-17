@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/interactive"
-	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/session"
 	"github.com/luispabon/steiner/internal/tool"
@@ -33,7 +33,7 @@ func TestInteractiveForkNextRequestCarriesForkIDAndInheritedState(t *testing.T) 
 		registry:     tool.NewRegistry(),
 		workDir:      t.TempDir(),
 		homeDir:      t.TempDir(),
-		events:       output.NoopSink{},
+		events:       evt.NoopSink{},
 		sessionStore: store,
 	}
 	sess, err := buildInteractiveSession(rt)

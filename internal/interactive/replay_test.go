@@ -7,7 +7,7 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/delegation"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 )
 
@@ -55,9 +55,9 @@ func TestIsDelegateToolCallAllSpecializedTools(t *testing.T) {
 
 func TestReplaySessionMessagesSummaryRole(t *testing.T) {
 	t.Parallel()
-	var events []output.Event
+	var events []evt.Event
 	s := testNewSession(t, Dependencies{
-		BaseEvents: output.SinkFunc(func(e output.Event) { events = append(events, e) }),
+		BaseEvents: evt.SinkFunc(func(e evt.Event) { events = append(events, e) }),
 	})
 
 	msgs := []agent.Message{
@@ -69,10 +69,10 @@ func TestReplaySessionMessagesSummaryRole(t *testing.T) {
 
 	var foundSummary bool
 	for _, e := range events {
-		if e.Type != output.EventTypeContextDiagnostics {
+		if e.Type != evt.EventTypeContextDiagnostics {
 			continue
 		}
-		if compaction, ok := output.AsContextCompactionEvent(e.Payload); ok {
+		if compaction, ok := evt.AsContextCompactionEvent(e.Payload); ok {
 			if compaction.SummaryText == "compaction summary text" {
 				foundSummary = true
 			}
@@ -89,9 +89,9 @@ func TestReplaySessionMessagesSummaryRole(t *testing.T) {
 // segment body plus the mutable tail.
 func TestReplaySessionMessagesSegmentChainEmitsOneCompactionEvent(t *testing.T) {
 	t.Parallel()
-	var events []output.Event
+	var events []evt.Event
 	s := testNewSession(t, Dependencies{
-		BaseEvents: output.SinkFunc(func(e output.Event) { events = append(events, e) }),
+		BaseEvents: evt.SinkFunc(func(e evt.Event) { events = append(events, e) }),
 	})
 
 	msgs := []agent.Message{
@@ -104,7 +104,7 @@ func TestReplaySessionMessagesSegmentChainEmitsOneCompactionEvent(t *testing.T) 
 
 	var texts []string
 	for _, e := range events {
-		if compaction, ok := output.AsContextCompactionEvent(e.Payload); ok {
+		if compaction, ok := evt.AsContextCompactionEvent(e.Payload); ok {
 			texts = append(texts, compaction.SummaryText)
 		}
 	}
@@ -232,9 +232,9 @@ func TestReplayCompactionText(t *testing.T) {
 
 func TestReplaySessionMessagesAllRoles(t *testing.T) {
 	t.Parallel()
-	var events []output.Event
+	var events []evt.Event
 	s := testNewSession(t, Dependencies{
-		BaseEvents: output.SinkFunc(func(e output.Event) { events = append(events, e) }),
+		BaseEvents: evt.SinkFunc(func(e evt.Event) { events = append(events, e) }),
 	})
 
 	msgs := []agent.Message{
@@ -253,7 +253,7 @@ func TestReplaySessionMessagesAllRoles(t *testing.T) {
 		t.Fatalf("got %d events, want 5: %+v", len(events), events)
 	}
 
-	userEvent, ok := events[0].Payload.(output.UserInputEvent)
+	userEvent, ok := events[0].Payload.(evt.UserInputEvent)
 	if !ok {
 		t.Fatalf("events[0] payload = %T, want output.UserInputEvent", events[0].Payload)
 	}
@@ -261,7 +261,7 @@ func TestReplaySessionMessagesAllRoles(t *testing.T) {
 		t.Errorf("userEvent = %+v, want Content=hello Mode=resume", userEvent)
 	}
 
-	assistantEvent, ok := events[1].Payload.(output.AssistantMessageEvent)
+	assistantEvent, ok := events[1].Payload.(evt.AssistantMessageEvent)
 	if !ok {
 		t.Fatalf("events[1] payload = %T, want output.AssistantMessageEvent", events[1].Payload)
 	}
@@ -269,7 +269,7 @@ func TestReplaySessionMessagesAllRoles(t *testing.T) {
 		t.Errorf("assistantEvent = %+v, want Role=assistant Content=hi", assistantEvent)
 	}
 
-	startedEvent, ok := events[2].Payload.(output.ToolCallStartedEvent)
+	startedEvent, ok := events[2].Payload.(evt.ToolCallStartedEvent)
 	if !ok {
 		t.Fatalf("events[2] payload = %T, want output.ToolCallStartedEvent", events[2].Payload)
 	}
@@ -277,7 +277,7 @@ func TestReplaySessionMessagesAllRoles(t *testing.T) {
 		t.Errorf("startedEvent = %+v, want Tool=read CallID=call-1 Arguments[path]=foo", startedEvent)
 	}
 
-	finishedEvent, ok := events[3].Payload.(output.ToolCallFinishedEvent)
+	finishedEvent, ok := events[3].Payload.(evt.ToolCallFinishedEvent)
 	if !ok {
 		t.Fatalf("events[3] payload = %T, want output.ToolCallFinishedEvent", events[3].Payload)
 	}
@@ -285,10 +285,10 @@ func TestReplaySessionMessagesAllRoles(t *testing.T) {
 		t.Errorf("finishedEvent = %+v, want Tool=read CallID=call-1 Result='file contents'", finishedEvent)
 	}
 
-	if events[4].Type != output.EventTypeContextDiagnostics {
-		t.Fatalf("events[4].Type = %q, want %q", events[4].Type, output.EventTypeContextDiagnostics)
+	if events[4].Type != evt.EventTypeContextDiagnostics {
+		t.Fatalf("events[4].Type = %q, want %q", events[4].Type, evt.EventTypeContextDiagnostics)
 	}
-	compaction, ok := output.AsContextCompactionEvent(events[4].Payload)
+	compaction, ok := evt.AsContextCompactionEvent(events[4].Payload)
 	if !ok || compaction.SummaryText != "compaction summary text" {
 		t.Errorf("compaction = %+v, ok=%v, want SummaryText='compaction summary text'", compaction, ok)
 	}
@@ -296,9 +296,9 @@ func TestReplaySessionMessagesAllRoles(t *testing.T) {
 
 func TestReplaySessionMessagesOrphanedToolCallSkipped(t *testing.T) {
 	t.Parallel()
-	var events []output.Event
+	var events []evt.Event
 	s := testNewSession(t, Dependencies{
-		BaseEvents: output.SinkFunc(func(e output.Event) { events = append(events, e) }),
+		BaseEvents: evt.SinkFunc(func(e evt.Event) { events = append(events, e) }),
 	})
 
 	msgs := []agent.Message{
@@ -325,9 +325,9 @@ func TestReplaySessionMessagesOrphanedToolCallSkipped(t *testing.T) {
 	var toolCallIDs []string
 	for _, e := range events {
 		switch p := e.Payload.(type) {
-		case output.ToolCallStartedEvent:
+		case evt.ToolCallStartedEvent:
 			toolCallIDs = append(toolCallIDs, "started:"+p.CallID)
-		case output.ToolCallFinishedEvent:
+		case evt.ToolCallFinishedEvent:
 			toolCallIDs = append(toolCallIDs, "finished:"+p.CallID)
 		}
 	}
@@ -348,9 +348,9 @@ func TestReplaySessionMessagesDelegateEvent(t *testing.T) {
 
 	t.Run("successful delegation", func(t *testing.T) {
 		t.Parallel()
-		var events []output.Event
+		var events []evt.Event
 		s := testNewSession(t, Dependencies{
-			BaseEvents: output.SinkFunc(func(e output.Event) { events = append(events, e) }),
+			BaseEvents: evt.SinkFunc(func(e evt.Event) { events = append(events, e) }),
 		})
 
 		msgs := []agent.Message{
@@ -370,13 +370,13 @@ func TestReplaySessionMessagesDelegateEvent(t *testing.T) {
 		}
 		s.replaySessionMessages(msgs, nil)
 
-		var started *output.DelegationStartedEvent
-		var complete *output.DelegationCompleteEvent
+		var started *evt.DelegationStartedEvent
+		var complete *evt.DelegationCompleteEvent
 		for i := range events {
 			switch p := events[i].Payload.(type) {
-			case output.DelegationStartedEvent:
+			case evt.DelegationStartedEvent:
 				started = &p
-			case output.DelegationCompleteEvent:
+			case evt.DelegationCompleteEvent:
 				complete = &p
 			}
 		}
@@ -399,9 +399,9 @@ func TestReplaySessionMessagesDelegateEvent(t *testing.T) {
 
 	t.Run("failed delegation", func(t *testing.T) {
 		t.Parallel()
-		var events []output.Event
+		var events []evt.Event
 		s := testNewSession(t, Dependencies{
-			BaseEvents: output.SinkFunc(func(e output.Event) { events = append(events, e) }),
+			BaseEvents: evt.SinkFunc(func(e evt.Event) { events = append(events, e) }),
 		})
 
 		msgs := []agent.Message{
@@ -421,9 +421,9 @@ func TestReplaySessionMessagesDelegateEvent(t *testing.T) {
 		}
 		s.replaySessionMessages(msgs, nil)
 
-		var failed *output.DelegationFailedEvent
+		var failed *evt.DelegationFailedEvent
 		for i := range events {
-			if p, ok := events[i].Payload.(output.DelegationFailedEvent); ok {
+			if p, ok := events[i].Payload.(evt.DelegationFailedEvent); ok {
 				failed = &p
 			}
 		}
@@ -459,9 +459,9 @@ func TestIsDelegateToolCallCaseInsensitive(t *testing.T) {
 
 func TestReplaySessionMessagesAdvisorEvent(t *testing.T) {
 	t.Parallel()
-	var events []output.Event
+	var events []evt.Event
 	s := testNewSession(t, Dependencies{
-		BaseEvents: output.SinkFunc(func(e output.Event) { events = append(events, e) }),
+		BaseEvents: evt.SinkFunc(func(e evt.Event) { events = append(events, e) }),
 	})
 
 	msgs := []agent.Message{
@@ -481,13 +481,13 @@ func TestReplaySessionMessagesAdvisorEvent(t *testing.T) {
 	}
 	s.replaySessionMessages(msgs, nil)
 
-	var started *output.AdvisorStartedEvent
-	var complete *output.AdvisorCompleteEvent
+	var started *evt.AdvisorStartedEvent
+	var complete *evt.AdvisorCompleteEvent
 	for i := range events {
 		switch p := events[i].Payload.(type) {
-		case output.AdvisorStartedEvent:
+		case evt.AdvisorStartedEvent:
 			started = &p
-		case output.AdvisorCompleteEvent:
+		case evt.AdvisorCompleteEvent:
 			complete = &p
 		}
 	}
@@ -537,9 +537,9 @@ func TestReplaySessionMessagesAdvisorPendingInvestigations(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			var events []output.Event
+			var events []evt.Event
 			s := testNewSession(t, Dependencies{
-				BaseEvents: output.SinkFunc(func(e output.Event) { events = append(events, e) }),
+				BaseEvents: evt.SinkFunc(func(e evt.Event) { events = append(events, e) }),
 			})
 			msgs := []agent.Message{
 				{
@@ -558,14 +558,14 @@ func TestReplaySessionMessagesAdvisorPendingInvestigations(t *testing.T) {
 			}
 			s.replaySessionMessages(msgs, nil)
 
-			var pending []output.AdvisorPendingInvestigationsEvent
+			var pending []evt.AdvisorPendingInvestigationsEvent
 			for _, e := range events {
 				switch p := e.Payload.(type) {
-				case output.AdvisorPendingInvestigationsEvent:
+				case evt.AdvisorPendingInvestigationsEvent:
 					pending = append(pending, p)
-				case output.AdvisorStartedEvent:
+				case evt.AdvisorStartedEvent:
 					t.Fatalf("replay emitted advisor_started for a pending refusal: %+v", p)
-				case output.AdvisorCompleteEvent:
+				case evt.AdvisorCompleteEvent:
 					t.Fatalf("replay emitted advisor_complete for a pending refusal: %+v", p)
 				}
 			}
@@ -581,9 +581,9 @@ func TestReplaySessionMessagesAdvisorPendingInvestigations(t *testing.T) {
 
 func TestReplaySessionMessagesToolCallError(t *testing.T) {
 	t.Parallel()
-	var events []output.Event
+	var events []evt.Event
 	s := testNewSession(t, Dependencies{
-		BaseEvents: output.SinkFunc(func(e output.Event) { events = append(events, e) }),
+		BaseEvents: evt.SinkFunc(func(e evt.Event) { events = append(events, e) }),
 	})
 
 	msgs := []agent.Message{
@@ -601,9 +601,9 @@ func TestReplaySessionMessagesToolCallError(t *testing.T) {
 	}
 	s.replaySessionMessages(msgs, nil)
 
-	var finishedEvent *output.ToolCallFinishedEvent
+	var finishedEvent *evt.ToolCallFinishedEvent
 	for _, e := range events {
-		if p, ok := e.Payload.(output.ToolCallFinishedEvent); ok && p.CallID == "call-b1" {
+		if p, ok := e.Payload.(evt.ToolCallFinishedEvent); ok && p.CallID == "call-b1" {
 			finishedEvent = &p
 			break
 		}
@@ -622,9 +622,9 @@ func TestReplaySessionMessagesToolCallError(t *testing.T) {
 // replay, including when its persisted result cannot be decoded.
 func TestReplaySessionMessagesMultiCallResultsAlwaysFinish(t *testing.T) {
 	t.Parallel()
-	var events []output.Event
+	var events []evt.Event
 	s := testNewSession(t, Dependencies{
-		BaseEvents: output.SinkFunc(func(e output.Event) { events = append(events, e) }),
+		BaseEvents: evt.SinkFunc(func(e evt.Event) { events = append(events, e) }),
 	})
 
 	msgs := []agent.Message{
@@ -655,9 +655,9 @@ func TestReplaySessionMessagesMultiCallResultsAlwaysFinish(t *testing.T) {
 	finished := make(map[string]int)
 	for _, e := range events {
 		switch p := e.Payload.(type) {
-		case output.ToolCallStartedEvent:
+		case evt.ToolCallStartedEvent:
 			started[p.CallID]++
-		case output.ToolCallFinishedEvent:
+		case evt.ToolCallFinishedEvent:
 			finished[p.CallID]++
 		}
 	}
@@ -674,9 +674,9 @@ func TestReplaySessionMessagesMultiCallResultsAlwaysFinish(t *testing.T) {
 
 func TestReplaySessionMessagesImagesAttached(t *testing.T) {
 	t.Parallel()
-	var events []output.Event
+	var events []evt.Event
 	s := testNewSession(t, Dependencies{
-		BaseEvents: output.SinkFunc(func(e output.Event) { events = append(events, e) }),
+		BaseEvents: evt.SinkFunc(func(e evt.Event) { events = append(events, e) }),
 	})
 
 	msgs := []agent.Message{
@@ -692,7 +692,7 @@ func TestReplaySessionMessagesImagesAttached(t *testing.T) {
 
 	var found bool
 	for _, e := range events {
-		if p, ok := e.Payload.(output.UserInputEvent); ok && len(p.Images) > 0 && p.Images[0].FilePath == "/tmp/x.png" {
+		if p, ok := e.Payload.(evt.UserInputEvent); ok && len(p.Images) > 0 && p.Images[0].FilePath == "/tmp/x.png" {
 			found = true
 			break
 		}
@@ -704,9 +704,9 @@ func TestReplaySessionMessagesImagesAttached(t *testing.T) {
 
 func TestReplaySessionMessagesReasoningContent(t *testing.T) {
 	t.Parallel()
-	var events []output.Event
+	var events []evt.Event
 	s := testNewSession(t, Dependencies{
-		BaseEvents: output.SinkFunc(func(e output.Event) { events = append(events, e) }),
+		BaseEvents: evt.SinkFunc(func(e evt.Event) { events = append(events, e) }),
 	})
 
 	msgs := []agent.Message{
@@ -718,13 +718,13 @@ func TestReplaySessionMessagesReasoningContent(t *testing.T) {
 	}
 	s.replaySessionMessages(msgs, nil)
 
-	var thinkingEvent *output.ThinkingChunkEvent
-	var assistantEvent *output.AssistantMessageEvent
+	var thinkingEvent *evt.ThinkingChunkEvent
+	var assistantEvent *evt.AssistantMessageEvent
 	for _, e := range events {
 		switch p := e.Payload.(type) {
-		case output.ThinkingChunkEvent:
+		case evt.ThinkingChunkEvent:
 			thinkingEvent = &p
-		case output.AssistantMessageEvent:
+		case evt.AssistantMessageEvent:
 			assistantEvent = &p
 		}
 	}
@@ -732,7 +732,7 @@ func TestReplaySessionMessagesReasoningContent(t *testing.T) {
 	if thinkingEvent == nil {
 		t.Fatal("expected a ThinkingChunkEvent")
 	}
-	if thinkingEvent.Content != "thinking about the bug" || thinkingEvent.Source != output.ChunkSourceAssistant {
+	if thinkingEvent.Content != "thinking about the bug" || thinkingEvent.Source != evt.ChunkSourceAssistant {
 		t.Errorf("thinkingEvent = %+v, want Content='thinking about the bug' Source=ChunkSourceAssistant", thinkingEvent)
 	}
 
@@ -745,11 +745,11 @@ func TestReplaySessionMessagesReasoningContent(t *testing.T) {
 }
 
 // replayUserEvents replays msgs and returns the emitted events in order.
-func replayUserEvents(t *testing.T, msgs []agent.Message) []output.Event {
+func replayUserEvents(t *testing.T, msgs []agent.Message) []evt.Event {
 	t.Helper()
-	var events []output.Event
+	var events []evt.Event
 	s := testNewSession(t, Dependencies{
-		BaseEvents: output.SinkFunc(func(e output.Event) { events = append(events, e) }),
+		BaseEvents: evt.SinkFunc(func(e evt.Event) { events = append(events, e) }),
 	})
 	s.replaySessionMessages(msgs, nil)
 	return events
@@ -770,11 +770,11 @@ func TestReplaySessionMessagesSkillStates(t *testing.T) {
 		if len(events) != 2 {
 			t.Fatalf("events = %d, want 2: %+v", len(events), events)
 		}
-		state := mustEventPayload[output.SkillStateEvent](t, events[0])
-		if state.Name != "docs" || state.State != output.SkillStateEnabled {
+		state := mustEventPayload[evt.SkillStateEvent](t, events[0])
+		if state.Name != "docs" || state.State != evt.SkillStateEnabled {
 			t.Errorf("events[0] = %+v, want docs/enabled", state)
 		}
-		input := mustEventPayload[output.UserInputEvent](t, events[1])
+		input := mustEventPayload[evt.UserInputEvent](t, events[1])
 		if input.Content != "now do the thing" || input.Mode != "resume" {
 			t.Errorf("events[1] = %+v, want content 'now do the thing' mode resume", input)
 		}
@@ -789,8 +789,8 @@ func TestReplaySessionMessagesSkillStates(t *testing.T) {
 		if len(events) != 1 {
 			t.Fatalf("events = %d, want 1: %+v", len(events), events)
 		}
-		state := mustEventPayload[output.SkillStateEvent](t, events[0])
-		if state.Name != "docs" || state.State != output.SkillStateEnabled {
+		state := mustEventPayload[evt.SkillStateEvent](t, events[0])
+		if state.Name != "docs" || state.State != evt.SkillStateEnabled {
 			t.Errorf("state = %+v, want docs/enabled", state)
 		}
 	})
@@ -803,15 +803,15 @@ func TestReplaySessionMessagesSkillStates(t *testing.T) {
 		if len(events) != 3 {
 			t.Fatalf("events = %d, want 3: %+v", len(events), events)
 		}
-		disabled := mustEventPayload[output.SkillStateEvent](t, events[0])
-		if disabled.Name != "docs" || disabled.State != output.SkillStateDisabled {
+		disabled := mustEventPayload[evt.SkillStateEvent](t, events[0])
+		if disabled.Name != "docs" || disabled.State != evt.SkillStateDisabled {
 			t.Errorf("events[0] = %+v, want docs/disabled", disabled)
 		}
-		enabled := mustEventPayload[output.SkillStateEvent](t, events[1])
-		if enabled.Name != "review" || enabled.State != output.SkillStateEnabled {
+		enabled := mustEventPayload[evt.SkillStateEvent](t, events[1])
+		if enabled.Name != "review" || enabled.State != evt.SkillStateEnabled {
 			t.Errorf("events[1] = %+v, want review/enabled", enabled)
 		}
-		input := mustEventPayload[output.UserInputEvent](t, events[2])
+		input := mustEventPayload[evt.UserInputEvent](t, events[2])
 		if input.Content != "after switch" {
 			t.Errorf("events[2] content = %q, want 'after switch'", input.Content)
 		}
@@ -823,7 +823,7 @@ func TestReplaySessionMessagesSkillStates(t *testing.T) {
 		if len(events) != 1 {
 			t.Fatalf("events = %d, want 1: %+v", len(events), events)
 		}
-		input := mustEventPayload[output.UserInputEvent](t, events[0])
+		input := mustEventPayload[evt.UserInputEvent](t, events[0])
 		if input.Content != "plain text" || input.Mode != "resume" {
 			t.Errorf("input = %+v, want content 'plain text' mode resume", input)
 		}
@@ -839,7 +839,7 @@ func TestReplaySessionMessagesSkillStates(t *testing.T) {
 		if len(events) != 2 {
 			t.Fatalf("events = %d, want 2: %+v", len(events), events)
 		}
-		input := mustEventPayload[output.UserInputEvent](t, events[1])
+		input := mustEventPayload[evt.UserInputEvent](t, events[1])
 		if input.Content != "" || len(input.Images) != 1 {
 			t.Errorf("events[1] = %+v, want empty content with 1 image", input)
 		}

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 // TestCloseRuntimeTerminatesLSPServers proves closeRuntime invokes the LSP
@@ -28,7 +28,7 @@ func TestCloseRuntimeTerminatesLSPServers(t *testing.T) {
 
 	rt := cliRuntime{
 		lspManager: mgr,
-		events:     output.NoopSink{},
+		events:     evt.NoopSink{},
 	}
 	closeRuntime(&rt)
 

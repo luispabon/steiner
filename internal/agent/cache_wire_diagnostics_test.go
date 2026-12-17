@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/luispabon/steiner/internal/diagnostics"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 )
@@ -90,7 +90,7 @@ func TestCompleteModelCallCapturesWireFingerprintAtSend(t *testing.T) {
 		CacheBaseline:      NewCacheBaselineStore(),
 		PromptCacheKey:     "super-secret-key",
 		ResolvedModel:      provider.ResolvedModel{BackendModelID: "m", EffectiveProviderType: "codex"},
-		Events:             output.NoopSink{},
+		Events:             evt.NoopSink{},
 		StreamingPreferred: true,
 	}
 	chatRequest := provider.ChatRequest{
@@ -157,7 +157,7 @@ func TestCompleteModelCallSkipsWireFingerprintWhenCacheStreamDisabled(t *testing
 		CacheBaseline:      NewCacheBaselineStore(),
 		PromptCacheKey:     "key",
 		ResolvedModel:      provider.ResolvedModel{BackendModelID: "m"},
-		Events:             output.NoopSink{},
+		Events:             evt.NoopSink{},
 		StreamingPreferred: true,
 	}
 	if _, _, err := completeModelCall(context.Background(), req, 1, provider.ChatRequest{Model: "m", Messages: []provider.Message{{Role: provider.MessageRoleUser, Content: "hi"}}}, nil, prompt.ModelTokenBudget{}, nil); err != nil {
@@ -186,7 +186,7 @@ func TestExecuteChatRequestObservesEachDeliveryAttempt(t *testing.T) {
 		modes = append(modes, stream)
 		models = append(models, req.Model)
 	}
-	_, _, err := executeChatRequestWithOptions(context.Background(), prov, 1, provider.ChatRequest{Model: "chat-model"}, prompt.ModelTokenBudget{}, output.NoopSink{}, nil, false, true, nil, chatExecOptions{onSend: onSend}, nil)
+	_, _, err := executeChatRequestWithOptions(context.Background(), prov, 1, provider.ChatRequest{Model: "chat-model"}, prompt.ModelTokenBudget{}, evt.NoopSink{}, nil, false, true, nil, chatExecOptions{onSend: onSend}, nil)
 	if err != nil {
 		t.Fatalf("executeChatRequestWithOptions() error = %v", err)
 	}
@@ -211,7 +211,7 @@ func TestCompleteCompactionCallCapturesWireFingerprint(t *testing.T) {
 		CacheBaseline:  NewCacheBaselineStore(),
 		PromptCacheKey: "key",
 		ResolvedModel:  provider.ResolvedModel{BackendModelID: "model"},
-		Events:         output.NoopSink{},
+		Events:         evt.NoopSink{},
 	}
 	initial := []provider.Message{{Role: provider.MessageRoleUser, Content: "original"}}
 	promoteRequestCacheStats(req, computeRequestCacheStats(req, initial))

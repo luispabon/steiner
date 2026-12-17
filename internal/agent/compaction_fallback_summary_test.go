@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/luispabon/steiner/internal/diagnostics"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/usagestats"
@@ -26,7 +26,7 @@ func compactionFallbackSummaryFixture(prov provider.Provider, recorder *testReco
 	req.Prompt.SkillsRoots = nil
 	req.Prompt.SkillNames = nil
 	req.UsageRecorder = recorder
-	req.Events = output.SinkFunc(func(output.Event) {})
+	req.Events = evt.SinkFunc(func(evt.Event) {})
 	return req
 }
 

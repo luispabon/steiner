@@ -8,22 +8,22 @@ import (
 	"testing"
 
 	"github.com/luispabon/steiner/internal/agent"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/tool"
 )
 
 type scopableProvider struct {
 	stubProvider
-	sink output.EventSink
+	sink evt.EventSink
 }
 
 func (p scopableProvider) ChatCompletion(context.Context, provider.ChatRequest) (provider.ChatResponse, error) {
-	p.sink.Emit(output.NewAPIResponseEvent(provider.Message{}, nil, "stop", nil))
+	p.sink.Emit(evt.NewAPIResponseEvent(provider.Message{}, nil, "stop", nil))
 	return provider.ChatResponse{}, nil
 }
 
-func (p scopableProvider) WithEventSink(wrap func(output.EventSink) output.EventSink) provider.Provider {
+func (p scopableProvider) WithEventSink(wrap func(evt.EventSink) evt.EventSink) provider.Provider {
 	p.sink = wrap(p.sink)
 	return p
 }
@@ -41,15 +41,15 @@ func TestChildProviderEventsCarryAgentScope(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			var mu sync.Mutex
-			var apiResponses []output.Event
+			var apiResponses []evt.Event
 			var startedID string
-			sink := output.SinkFunc(func(event output.Event) {
+			sink := evt.SinkFunc(func(event evt.Event) {
 				mu.Lock()
 				defer mu.Unlock()
 				switch event.Type {
-				case output.EventTypeAPIResponse:
+				case evt.EventTypeAPIResponse:
 					apiResponses = append(apiResponses, event)
-				case output.EventTypeDelegationStarted:
+				case evt.EventTypeDelegationStarted:
 					startedID = event.Scope.AgentID
 				}
 			})

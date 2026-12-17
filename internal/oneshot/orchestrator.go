@@ -7,7 +7,7 @@ import (
 	"os"
 
 	"github.com/luispabon/steiner/internal/config"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/sandbox"
 )
 
@@ -243,7 +243,7 @@ func (o *Orchestrator) phaseRuntimeContext(ctx context.Context, worktreePath, ho
 func (o *Orchestrator) emitSandboxStatus(status, detail string) {
 	if status == "active" {
 		if notice := o.deps.SandboxActiveNotice; notice != "" && o.deps.Events != nil {
-			o.deps.Events.Emit(output.NewSandboxStatusEvent(status, notice))
+			o.deps.Events.Emit(evt.NewSandboxStatusEvent(status, notice))
 		}
 		return
 	}
@@ -260,7 +260,7 @@ func (o *Orchestrator) emitSandboxStatus(status, detail string) {
 		}
 	}
 	if o.deps.Events != nil {
-		o.deps.Events.Emit(output.NewSandboxStatusEvent(status, message))
+		o.deps.Events.Emit(evt.NewSandboxStatusEvent(status, message))
 	}
 }
 

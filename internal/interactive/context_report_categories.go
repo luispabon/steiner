@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 )
@@ -362,7 +362,7 @@ func classifyBlock(block prompt.ContextBlock) (string, string) {
 }
 
 func previewText(text string) string {
-	return output.TruncateWithEllipsis(text, 48)
+	return evt.TruncateWithEllipsis(text, 48)
 }
 
 func blockPathLabel(path, fallback string) string {

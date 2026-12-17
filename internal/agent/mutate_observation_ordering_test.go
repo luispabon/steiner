@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/tool"
@@ -64,7 +64,7 @@ func TestSameTurnReadThenMutateObservesRead(t *testing.T) {
 		},
 		MaxParallelTools: 1,
 		ContextManager:   NewContextStateManager(),
-		Events:           output.NoopSink{},
+		Events:           evt.NoopSink{},
 	}
 	p := newTurnProgressor(req, prompt.AssemblyOptions{}, nil)
 	calls := provider.ChatResponse{Message: provider.Message{ToolCalls: []provider.ToolCall{
@@ -96,7 +96,7 @@ func TestMutateAloneDoesNotObserveUnreadPath(t *testing.T) {
 	req := RunRequest{
 		Executor:       executor,
 		ContextManager: NewContextStateManager(),
-		Events:         output.NoopSink{},
+		Events:         evt.NoopSink{},
 	}
 	p := newTurnProgressor(req, prompt.AssemblyOptions{}, nil)
 	calls := provider.ChatResponse{Message: provider.Message{ToolCalls: []provider.ToolCall{

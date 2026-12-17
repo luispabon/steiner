@@ -8,7 +8,7 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/session"
 )
 
@@ -26,7 +26,7 @@ func savedUserSession(id, content string) session.Session {
 	}
 }
 
-func indexOfType(events []output.Event, typ string) int {
+func indexOfType(events []evt.Event, typ string) int {
 	for i, event := range events {
 		if event.Type == typ {
 			return i
@@ -47,7 +47,7 @@ func TestLoadSessionEmitsConversationResetBeforeReplay(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			var events []output.Event
+			var events []evt.Event
 			store := newMockSessionStore()
 			saved := savedUserSession("old", "previous message")
 			saved.Mode = "plan"
@@ -55,7 +55,7 @@ func TestLoadSessionEmitsConversationResetBeforeReplay(t *testing.T) {
 			store.loadedSessions["old"] = saved
 			s := testNewSession(t, Dependencies{
 				SkillNames:   []string{"review", "optimize"},
-				BaseEvents:   output.SinkFunc(func(event output.Event) { events = append(events, event) }),
+				BaseEvents:   evt.SinkFunc(func(event evt.Event) { events = append(events, event) }),
 				SessionStore: store,
 			})
 
@@ -63,19 +63,19 @@ func TestLoadSessionEmitsConversationResetBeforeReplay(t *testing.T) {
 				t.Fatalf("Handle() = %v, want nil", err)
 			}
 
-			reset := indexOfType(events, output.EventTypeConversationReset)
-			replayed := indexOfType(events, output.EventTypeUserInput)
+			reset := indexOfType(events, evt.EventTypeConversationReset)
+			replayed := indexOfType(events, evt.EventTypeUserInput)
 			if reset < 0 || replayed < 0 {
 				t.Fatalf("event types = %v, want conversation_reset and user_input", eventTypes(events))
 			}
 			if reset > replayed {
 				t.Errorf("conversation_reset at %d after first replayed user_input at %d", reset, replayed)
 			}
-			resets := eventsOfType(events, output.EventTypeConversationReset)
+			resets := eventsOfType(events, evt.EventTypeConversationReset)
 			if len(resets) != 1 {
 				t.Fatalf("conversation_reset count = %d, want 1", len(resets))
 			}
-			payload, ok := resets[0].Payload.(output.ConversationResetEvent)
+			payload, ok := resets[0].Payload.(evt.ConversationResetEvent)
 			if !ok || payload.Mode != "plan" || !reflect.DeepEqual(payload.Skills, []string{"review"}) {
 				t.Errorf("conversation_reset payload = %#v, want plan and [review]", resets[0].Payload)
 			}
@@ -85,11 +85,11 @@ func TestLoadSessionEmitsConversationResetBeforeReplay(t *testing.T) {
 
 func TestLoadSessionResetPrecedesImageStoreWarning(t *testing.T) {
 	t.Parallel()
-	var events []output.Event
+	var events []evt.Event
 	store := newMockSessionStore()
 	store.loadedSessions["old"] = savedUserSession("old", "previous message")
 	s := testNewSession(t, Dependencies{
-		BaseEvents:   output.SinkFunc(func(event output.Event) { events = append(events, event) }),
+		BaseEvents:   evt.SinkFunc(func(event evt.Event) { events = append(events, event) }),
 		SessionStore: store,
 		ImageStore:   &fakeImageSessionStore{},
 	})
@@ -101,8 +101,8 @@ func TestLoadSessionResetPrecedesImageStoreWarning(t *testing.T) {
 		t.Fatalf("Handle(LoadSession) = %v, want nil", err)
 	}
 
-	reset := indexOfType(events, output.EventTypeConversationReset)
-	warning := indexOfType(events, output.EventTypeContextDiagnostics)
+	reset := indexOfType(events, evt.EventTypeConversationReset)
+	warning := indexOfType(events, evt.EventTypeContextDiagnostics)
 	if reset < 0 || warning < 0 {
 		t.Fatalf("event types = %v, want conversation_reset and a bind warning", eventTypes(events))
 	}
@@ -128,11 +128,11 @@ func TestLoadSessionRefusedLoadEmitsNoConversationReset(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			var events []output.Event
+			var events []evt.Event
 			store := newMockSessionStore()
 			tt.setup(store)
 			s := testNewSession(t, Dependencies{
-				BaseEvents:   output.SinkFunc(func(event output.Event) { events = append(events, event) }),
+				BaseEvents:   evt.SinkFunc(func(event evt.Event) { events = append(events, event) }),
 				SessionStore: store,
 				Config:       config.Config{Modes: config.ModesConfig{Default: config.ExecutionModePlan}},
 			})
@@ -140,7 +140,7 @@ func TestLoadSessionRefusedLoadEmitsNoConversationReset(t *testing.T) {
 			if err := s.Handle(context.Background(), LoadSession{SessionID: tt.id}); err == nil {
 				t.Fatal("Handle(LoadSession) = nil, want error")
 			}
-			if got := len(eventsOfType(events, output.EventTypeConversationReset)); got != 0 {
+			if got := len(eventsOfType(events, evt.EventTypeConversationReset)); got != 0 {
 				t.Errorf("conversation_reset count = %d, want 0: a refused load must leave the transcript alone", got)
 			}
 		})
@@ -149,11 +149,11 @@ func TestLoadSessionRefusedLoadEmitsNoConversationReset(t *testing.T) {
 
 func TestLoadSessionReplayBoundariesWrapReplay(t *testing.T) {
 	t.Parallel()
-	var events []output.Event
+	var events []evt.Event
 	store := newMockSessionStore()
 	store.loadedSessions["old"] = savedUserSession("old", "previous message")
 	s := testNewSession(t, Dependencies{
-		BaseEvents:   output.SinkFunc(func(event output.Event) { events = append(events, event) }),
+		BaseEvents:   evt.SinkFunc(func(event evt.Event) { events = append(events, event) }),
 		SessionStore: store,
 	})
 	events = nil
@@ -162,10 +162,10 @@ func TestLoadSessionReplayBoundariesWrapReplay(t *testing.T) {
 		t.Fatalf("Handle(LoadSession) = %v, want nil", err)
 	}
 
-	reset := indexOfType(events, output.EventTypeConversationReset)
-	started := indexOfType(events, output.EventTypeReplayStarted)
-	replayed := indexOfType(events, output.EventTypeUserInput)
-	finished := indexOfType(events, output.EventTypeReplayFinished)
+	reset := indexOfType(events, evt.EventTypeConversationReset)
+	started := indexOfType(events, evt.EventTypeReplayStarted)
+	replayed := indexOfType(events, evt.EventTypeUserInput)
+	finished := indexOfType(events, evt.EventTypeReplayFinished)
 	if reset < 0 || started < 0 || replayed < 0 || finished < 0 {
 		t.Fatalf("event types = %v, want conversation_reset, replay_started, user_input, replay_finished", eventTypes(events))
 	}
@@ -176,13 +176,13 @@ func TestLoadSessionReplayBoundariesWrapReplay(t *testing.T) {
 
 func TestLoadSessionEmitsReplayFinishedWhenSinkPanics(t *testing.T) {
 	t.Parallel()
-	var events []output.Event
+	var events []evt.Event
 	store := newMockSessionStore()
 	store.loadedSessions["old"] = savedUserSession("old", "previous message")
 	s := testNewSession(t, Dependencies{
-		BaseEvents: output.SinkFunc(func(event output.Event) {
+		BaseEvents: evt.SinkFunc(func(event evt.Event) {
 			events = append(events, event)
-			if event.Type == output.EventTypeUserInput {
+			if event.Type == evt.EventTypeUserInput {
 				panic("sink failure")
 			}
 		}),
@@ -199,10 +199,10 @@ func TestLoadSessionEmitsReplayFinishedWhenSinkPanics(t *testing.T) {
 		_ = s.Handle(context.Background(), LoadSession{SessionID: "old"})
 	}()
 
-	if indexOfType(events, output.EventTypeReplayStarted) < 0 {
+	if indexOfType(events, evt.EventTypeReplayStarted) < 0 {
 		t.Errorf("event types = %v, want replay_started", eventTypes(events))
 	}
-	if indexOfType(events, output.EventTypeReplayFinished) < 0 {
+	if indexOfType(events, evt.EventTypeReplayFinished) < 0 {
 		t.Errorf("event types = %v, want replay_finished after panic", eventTypes(events))
 	}
 }

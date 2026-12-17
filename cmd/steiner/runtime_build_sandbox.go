@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/luispabon/steiner/internal/config"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/sandbox"
 	"github.com/luispabon/steiner/internal/tool/builtin"
@@ -273,7 +274,7 @@ func prepareRuntimeSandbox(s *sandbox.Sandbox, cfg *config.Config, options runti
 // wireSandboxTmpWarning points the sandbox tmp warning handler at events so a
 // lost /tmp reaches the sink of the run that is actually live: the TUI and
 // oneshot phase runtimes swap in their own sink after the runtime is built.
-func wireSandboxTmpWarning(sb *sandbox.Sandbox, events output.EventSink) {
+func wireSandboxTmpWarning(sb *sandbox.Sandbox, events evt.EventSink) {
 	if sb == nil || events == nil {
 		return
 	}
@@ -283,20 +284,20 @@ func wireSandboxTmpWarning(sb *sandbox.Sandbox, events output.EventSink) {
 // sandboxTmpWarningHandler builds the callback a lost sandbox tmp dir reports
 // through, split out from wireSandboxTmpWarning so the emitted diagnostic shape
 // is testable without a Sandbox.
-func sandboxTmpWarningHandler(events output.EventSink) func(string) {
+func sandboxTmpWarningHandler(events evt.EventSink) func(string) {
 	return func(message string) {
-		events.Emit(output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
+		events.Emit(evt.NewContextDiagnosticsEvent(evt.ContextDiagnosticsEvent{
 			Kind:     "session_health",
-			Scope:    output.SessionHealthScopeSandboxTmp,
+			Scope:    evt.SessionHealthScopeSandboxTmp,
 			Severity: "warning",
 			Notes:    []string{message},
 		}))
 	}
 }
 
-func emitSandboxEnvWarning(cfg config.Config, status string, events output.EventSink) {
+func emitSandboxEnvWarning(cfg config.Config, status string, events evt.EventSink) {
 	if cfg.Sandbox.Enabled && cfg.Sandbox.EnvPassthroughAll {
-		events.Emit(output.NewSandboxStatusEvent(status, "sandbox env_passthrough_all is enabled: the credential barrier is disabled and the full host environment (including credentials) is passed to sandboxed processes unfiltered."))
+		events.Emit(evt.NewSandboxStatusEvent(status, "sandbox env_passthrough_all is enabled: the credential barrier is disabled and the full host environment (including credentials) is passed to sandboxed processes unfiltered."))
 	}
 }
 
@@ -304,11 +305,11 @@ func emitSandboxEnvWarning(cfg config.Config, status string, events output.Event
 // notice to disclose, when the sandbox is not active and
 // WarningOnUnsupportedPlatform is enabled, and independently when the sandbox
 // is active but env_passthrough_all disables the credential barrier.
-func emitSandboxWarning(cfg config.Config, status, detail, activeNotice string, events output.EventSink) {
+func emitSandboxWarning(cfg config.Config, status, detail, activeNotice string, events evt.EventSink) {
 	emitSandboxEnvWarning(cfg, status, events)
 	if status == "active" {
 		if activeNotice != "" {
-			events.Emit(output.NewSandboxStatusEvent(status, activeNotice))
+			events.Emit(evt.NewSandboxStatusEvent(status, activeNotice))
 		}
 		return
 	}
@@ -334,15 +335,15 @@ func emitSandboxWarning(cfg config.Config, status, detail, activeNotice string, 
 		}
 	}
 	if msg != "" {
-		events.Emit(output.NewSandboxStatusEvent(status, msg))
+		events.Emit(evt.NewSandboxStatusEvent(status, msg))
 	}
 }
 
 // emitProjectContextDeprecationWarning warns when the legacy
 // project_context.max_tokens key is set. The event is advisory only and never
 // carries sandbox status.
-func emitProjectContextDeprecationWarning(cfg config.Config, events output.EventSink) {
+func emitProjectContextDeprecationWarning(cfg config.Config, events evt.EventSink) {
 	for _, msg := range config.ProjectContextWarnings(cfg) {
-		events.Emit(output.NewConfigWarningEvent(msg))
+		events.Emit(evt.NewConfigWarningEvent(msg))
 	}
 }

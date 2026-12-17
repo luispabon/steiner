@@ -2,6 +2,7 @@ package output
 
 import (
 	"bytes"
+	"github.com/luispabon/steiner/internal/evt"
 	"os"
 	"testing"
 )
@@ -238,7 +239,7 @@ func TestRenderPreviewChannel(t *testing.T) {
 }
 
 func TestCompactionSummaryPreviewWithTrimming(t *testing.T) {
-	payload := ContextDiagnosticsEvent{
+	payload := evt.ContextDiagnosticsEvent{
 		SummaryTitle:   "  Title with spaces  ",
 		SummaryPreview: "  Preview text  ",
 	}

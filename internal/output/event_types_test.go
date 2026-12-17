@@ -3,13 +3,14 @@ package output
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/luispabon/steiner/internal/evt"
 	"strings"
 	"testing"
 	"time"
 )
 
 func TestProviderDiagnosticEventIncludesTimingFields(t *testing.T) {
-	data, err := json.Marshal(NewProviderDiagnosticEvent(ProviderDiagnosticEvent{
+	data, err := json.Marshal(evt.NewProviderDiagnosticEvent(evt.ProviderDiagnosticEvent{
 		TTFTMillis:     12,
 		DurationMillis: 34,
 	}))
@@ -24,8 +25,8 @@ func TestProviderDiagnosticEventIncludesTimingFields(t *testing.T) {
 }
 
 func TestProviderDiagnosticEventMarshalsRetryReset(t *testing.T) {
-	data, err := json.Marshal(NewProviderDiagnosticEvent(ProviderDiagnosticEvent{
-		Kind:       DiagnosticKindRetry,
+	data, err := json.Marshal(evt.NewProviderDiagnosticEvent(evt.ProviderDiagnosticEvent{
+		Kind:       evt.DiagnosticKindRetry,
 		RetryReset: true,
 	}))
 	if err != nil {
@@ -35,7 +36,7 @@ func TestProviderDiagnosticEventMarshalsRetryReset(t *testing.T) {
 		t.Errorf("event JSON = %s, missing retry_reset", data)
 	}
 
-	plain, err := json.Marshal(NewProviderDiagnosticEvent(ProviderDiagnosticEvent{Kind: DiagnosticKindRetry}))
+	plain, err := json.Marshal(evt.NewProviderDiagnosticEvent(evt.ProviderDiagnosticEvent{Kind: evt.DiagnosticKindRetry}))
 	if err != nil {
 		t.Fatalf("marshal provider diagnostic event: %v", err)
 	}
@@ -45,7 +46,7 @@ func TestProviderDiagnosticEventMarshalsRetryReset(t *testing.T) {
 }
 
 func TestSkillEventJSONFieldNames(t *testing.T) {
-	truncated, err := json.Marshal(NewSkillTruncatedEvent("docs", 2048, 1024))
+	truncated, err := json.Marshal(evt.NewSkillTruncatedEvent("docs", 2048, 1024))
 	if err != nil {
 		t.Fatalf("marshal skill_truncated event: %v", err)
 	}
@@ -56,7 +57,7 @@ func TestSkillEventJSONFieldNames(t *testing.T) {
 		}
 	}
 
-	state, err := json.Marshal(NewSkillStateEvent("docs", SkillStateDisabled))
+	state, err := json.Marshal(evt.NewSkillStateEvent("docs", evt.SkillStateDisabled))
 	if err != nil {
 		t.Fatalf("marshal skill_state event: %v", err)
 	}
@@ -69,7 +70,7 @@ func TestSkillEventJSONFieldNames(t *testing.T) {
 }
 
 func TestDelegationWorktreeDisposalEventJSON(t *testing.T) {
-	event := WithAgentTypeScope(WithAgentScope(NewDelegationWorktreeDisposalEvent("child-1", false, "failed"), "child-1"), "code")
+	event := evt.WithAgentTypeScope(evt.WithAgentScope(evt.NewDelegationWorktreeDisposalEvent("child-1", false, "failed"), "child-1"), "code")
 	data, err := json.Marshal(event)
 	if err != nil {
 		t.Fatalf("marshal event: %v", err)
@@ -83,8 +84,8 @@ func TestDelegationWorktreeDisposalEventJSON(t *testing.T) {
 }
 
 func TestDelegationStartedEventIncludesAgentType(t *testing.T) {
-	event := NewDelegationStartedEvent(DelegationOccurrence{CallID: "call-1", AgentID: "child-1"}, "inspect", "model-a", "code")
-	payload, ok := event.Payload.(DelegationStartedEvent)
+	event := evt.NewDelegationStartedEvent(evt.DelegationOccurrence{CallID: "call-1", AgentID: "child-1"}, "inspect", "model-a", "code")
+	payload, ok := event.Payload.(evt.DelegationStartedEvent)
 	if !ok {
 		t.Fatalf("payload type = %T, want DelegationStartedEvent", event.Payload)
 	}
@@ -102,7 +103,7 @@ func TestDelegationStartedEventIncludesAgentType(t *testing.T) {
 
 func TestBashArtifactTruncatedEventJSONAndRender(t *testing.T) {
 	const message = "warning: bash artifact truncated: partial output saved to .steiner/artifacts/call-1.txt"
-	event := NewBashArtifactTruncatedEvent(3, "call-1", ".steiner/artifacts/call-1.txt", message)
+	event := evt.NewBashArtifactTruncatedEvent(3, "call-1", ".steiner/artifacts/call-1.txt", message)
 	data, err := json.Marshal(event)
 	if err != nil {
 		t.Fatalf("marshal event: %v", err)
@@ -120,18 +121,18 @@ func TestBashArtifactTruncatedEventJSONAndRender(t *testing.T) {
 }
 
 func TestDelegationLifecycleEventsFlattenOccurrenceJSON(t *testing.T) {
-	occ := DelegationOccurrence{CallID: "call-1", BatchID: "batch-1", AgentID: "agent-1"}
+	occ := evt.DelegationOccurrence{CallID: "call-1", BatchID: "batch-1", AgentID: "agent-1"}
 	tests := []struct {
 		name  string
-		event Event
+		event evt.Event
 	}{
-		{"accepted", NewDelegationAcceptedEvent(occ, "g")},
-		{"queued", NewDelegationQueuedEvent(occ, "code", "task")},
-		{"started", NewDelegationStartedEvent(occ, "task", "alias", "code")},
-		{"cache waiting", NewDelegationCacheWaitingEvent(occ, time.Unix(1, 0))},
-		{"cache released", NewDelegationCacheReleasedEvent(occ, DelegationCacheReleaseTimeout, 2500)},
-		{"complete", NewDelegationCompleteEvent(DelegationCompleteParams{DelegationOccurrence: occ, Status: "complete"})},
-		{"failed", NewDelegationFailedEvent(DelegationFailedParams{DelegationOccurrence: occ, Error: "boom"})},
+		{"accepted", evt.NewDelegationAcceptedEvent(occ, "g")},
+		{"queued", evt.NewDelegationQueuedEvent(occ, "code", "task")},
+		{"started", evt.NewDelegationStartedEvent(occ, "task", "alias", "code")},
+		{"cache waiting", evt.NewDelegationCacheWaitingEvent(occ, time.Unix(1, 0))},
+		{"cache released", evt.NewDelegationCacheReleasedEvent(occ, evt.DelegationCacheReleaseTimeout, 2500)},
+		{"complete", evt.NewDelegationCompleteEvent(evt.DelegationCompleteParams{DelegationOccurrence: occ, Status: "complete"})},
+		{"failed", evt.NewDelegationFailedEvent(evt.DelegationFailedParams{DelegationOccurrence: occ, Error: "boom"})},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -160,18 +161,18 @@ func TestDelegationLifecycleEventsFlattenOccurrenceJSON(t *testing.T) {
 func TestDelegationCacheReleasedEventJSON(t *testing.T) {
 	testCases := []struct {
 		name     string
-		reason   DelegationCacheReleaseReason
+		reason   evt.DelegationCacheReleaseReason
 		waitedMs int64
 	}{
-		{name: "leader first response", reason: DelegationCacheReleaseLeaderFirstResponse, waitedMs: 2100},
-		{name: "leader exited", reason: DelegationCacheReleaseLeaderExited, waitedMs: 1800},
-		{name: "timeout", reason: DelegationCacheReleaseTimeout, waitedMs: 10000},
-		{name: "cancelled", reason: DelegationCacheReleaseCancelled, waitedMs: 0},
+		{name: "leader first response", reason: evt.DelegationCacheReleaseLeaderFirstResponse, waitedMs: 2100},
+		{name: "leader exited", reason: evt.DelegationCacheReleaseLeaderExited, waitedMs: 1800},
+		{name: "timeout", reason: evt.DelegationCacheReleaseTimeout, waitedMs: 10000},
+		{name: "cancelled", reason: evt.DelegationCacheReleaseCancelled, waitedMs: 0},
 	}
-	occ := DelegationOccurrence{CallID: "call-1", AgentID: "child-1"}
+	occ := evt.DelegationOccurrence{CallID: "call-1", AgentID: "child-1"}
 	for _, tt := range testCases {
 		t.Run(tt.name, func(t *testing.T) {
-			data, err := json.Marshal(NewDelegationCacheReleasedEvent(occ, tt.reason, tt.waitedMs))
+			data, err := json.Marshal(evt.NewDelegationCacheReleasedEvent(occ, tt.reason, tt.waitedMs))
 			if err != nil {
 				t.Fatalf("marshal event: %v", err)
 			}
@@ -191,7 +192,7 @@ func TestDelegationCacheReleasedEventJSON(t *testing.T) {
 }
 
 func TestDeliveredSubAgentKeepsParentCallIDKeyAndAddsBatchID(t *testing.T) {
-	data, err := json.Marshal(NewSubAgentsDeliveredEvent([]DeliveredSubAgent{{AgentID: "a", Status: "complete", ParentCallID: "c", BatchID: "b"}}))
+	data, err := json.Marshal(evt.NewSubAgentsDeliveredEvent([]evt.DeliveredSubAgent{{AgentID: "a", Status: "complete", ParentCallID: "c", BatchID: "b"}}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -203,7 +204,7 @@ func TestDeliveredSubAgentKeepsParentCallIDKeyAndAddsBatchID(t *testing.T) {
 }
 
 func TestDelegationOccurrenceOmitsEmptyCallAndBatch(t *testing.T) {
-	data, err := json.Marshal(NewDelegationStartedEvent(DelegationOccurrence{AgentID: "a"}, "task", "", ""))
+	data, err := json.Marshal(evt.NewDelegationStartedEvent(evt.DelegationOccurrence{AgentID: "a"}, "task", "", ""))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -214,7 +215,7 @@ func TestDelegationOccurrenceOmitsEmptyCallAndBatch(t *testing.T) {
 
 func TestConsumptionEventsCarrySubmissionIDs(t *testing.T) {
 	t.Run("user input omits an empty submission id", func(t *testing.T) {
-		data, err := json.Marshal(NewUserInputEvent("hello", "exec", nil))
+		data, err := json.Marshal(evt.NewUserInputEvent("hello", "exec", nil))
 		if err != nil {
 			t.Fatalf("marshal event: %v", err)
 		}
@@ -223,7 +224,7 @@ func TestConsumptionEventsCarrySubmissionIDs(t *testing.T) {
 		}
 	})
 	t.Run("user input includes the submission id", func(t *testing.T) {
-		data, err := json.Marshal(NewUserInputEventWithSubmission("hello", "", nil, "sub-1"))
+		data, err := json.Marshal(evt.NewUserInputEventWithSubmission("hello", "", nil, "sub-1"))
 		if err != nil {
 			t.Fatalf("marshal event: %v", err)
 		}
@@ -232,7 +233,7 @@ func TestConsumptionEventsCarrySubmissionIDs(t *testing.T) {
 		}
 	})
 	t.Run("steer received omits empty submission ids", func(t *testing.T) {
-		data, err := json.Marshal(NewSteerReceivedEvent("steer", nil))
+		data, err := json.Marshal(evt.NewSteerReceivedEvent("steer", nil))
 		if err != nil {
 			t.Fatalf("marshal event: %v", err)
 		}
@@ -241,7 +242,7 @@ func TestConsumptionEventsCarrySubmissionIDs(t *testing.T) {
 		}
 	})
 	t.Run("steer received includes submission ids in order", func(t *testing.T) {
-		data, err := json.Marshal(NewSteerReceivedEventWithSubmissions("", nil, []string{"sub-1", "sub-2"}))
+		data, err := json.Marshal(evt.NewSteerReceivedEventWithSubmissions("", nil, []string{"sub-1", "sub-2"}))
 		if err != nil {
 			t.Fatalf("marshal event: %v", err)
 		}
@@ -252,7 +253,7 @@ func TestConsumptionEventsCarrySubmissionIDs(t *testing.T) {
 }
 
 func TestSteerReceivedEventIncludesImages(t *testing.T) {
-	event := NewSteerReceivedEvent("see [Image 1]", []ImageBlock{{
+	event := evt.NewSteerReceivedEvent("see [Image 1]", []evt.ImageBlock{{
 		ID:        "img-1",
 		FilePath:  "/tmp/shot.png",
 		MediaType: "image/png",
@@ -260,7 +261,7 @@ func TestSteerReceivedEventIncludesImages(t *testing.T) {
 		Height:    20,
 		SizeBytes: 128,
 	}})
-	payload, ok := event.Payload.(SteerReceivedEvent)
+	payload, ok := event.Payload.(evt.SteerReceivedEvent)
 	if !ok {
 		t.Fatalf("payload type = %T, want SteerReceivedEvent", event.Payload)
 	}

@@ -3,7 +3,7 @@ package tui
 import (
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 func TestAsyncAckThenCompletionRendersOneCompletedSegment(t *testing.T) {
@@ -14,9 +14,9 @@ func TestAsyncAckThenCompletionRendersOneCompletedSegment(t *testing.T) {
 		activeDelegations: make(map[string]delegationLocator),
 	}
 
-	buffer.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", "call_a1", map[string]any{"type": "explore", "task": "find files"}))
-	buffer.AppendEvent(output.WithAgentScope(output.NewDelegationStartedEvent(callOcc("call_a1", "agent-a"), "find files", "", "explore"), "agent-a"))
-	buffer.AppendEvent(output.NewToolCallFinishedEvent(1, "sub_agent", "call_a1", `{"output":"Sub-agent started.","status":"running","continuation":{"agent_id":"agent-a"}}`, nil))
+	buffer.AppendEvent(evt.NewToolCallStartedEvent(1, "sub_agent", "call_a1", map[string]any{"type": "explore", "task": "find files"}))
+	buffer.AppendEvent(evt.WithAgentScope(evt.NewDelegationStartedEvent(callOcc("call_a1", "agent-a"), "find files", "", "explore"), "agent-a"))
+	buffer.AppendEvent(evt.NewToolCallFinishedEvent(1, "sub_agent", "call_a1", `{"output":"Sub-agent started.","status":"running","continuation":{"agent_id":"agent-a"}}`, nil))
 
 	loc, ok := buffer.findDelegation("agent-a")
 	if !ok {
@@ -26,7 +26,7 @@ func TestAsyncAckThenCompletionRendersOneCompletedSegment(t *testing.T) {
 		t.Fatalf("status after ack = %q, want active", loc.dd.status)
 	}
 
-	buffer.AppendEvent(output.NewDelegationCompleteEvent(output.DelegationCompleteParams{DelegationOccurrence: callOcc("call_a1", "agent-a"), Status: "complete", Output: "found it"}))
+	buffer.AppendEvent(evt.NewDelegationCompleteEvent(evt.DelegationCompleteParams{DelegationOccurrence: callOcc("call_a1", "agent-a"), Status: "complete", Output: "found it"}))
 
 	count := 0
 	buffer.forEachDelegationReverse(func(delegationLocator) bool {

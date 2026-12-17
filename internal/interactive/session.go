@@ -12,6 +12,7 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
@@ -36,8 +37,8 @@ type Session struct {
 	// and enqueue. It is nil in production.
 	manualAdmissionHook func()
 	deps                Dependencies
-	events              output.EventSink
-	displaySink         *output.ForwardSink
+	events              evt.EventSink
+	displaySink         *evt.ForwardSink
 	runController       *ActiveRunController
 	delegateCanceller   DelegateCanceller
 	skills              *Skills
@@ -140,7 +141,7 @@ func NewSession(deps Dependencies) (*Session, error) {
 		threadID = sessionID
 	}
 
-	displaySink := output.NewForwardSink()
+	displaySink := evt.NewForwardSink()
 	snaps := &SnapshotStore{}
 
 	events := output.NewMultiSink(
@@ -305,7 +306,7 @@ func (s *Session) SetMode(m config.ExecutionMode) {
 	listener := s.modeListener
 	s.mu.Unlock()
 
-	s.events.Emit(output.NewModeChangedEvent(string(m)))
+	s.events.Emit(evt.NewModeChangedEvent(string(m)))
 	if listener != nil {
 		listener(m)
 	}
@@ -334,7 +335,7 @@ func (s *Session) SetOrchestrationLevel(l config.OrchestrationLevel) error {
 		return nil
 	}
 	s.orchestrationLevel = l
-	s.events.Emit(output.NewOrchestrationLevelChangedEvent(string(l)))
+	s.events.Emit(evt.NewOrchestrationLevelChangedEvent(string(l)))
 	return nil
 }
 

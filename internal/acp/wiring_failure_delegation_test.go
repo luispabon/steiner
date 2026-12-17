@@ -10,7 +10,7 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/delegation"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/provider"
 )
 
@@ -107,7 +107,7 @@ func TestWiringDelegationInjectedFailureSettlesChildAndParent(t *testing.T) {
 				callID = "call-2"
 				batchID = "batch-2"
 				agentID = "child-2"
-				f.proto.sink.Emit(output.NewToolCallStartedEvent(1, "sub_agent", callID, nil))
+				f.proto.sink.Emit(evt.NewToolCallStartedEvent(1, "sub_agent", callID, nil))
 				f.proto.sink.Emit(testAccepted(callID, batchID, agentID))
 				f.proto.sink.Emit(testStarted(callID, batchID, agentID, "inspect quota failure handling"))
 				raceFlush(t, f.proto)

@@ -5,14 +5,14 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 func mouseToolHeader(t *testing.T) (*Model, *toolCallSegment, int, int) {
 	t.Helper()
 	m := newModel(Config{}, nil)
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 12})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewToolCallStartedEvent(1, "bash", "c1", map[string]any{"command": "echo test"})})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewToolCallStartedEvent(1, "bash", "c1", map[string]any{"command": "echo test"})})
 	tool := m.content.segments[0].toolData
 	if tool == nil {
 		t.Fatal("toolData = nil, want standalone tool call")
@@ -61,7 +61,7 @@ func TestModelMouseJitterMotionKeepsFollow(t *testing.T) {
 func TestModelMouseTwoColumnDragSelects(t *testing.T) {
 	m := newModel(Config{}, nil)
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 12})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewAssistantChunkEventWithSource(1, "assistant text to select with enough content for a drag selection", output.ChunkSourceAssistant)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewAssistantChunkEventWithSource(1, "assistant text to select with enough content for a drag selection", evt.ChunkSourceAssistant)})
 	m.syncViewport()
 	left, _ := m.regionXBounds(regionViewport)
 	line := -1
@@ -87,8 +87,8 @@ func TestModelMouseTwoColumnDragSelects(t *testing.T) {
 func TestMultiClickOnAdjacentToggleRowToggles(t *testing.T) {
 	m := newModel(Config{}, nil)
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 100, Height: 30})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewAssistantChunkEventWithSource(1, "assistant text before tool", output.ChunkSourceAssistant)})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewToolCallStartedEvent(2, "bash", "c1", map[string]any{"command": "echo test"})})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewAssistantChunkEventWithSource(1, "assistant text before tool", evt.ChunkSourceAssistant)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewToolCallStartedEvent(2, "bash", "c1", map[string]any{"command": "echo test"})})
 	m.syncViewport()
 	var toolLine = -1
 	for i := range m.content.segments {

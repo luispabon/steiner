@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/luispabon/steiner/internal/agent"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 func envelopeFor(id string) string {
@@ -145,9 +145,9 @@ func TestDriverRunEmitsUnansweredResultsOnError(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			var events []output.Event
+			var events []evt.Event
 			s := testNewSession(t, Dependencies{
-				BaseEvents: output.SinkFunc(func(e output.Event) { events = append(events, e) }),
+				BaseEvents: evt.SinkFunc(func(e evt.Event) { events = append(events, e) }),
 			})
 			s.SetRunner(&inputRunner{run: func(context.Context, RunInput) (RunResult, error) {
 				return RunResult{}, tc.err
@@ -159,7 +159,7 @@ func TestDriverRunEmitsUnansweredResultsOnError(t *testing.T) {
 			if _, err := s.driverRun(context.Background(), in, "", nil); err != nil {
 				t.Fatalf("driverRun: %v", err)
 			}
-			got := eventsOfType(events, output.EventTypeSubAgentResultsUnanswered)
+			got := eventsOfType(events, evt.EventTypeSubAgentResultsUnanswered)
 			if !tc.wantEvent {
 				if len(got) != 0 {
 					t.Fatalf("events = %d, want none", len(got))
@@ -169,7 +169,7 @@ func TestDriverRunEmitsUnansweredResultsOnError(t *testing.T) {
 			if len(got) != 1 {
 				t.Fatalf("events = %d, want 1", len(got))
 			}
-			p := got[0].Payload.(output.SubAgentResultsUnansweredEvent)
+			p := got[0].Payload.(evt.SubAgentResultsUnansweredEvent)
 			if !reflect.DeepEqual(p.AgentIDs, []string{"a"}) || p.Reason == "" {
 				t.Errorf("payload = %+v", p)
 			}
@@ -182,9 +182,9 @@ func TestDriverRunEmitsUnansweredResultsOnError(t *testing.T) {
 // reason says the response was interrupted instead of quoting the stream error.
 func TestDriverRunNamesInterruptedResponseInUnansweredResults(t *testing.T) {
 	t.Parallel()
-	var events []output.Event
+	var events []evt.Event
 	s := testNewSession(t, Dependencies{
-		BaseEvents: output.SinkFunc(func(e output.Event) { events = append(events, e) }),
+		BaseEvents: evt.SinkFunc(func(e evt.Event) { events = append(events, e) }),
 	})
 	s.SetRunner(&inputRunner{run: func(context.Context, RunInput) (RunResult, error) {
 		return RunResult{Conversation: []agent.Message{
@@ -199,11 +199,11 @@ func TestDriverRunNamesInterruptedResponseInUnansweredResults(t *testing.T) {
 	if _, err := s.driverRun(context.Background(), in, "", nil); err != nil {
 		t.Fatalf("driverRun: %v", err)
 	}
-	got := eventsOfType(events, output.EventTypeSubAgentResultsUnanswered)
+	got := eventsOfType(events, evt.EventTypeSubAgentResultsUnanswered)
 	if len(got) != 1 {
 		t.Fatalf("events = %d, want 1", len(got))
 	}
-	p := got[0].Payload.(output.SubAgentResultsUnansweredEvent)
+	p := got[0].Payload.(evt.SubAgentResultsUnansweredEvent)
 	if p.Reason != interruptedUnansweredReason {
 		t.Fatalf("reason = %q, want %q", p.Reason, interruptedUnansweredReason)
 	}

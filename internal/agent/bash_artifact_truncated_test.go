@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/tool/builtin"
@@ -44,23 +44,23 @@ func TestExecuteToolCalls_BashArtifactTruncatedEvent(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			var events []output.Event
+			var events []evt.Event
 			p := newTurnProgressor(RunRequest{
 				Executor: bashArtifactExecutor{result: tc.result, err: tc.err},
-				Events:   output.SinkFunc(func(e output.Event) { events = append(events, e) }),
+				Events:   evt.SinkFunc(func(e evt.Event) { events = append(events, e) }),
 			}, prompt.AssemblyOptions{}, nil)
 			calls := []provider.ToolCall{{ID: "call-1", Name: "bash", Arguments: map[string]any{}}}
 			p.executeToolCalls(context.Background(), RunState{TurnCount: 3, Lineage: newConversationLineage(nil)}, provider.ChatResponse{Message: provider.Message{ToolCalls: calls}})
 
-			var artifacts []output.BashArtifactTruncatedEvent
-			var finished []output.ToolCallFinishedEvent
+			var artifacts []evt.BashArtifactTruncatedEvent
+			var finished []evt.ToolCallFinishedEvent
 			artifactIdx, finishedIdx := -1, -1
 			for i, e := range events {
 				switch payload := e.Payload.(type) {
-				case output.BashArtifactTruncatedEvent:
+				case evt.BashArtifactTruncatedEvent:
 					artifacts = append(artifacts, payload)
 					artifactIdx = i
-				case output.ToolCallFinishedEvent:
+				case evt.ToolCallFinishedEvent:
 					finished = append(finished, payload)
 					finishedIdx = i
 				}
@@ -96,8 +96,8 @@ func TestExecuteToolCalls_BashArtifactTruncatedDoesNotTripFailureGuard(t *testin
 	var artifacts int
 	p := newTurnProgressor(RunRequest{
 		Executor: bashArtifactExecutor{result: bashArtifactLimitHit()},
-		Events: output.SinkFunc(func(e output.Event) {
-			if e.Type == output.EventTypeBashArtifactTruncated {
+		Events: evt.SinkFunc(func(e evt.Event) {
+			if e.Type == evt.EventTypeBashArtifactTruncated {
 				artifacts++
 			}
 		}),

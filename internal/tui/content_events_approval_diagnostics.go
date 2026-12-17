@@ -3,12 +3,13 @@ package tui
 import (
 	"strings"
 
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/output"
 )
 
-func (b *contentBuffer) appendApprovalRequestedEvent(event output.Event) {
+func (b *contentBuffer) appendApprovalRequestedEvent(event evt.Event) {
 	b.finishStreaming()
-	if payload, ok := event.Payload.(output.ApprovalEvent); ok {
+	if payload, ok := event.Payload.(evt.ApprovalEvent); ok {
 		// An event without a request ID can never be matched to a decision, so
 		// it is not rendered as an approval control that could never resolve.
 		if payload.RequestID == "" {
@@ -50,7 +51,7 @@ func (b *contentBuffer) appendApprovalRequestedEvent(event output.Event) {
 
 // embedApprovalRequest marks the parent tool call that raised an unscoped
 // approval request. It reports false when no eligible segment matches.
-func (b *contentBuffer) embedApprovalRequest(payload output.ApprovalEvent, identity string) bool {
+func (b *contentBuffer) embedApprovalRequest(payload evt.ApprovalEvent, identity string) bool {
 	for i := len(b.segments) - 1; i >= 0; i-- {
 		seg := &b.segments[i]
 		switch seg.kind {
@@ -111,11 +112,11 @@ func (b *contentBuffer) embedApprovalRequest(payload output.ApprovalEvent, ident
 	return false
 }
 
-func (b *contentBuffer) appendApprovalDecisionEvent(event output.Event) {
+func (b *contentBuffer) appendApprovalDecisionEvent(event evt.Event) {
 	b.finishStreaming()
-	accepted := event.Type == output.EventTypeApprovalAccepted
+	accepted := event.Type == evt.EventTypeApprovalAccepted
 	var identity string
-	if payload, ok := event.Payload.(output.ApprovalEvent); ok {
+	if payload, ok := event.Payload.(evt.ApprovalEvent); ok {
 		identity = payload.RequestID
 	}
 	// A decision without a request ID cannot name a rendered request, so it
@@ -174,20 +175,20 @@ func (b *contentBuffer) resolveEmbeddedApproval(accepted bool, identity string) 
 	return false
 }
 
-func (b *contentBuffer) appendContextReportEvent(event output.Event) {
-	if payload, ok := event.Payload.(output.ContextReportEvent); ok && strings.TrimSpace(payload.Content) != "" {
+func (b *contentBuffer) appendContextReportEvent(event evt.Event) {
+	if payload, ok := event.Payload.(evt.ContextReportEvent); ok && strings.TrimSpace(payload.Content) != "" {
 		b.finishStreaming()
 		b.appendMarkdownBlock(payload.Content)
 	}
 }
 
-func (b *contentBuffer) appendProviderDiagnosticEvent(event output.Event) {
-	payload, ok := event.Payload.(output.ProviderDiagnosticEvent)
-	if !ok || (payload.Severity == "info" && payload.Suppressible && payload.Kind == output.ProviderDiagnosticKindTransportOverride) {
+func (b *contentBuffer) appendProviderDiagnosticEvent(event evt.Event) {
+	payload, ok := event.Payload.(evt.ProviderDiagnosticEvent)
+	if !ok || (payload.Severity == "info" && payload.Suppressible && payload.Kind == evt.ProviderDiagnosticKindTransportOverride) {
 		return
 	}
 	switch {
-	case payload.Kind == output.DiagnosticKindRetry:
+	case payload.Kind == evt.DiagnosticKindRetry:
 		// Retry attempts show on the activity row, not in the transcript. A
 		// reset that discarded a partially streamed attempt also drops that
 		// attempt's visible output, for the root call only: a child retry must
@@ -196,7 +197,7 @@ func (b *contentBuffer) appendProviderDiagnosticEvent(event output.Event) {
 			b.discardInFlightStream()
 		}
 		return
-	case payload.Kind == output.DiagnosticKindToolPanic:
+	case payload.Kind == evt.DiagnosticKindToolPanic:
 		b.AppendNotice(noticeError, "internal error: a tool panicked; full stack in the dev log", event.Scope.AgentID)
 	case payload.Severity == "error":
 		b.AppendNotice(noticeError, payload.Message, event.Scope.AgentID)
@@ -208,14 +209,14 @@ func (b *contentBuffer) appendProviderDiagnosticEvent(event output.Event) {
 	}
 }
 
-func (b *contentBuffer) appendModelCallDiagnosticsEvent(event output.Event) {
+func (b *contentBuffer) appendModelCallDiagnosticsEvent(event evt.Event) {
 	b.finishStreaming()
 	// A scoped event that reaches this point has no delegation binding. It must
 	// not update the orchestrator banner.
 	if event.Scope.AgentID != "" {
 		return
 	}
-	payload, ok := output.AsContextCompactionEvent(event.Payload)
+	payload, ok := evt.AsContextCompactionEvent(event.Payload)
 	if ok {
 		b.handleCompactionDiagnostics(payload)
 	}

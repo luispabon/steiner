@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 )
@@ -120,7 +120,7 @@ func TestRunnerStreamsAssistantChunksBeforeFinalMessage(t *testing.T) {
 		},
 	}
 
-	var events []output.Event
+	var events []evt.Event
 	state, err := NewRunner().Run(context.Background(), RunRequest{
 		Provider: providerStub,
 		Executor: &fakeExecutor{},
@@ -128,7 +128,7 @@ func TestRunnerStreamsAssistantChunksBeforeFinalMessage(t *testing.T) {
 			Conversation: []provider.Message{{Role: provider.MessageRoleUser, Content: "hello"}},
 		},
 		Limits: Limits{MaxTurns: 2, MaxTokens: 10},
-		Events: output.SinkFunc(func(event output.Event) { events = append(events, event) }),
+		Events: evt.SinkFunc(func(event evt.Event) { events = append(events, event) }),
 	})
 	if err != nil {
 		t.Fatalf("Run() error = %v", err)
@@ -142,16 +142,16 @@ func TestRunnerStreamsAssistantChunksBeforeFinalMessage(t *testing.T) {
 	if got, want := state.Conversation[len(state.Conversation)-1].Content, "hello"; got != want {
 		t.Fatalf("assistant content = %q, want %q", got, want)
 	}
-	wantTypes := []string{
-		output.EventTypeContextDiagnostics,
-		output.EventTypeModelCallStarted,
-		output.EventTypeAPIRequest,
-		output.EventTypeAssistantChunk,
-		output.EventTypeAssistantChunk,
-		output.EventTypeAPIResponse,
-		output.EventTypeModelCallFinished,
-		output.EventTypeAssistantMessage,
-		output.EventTypeStopReason,
+	wantTypes := []string{evt.
+		EventTypeContextDiagnostics, evt.
+		EventTypeModelCallStarted, evt.
+		EventTypeAPIRequest, evt.
+		EventTypeAssistantChunk, evt.
+		EventTypeAssistantChunk, evt.
+		EventTypeAPIResponse, evt.
+		EventTypeModelCallFinished, evt.
+		EventTypeAssistantMessage, evt.
+		EventTypeStopReason,
 	}
 	if got := eventTypes(events); !equalStrings(got, wantTypes) {
 		t.Fatalf("event types = %v, want %v", got, wantTypes)
@@ -183,7 +183,7 @@ func TestRunnerFallsBackToEstimatorWhenUsageIsMissing(t *testing.T) {
 		ResolvedModel: provider.ResolvedModel{BackendModelID: "test-model"},
 		MaxTokens:     intPtr(32),
 		Limits:        Limits{MaxTurns: 2, MaxTokens: 100},
-		Events:        output.NoopSink{},
+		Events:        evt.NoopSink{},
 	})
 	if err != nil {
 		t.Fatalf("Run() error = %v", err)
@@ -226,7 +226,7 @@ func TestRunnerPrefersReportedUsageOverFallbackEstimate(t *testing.T) {
 		ResolvedModel: provider.ResolvedModel{BackendModelID: "test-model"},
 		MaxTokens:     intPtr(32),
 		Limits:        Limits{MaxTurns: 2, MaxTokens: 100},
-		Events:        output.NoopSink{},
+		Events:        evt.NoopSink{},
 	})
 	if err != nil {
 		t.Fatalf("Run() error = %v", err)
@@ -265,7 +265,7 @@ func TestRunnerStopsAtMaxTurns(t *testing.T) {
 		},
 	}
 
-	var events []output.Event
+	var events []evt.Event
 	state, err := NewRunner().Run(context.Background(), RunRequest{
 		Provider: providerStub,
 		Executor: executor,
@@ -273,7 +273,7 @@ func TestRunnerStopsAtMaxTurns(t *testing.T) {
 			Conversation: []provider.Message{{Role: provider.MessageRoleUser, Content: "fix the bug"}},
 		},
 		Limits: Limits{MaxTurns: 1, MaxTokens: 10},
-		Events: output.SinkFunc(func(event output.Event) { events = append(events, event) }),
+		Events: evt.SinkFunc(func(event evt.Event) { events = append(events, event) }),
 	})
 	if err != nil {
 		t.Fatalf("Run() error = %v", err)
@@ -284,7 +284,7 @@ func TestRunnerStopsAtMaxTurns(t *testing.T) {
 	if got, want := state.TurnCount, 1; got != want {
 		t.Fatalf("TurnCount = %d, want %d", got, want)
 	}
-	if got, want := eventTypes(events)[len(events)-1], output.EventTypeStopReason; got != want {
+	if got, want := eventTypes(events)[len(events)-1], evt.EventTypeStopReason; got != want {
 		t.Fatalf("last event type = %q, want %q", got, want)
 	}
 }
@@ -310,7 +310,7 @@ func TestRunnerStopsAtMaxTokens(t *testing.T) {
 		},
 	}
 
-	var events []output.Event
+	var events []evt.Event
 	state, err := NewRunner().Run(context.Background(), RunRequest{
 		Provider: providerStub,
 		Executor: executor,
@@ -318,7 +318,7 @@ func TestRunnerStopsAtMaxTokens(t *testing.T) {
 			Conversation: []provider.Message{{Role: provider.MessageRoleUser, Content: "hello"}},
 		},
 		Limits: Limits{MaxTurns: 4, MaxTokens: 5},
-		Events: output.SinkFunc(func(event output.Event) { events = append(events, event) }),
+		Events: evt.SinkFunc(func(event evt.Event) { events = append(events, event) }),
 	})
 	if err != nil {
 		t.Fatalf("Run() error = %v, want nil", err)
@@ -329,7 +329,7 @@ func TestRunnerStopsAtMaxTokens(t *testing.T) {
 	if got, want := state.TurnCount, 1; got != want {
 		t.Fatalf("TurnCount = %d, want %d", got, want)
 	}
-	if got, want := eventTypes(events)[len(events)-1], output.EventTypeStopReason; got != want {
+	if got, want := eventTypes(events)[len(events)-1], evt.EventTypeStopReason; got != want {
 		t.Fatalf("last event type = %q, want %q", got, want)
 	}
 }
@@ -350,7 +350,7 @@ func TestRunnerTreatsProviderContextCancellationAsCancelled(t *testing.T) {
 		},
 	}
 
-	var events []output.Event
+	var events []evt.Event
 	state, err := NewRunner().Run(ctx, RunRequest{
 		Provider: providerStub,
 		Executor: &fakeExecutor{},
@@ -358,7 +358,7 @@ func TestRunnerTreatsProviderContextCancellationAsCancelled(t *testing.T) {
 			Conversation: []provider.Message{{Role: provider.MessageRoleUser, Content: "fix the bug"}},
 		},
 		Limits: Limits{MaxTurns: 2, MaxTokens: 10},
-		Events: output.SinkFunc(func(event output.Event) { events = append(events, event) }),
+		Events: evt.SinkFunc(func(event evt.Event) { events = append(events, event) }),
 	})
 	if err != nil {
 		t.Fatalf("Run() error = %v, want nil", err)
@@ -371,13 +371,13 @@ func TestRunnerTreatsProviderContextCancellationAsCancelled(t *testing.T) {
 	}
 	var stopReasonFound bool
 	for _, et := range eventTypes(events) {
-		if et == output.EventTypeStopReason {
+		if et == evt.EventTypeStopReason {
 			stopReasonFound = true
 			break
 		}
 	}
 	if !stopReasonFound {
-		t.Fatalf("event types = %v, want to include %s", eventTypes(events), output.EventTypeStopReason)
+		t.Fatalf("event types = %v, want to include %s", eventTypes(events), evt.EventTypeStopReason)
 	}
 }
 
@@ -395,7 +395,7 @@ func TestRunnerEmitsTokenBudgetDiagnosticsForNormalTurns(t *testing.T) {
 	}
 	executor := &fakeExecutor{}
 
-	var events []output.Event
+	var events []evt.Event
 	_, err := NewRunner().Run(context.Background(), RunRequest{
 		Provider: providerStub,
 		Executor: executor,
@@ -409,7 +409,7 @@ func TestRunnerEmitsTokenBudgetDiagnosticsForNormalTurns(t *testing.T) {
 			},
 		},
 		Limits: Limits{MaxTurns: 1, MaxTokens: 100},
-		Events: output.SinkFunc(func(event output.Event) { events = append(events, event) }),
+		Events: evt.SinkFunc(func(event evt.Event) { events = append(events, event) }),
 	})
 	if err != nil {
 		t.Fatalf("Run() error = %v", err)
@@ -417,10 +417,10 @@ func TestRunnerEmitsTokenBudgetDiagnosticsForNormalTurns(t *testing.T) {
 
 	foundTokenBudget := false
 	for _, event := range events {
-		if event.Type != output.EventTypeContextDiagnostics {
+		if event.Type != evt.EventTypeContextDiagnostics {
 			continue
 		}
-		payload, ok := output.AsContextBudgetEvent(event.Payload)
+		payload, ok := evt.AsContextBudgetEvent(event.Payload)
 		if !ok {
 			t.Fatalf("diagnostic payload type = %T, want output.ContextBudgetEvent", event.Payload)
 		}
@@ -476,7 +476,7 @@ func TestRunnerRetriesTransientProviderError(t *testing.T) {
 	}
 	defer func() { runnerRetrySleepFn = origSleep }()
 
-	var events []output.Event
+	var events []evt.Event
 	state, err := NewRunner().Run(context.Background(), RunRequest{
 		Provider: providerStub,
 		Executor: &fakeExecutor{},
@@ -484,7 +484,7 @@ func TestRunnerRetriesTransientProviderError(t *testing.T) {
 			Conversation: []provider.Message{{Role: provider.MessageRoleUser, Content: "hello"}},
 		},
 		Limits: Limits{MaxTurns: 6, MaxTokens: 100},
-		Events: output.SinkFunc(func(event output.Event) { events = append(events, event) }),
+		Events: evt.SinkFunc(func(event evt.Event) { events = append(events, event) }),
 	})
 	if err != nil {
 		t.Fatalf("Run() error = %v", err)
@@ -498,9 +498,9 @@ func TestRunnerRetriesTransientProviderError(t *testing.T) {
 
 	var diagnosticCount int
 	for _, ev := range events {
-		if ev.Type == output.EventTypeProviderDiagnostic {
+		if ev.Type == evt.EventTypeProviderDiagnostic {
 			diagnosticCount++
-			if d, ok := ev.Payload.(output.ProviderDiagnosticEvent); !ok || d.Kind != output.DiagnosticKindRetry || d.Attempt < 1 || d.MaxAttempts < d.Attempt || d.Delay == "" {
+			if d, ok := ev.Payload.(evt.ProviderDiagnosticEvent); !ok || d.Kind != evt.DiagnosticKindRetry || d.Attempt < 1 || d.MaxAttempts < d.Attempt || d.Delay == "" {
 				t.Errorf("provider diagnostic = %#v, want kind retry with attempt, max attempts and delay", ev.Payload)
 			}
 		}
@@ -511,8 +511,8 @@ func TestRunnerRetriesTransientProviderError(t *testing.T) {
 
 	var errorStopCount int
 	for _, ev := range events {
-		if ev.Type == output.EventTypeStopReason {
-			if payload, ok := ev.Payload.(output.StopReasonEvent); ok && payload.Error != "" {
+		if ev.Type == evt.EventTypeStopReason {
+			if payload, ok := ev.Payload.(evt.StopReasonEvent); ok && payload.Error != "" {
 				errorStopCount++
 			}
 		}
@@ -541,7 +541,7 @@ func TestRunnerStopsAfterMaxRunnerRetries(t *testing.T) {
 	}
 	defer func() { runnerRetrySleepFn = origSleep }()
 
-	var events []output.Event
+	var events []evt.Event
 	_, err := NewRunner().Run(context.Background(), RunRequest{
 		Provider: providerStub,
 		Executor: &fakeExecutor{},
@@ -549,7 +549,7 @@ func TestRunnerStopsAfterMaxRunnerRetries(t *testing.T) {
 			Conversation: []provider.Message{{Role: provider.MessageRoleUser, Content: "hello"}},
 		},
 		Limits: Limits{MaxTurns: 10, MaxTokens: 100},
-		Events: output.SinkFunc(func(event output.Event) { events = append(events, event) }),
+		Events: evt.SinkFunc(func(event evt.Event) { events = append(events, event) }),
 	})
 	if err == nil {
 		t.Fatal("Run() error = nil, want error after runner retries exhausted")
@@ -573,8 +573,8 @@ func TestRunnerStopsAfterMaxRunnerRetries(t *testing.T) {
 
 	var errorStopCount int
 	for _, ev := range events {
-		if ev.Type == output.EventTypeStopReason {
-			if payload, ok := ev.Payload.(output.StopReasonEvent); ok && payload.Error != "" {
+		if ev.Type == evt.EventTypeStopReason {
+			if payload, ok := ev.Payload.(evt.StopReasonEvent); ok && payload.Error != "" {
 				errorStopCount++
 			}
 		}
@@ -829,7 +829,7 @@ func TestRunnerDetectedReasoningEchoBack_PersistsAcrossTurns(t *testing.T) {
 		MaxTokens:   intPtr(256),
 		ModelBudget: prompt.ModelTokenBudget{ContextSize: 4096, MaxCompletionTokens: 256},
 		Limits:      Limits{MaxTurns: 4, MaxTokens: 500},
-		Events:      output.NoopSink{},
+		Events:      evt.NoopSink{},
 	})
 	if err != nil {
 		t.Fatalf("Run() error = %v", err)

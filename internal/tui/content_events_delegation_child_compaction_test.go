@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/tui/theme"
 )
 
@@ -27,11 +27,11 @@ func TestAppendEventScopedChildContentSurvivesRootCompaction(t *testing.T) {
 	t.Parallel()
 	buffer := scopedChildCompactingBuffer()
 
-	buffer.AppendEvent(output.NewDelegationStartedEvent(agentOcc("child-1"), "do work", "", ""))
-	buffer.AppendEvent(output.WithAgentScope(output.NewThinkingChunkEventWithSource(1, "reasoning", output.ChunkSourceAssistant), "child-1"))
-	buffer.AppendEvent(output.WithAgentScope(output.NewAssistantChunkEventWithSource(1, "hello", output.ChunkSourceAssistant), "child-1"))
-	buffer.AppendEvent(output.WithAgentScope(output.NewAssistantChunkEventWithSource(1, " world", output.ChunkSourceAssistant), "child-1"))
-	buffer.AppendEvent(output.WithAgentScope(output.NewAssistantMessageEvent(1, "assistant", "hello world"), "child-1"))
+	buffer.AppendEvent(evt.NewDelegationStartedEvent(agentOcc("child-1"), "do work", "", ""))
+	buffer.AppendEvent(evt.WithAgentScope(evt.NewThinkingChunkEventWithSource(1, "reasoning", evt.ChunkSourceAssistant), "child-1"))
+	buffer.AppendEvent(evt.WithAgentScope(evt.NewAssistantChunkEventWithSource(1, "hello", evt.ChunkSourceAssistant), "child-1"))
+	buffer.AppendEvent(evt.WithAgentScope(evt.NewAssistantChunkEventWithSource(1, " world", evt.ChunkSourceAssistant), "child-1"))
+	buffer.AppendEvent(evt.WithAgentScope(evt.NewAssistantMessageEvent(1, "assistant", "hello world"), "child-1"))
 
 	dd := buffer.segments[0].delegData
 	if dd == nil {
@@ -65,10 +65,10 @@ func TestAppendEventScopedChildContentWithThinkingHiddenSurvivesRootCompaction(t
 	buffer := scopedChildCompactingBuffer()
 	buffer.showThinking = false
 
-	buffer.AppendEvent(output.NewDelegationStartedEvent(agentOcc("child-1"), "do work", "", ""))
-	buffer.AppendEvent(output.WithAgentScope(output.NewThinkingChunkEventWithSource(1, "hidden reasoning", output.ChunkSourceAssistant), "child-1"))
-	buffer.AppendEvent(output.WithAgentScope(output.NewAssistantChunkEventWithSource(1, "answer", output.ChunkSourceAssistant), "child-1"))
-	buffer.AppendEvent(output.WithAgentScope(output.NewAssistantMessageEvent(1, "assistant", "answer"), "child-1"))
+	buffer.AppendEvent(evt.NewDelegationStartedEvent(agentOcc("child-1"), "do work", "", ""))
+	buffer.AppendEvent(evt.WithAgentScope(evt.NewThinkingChunkEventWithSource(1, "hidden reasoning", evt.ChunkSourceAssistant), "child-1"))
+	buffer.AppendEvent(evt.WithAgentScope(evt.NewAssistantChunkEventWithSource(1, "answer", evt.ChunkSourceAssistant), "child-1"))
+	buffer.AppendEvent(evt.WithAgentScope(evt.NewAssistantMessageEvent(1, "assistant", "answer"), "child-1"))
 
 	dd := buffer.segments[0].delegData
 	if dd == nil {
@@ -97,11 +97,11 @@ func TestAppendEventRootContentStillSuppressedDuringCompaction(t *testing.T) {
 	t.Parallel()
 	buffer := scopedChildCompactingBuffer()
 
-	buffer.AppendEvent(output.NewDelegationStartedEvent(agentOcc("child-1"), "do work", "", ""))
-	buffer.AppendEvent(output.NewThinkingChunkEventWithSource(1, "root reasoning", output.ChunkSourceAssistant))
-	buffer.AppendEvent(output.NewAssistantChunkEventWithSource(1, "root answer", output.ChunkSourceAssistant))
-	buffer.AppendEvent(output.NewAssistantMessageEvent(1, "assistant", "root answer"))
-	buffer.AppendEvent(output.WithAgentScope(output.NewAssistantChunkEventWithSource(1, "child answer", output.ChunkSourceAssistant), "child-1"))
+	buffer.AppendEvent(evt.NewDelegationStartedEvent(agentOcc("child-1"), "do work", "", ""))
+	buffer.AppendEvent(evt.NewThinkingChunkEventWithSource(1, "root reasoning", evt.ChunkSourceAssistant))
+	buffer.AppendEvent(evt.NewAssistantChunkEventWithSource(1, "root answer", evt.ChunkSourceAssistant))
+	buffer.AppendEvent(evt.NewAssistantMessageEvent(1, "assistant", "root answer"))
+	buffer.AppendEvent(evt.WithAgentScope(evt.NewAssistantChunkEventWithSource(1, "child answer", evt.ChunkSourceAssistant), "child-1"))
 
 	if len(buffer.segments) != 1 {
 		t.Fatalf("segments = %d, want only the delegation segment", len(buffer.segments))
@@ -125,8 +125,8 @@ func TestAppendEventScopedChildCompactionSummaryHiddenDuringRootCompaction(t *te
 	t.Parallel()
 	buffer := scopedChildCompactingBuffer()
 
-	buffer.AppendEvent(output.NewDelegationStartedEvent(agentOcc("child-1"), "do work", "", ""))
-	buffer.AppendEvent(output.WithAgentScope(output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
+	buffer.AppendEvent(evt.NewDelegationStartedEvent(agentOcc("child-1"), "do work", "", ""))
+	buffer.AppendEvent(evt.WithAgentScope(evt.NewContextDiagnosticsEvent(evt.ContextDiagnosticsEvent{
 		Kind:            "compaction",
 		Severity:        "info",
 		CompactionCount: 1,

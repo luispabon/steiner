@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 )
@@ -26,7 +26,7 @@ import (
 func (p *turnProgressor) executeModelCall(ctx context.Context, state RunState, assembly prompt.Assembly, chatRequest provider.ChatRequest, fit prompt.RequestTokenBudget) (turnOutcome, *provider.ChatResponse) {
 	turn := state.TurnCount + 1
 
-	emitEvent(p.request.Events, output.NewModelCallStartedEvent(turn, p.request.ResolvedModel.BackendModelID, len(assembly.Messages)))
+	emitEvent(p.request.Events, evt.NewModelCallStartedEvent(turn, p.request.ResolvedModel.BackendModelID, len(assembly.Messages)))
 
 	// Pin the issuing generation so its backend state is sent with the request
 	// and any state the response returns is written back to this generation.
@@ -89,9 +89,9 @@ func (p *turnProgressor) executeModelCall(ctx context.Context, state RunState, a
 	setCurrentMessages(&state, stripDeferredReadImages(state.Lineage.SummaryPrefixStrippedMessages(), p.visionSubAgentAvailable()))
 
 	timing := modelCallTiming(startTime, endTime, firstChunkTime, requestAt, turnTokens, p.request.PromptCacheTTL)
-	emitEvent(p.request.Events, output.NewModelCallFinishedEvent(p.modelCallFinishedParams(turn, &response, turnTokens, timing, nil)))
+	emitEvent(p.request.Events, evt.NewModelCallFinishedEvent(p.modelCallFinishedParams(turn, &response, turnTokens, timing, nil)))
 	if content := strings.TrimSpace(response.Message.Content); content != "" || len(response.Message.ToolCalls) > 0 {
-		emitEvent(p.request.Events, output.NewAssistantMessageEvent(turn, string(response.Message.Role), response.Message.Content))
+		emitEvent(p.request.Events, evt.NewAssistantMessageEvent(turn, string(response.Message.Role), response.Message.Content))
 	}
 	commitAssistantTurn(&state, turn, response)
 
@@ -133,8 +133,8 @@ func modelCallTiming(startTime, endTime, firstChunkTime, requestAt time.Time, tu
 // modelCallFinishedParams builds the payload shared by the success, cancellation
 // and error paths. A nil response leaves the success metrics zero, as the
 // cancellation and error paths report them.
-func (p *turnProgressor) modelCallFinishedParams(turn int, response *provider.ChatResponse, turnTokens int, timing modelCallMetrics, err error) output.ModelCallFinishedParams {
-	params := output.ModelCallFinishedParams{
+func (p *turnProgressor) modelCallFinishedParams(turn int, response *provider.ChatResponse, turnTokens int, timing modelCallMetrics, err error) evt.ModelCallFinishedParams {
+	params := evt.ModelCallFinishedParams{
 		Turn:    turn,
 		Model:   p.request.ResolvedModel.BackendModelID,
 		Err:     err,
@@ -171,7 +171,7 @@ func commitAssistantTurn(state *RunState, turn int, response provider.ChatRespon
 
 func (p *turnProgressor) handleModelCallError(ctx context.Context, state RunState, turn int, err error) turnOutcome {
 	if cancelled, ok := contextCancellationState(ctx, state); ok {
-		emitEvent(p.request.Events, output.NewModelCallFinishedEvent(p.modelCallFinishedParams(turn, nil, 0, modelCallMetrics{}, nil)))
+		emitEvent(p.request.Events, evt.NewModelCallFinishedEvent(p.modelCallFinishedParams(turn, nil, 0, modelCallMetrics{}, nil)))
 		emitStop(p.request.Events, cancelled, nil)
 		return turnOutcome{State: cancelled, Stop: true}
 	}
@@ -179,7 +179,7 @@ func (p *turnProgressor) handleModelCallError(ctx context.Context, state RunStat
 		err = limitTimeoutError(ctx, p.limitTimeout(ctx))
 	}
 	state.StopReason = StopReasonError
-	emitEvent(p.request.Events, output.NewModelCallFinishedEvent(p.modelCallFinishedParams(turn, nil, 0, modelCallMetrics{}, err)))
+	emitEvent(p.request.Events, evt.NewModelCallFinishedEvent(p.modelCallFinishedParams(turn, nil, 0, modelCallMetrics{}, err)))
 
 	return turnOutcome{State: state, Stop: true, Error: err}
 }
@@ -195,7 +195,7 @@ func (p *turnProgressor) normalizeModelResponse(turn int, response provider.Chat
 	sanitized, note := processAssistantResponseForContextManager(p.request.ContextManager, turn, response.Message.Content)
 	response.Message.Content = sanitized
 	if note != "" {
-		emitEvent(p.request.Events, output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
+		emitEvent(p.request.Events, evt.NewContextDiagnosticsEvent(evt.ContextDiagnosticsEvent{
 			Kind:     "session_health",
 			Severity: "warning",
 			Turn:     turn,

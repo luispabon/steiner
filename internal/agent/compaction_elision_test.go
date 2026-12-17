@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 )
@@ -88,14 +88,14 @@ func elisionTestTokens(t *testing.T, req RunRequest, body string) int {
 	return tokens
 }
 
-func conversationWarnings(t *testing.T, rec *eventRecorder) []output.ConversationWarningEvent {
+func conversationWarnings(t *testing.T, rec *eventRecorder) []evt.ConversationWarningEvent {
 	t.Helper()
-	var warnings []output.ConversationWarningEvent
+	var warnings []evt.ConversationWarningEvent
 	for _, event := range rec.snapshot() {
-		if event.Type != output.EventTypeConversationWarning {
+		if event.Type != evt.EventTypeConversationWarning {
 			continue
 		}
-		payload, ok := event.Payload.(output.ConversationWarningEvent)
+		payload, ok := event.Payload.(evt.ConversationWarningEvent)
 		if !ok {
 			t.Fatalf("warning payload = %T, want output.ConversationWarningEvent", event.Payload)
 		}

@@ -12,8 +12,8 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/interactive"
-	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/tui/theme"
 )
@@ -235,7 +235,7 @@ func TestActiveRunModelSwitchSetterLatchesImageSteer(t *testing.T) {
 	vc.SetDerived("current", agent.VisionCapable)
 	vc.SetDerived("next", agent.VisionIncapable)
 	m := newModel(Config{Controller: ctrl, VisionCapabilities: vc, Model: "current", CurrentModelAlias: "current", ModelNames: []string{"current", "next"}}, nil)
-	m.applyEvent(output.NewRunStartedEvent("interactive", "current", "", 4, 256))
+	m.applyEvent(evt.NewRunStartedEvent("interactive", "current", "", 4, 256))
 	m.commitModelSwitch("next", nil)
 	if !m.pendingVisionChangeDuringTurn {
 		t.Fatal("model switch did not latch image-steer refusal for current turn")
@@ -287,7 +287,7 @@ func TestActiveRunRejectsImageSteerAfterModelSwitchUntilRunFinishes(t *testing.T
 	if q.Len() != 0 || len(ctrl.actions) != 0 || len(m.imageMarkers) != 1 {
 		t.Fatalf("steer queue=%d controller actions=%d markers=%d, want blocked draft intact", q.Len(), len(ctrl.actions), len(m.imageMarkers))
 	}
-	m.applyRunFinishedEvent(output.RunFinishedEvent{})
+	m.applyRunFinishedEvent(evt.RunFinishedEvent{})
 	m.controller = nil
 	m.input.SetValue("look [img-1]")
 	if got := m.admissionModelAlias(); got != "text-only" {
@@ -581,7 +581,7 @@ func TestSteerActionControllerErrorStillQueuesSteer(t *testing.T) {
 
 func TestSteerActionRejectedWhenSessionHasNoActiveRun(t *testing.T) {
 	t.Parallel()
-	sess, err := interactive.NewSession(interactive.Dependencies{BaseEvents: output.NoopSink{}})
+	sess, err := interactive.NewSession(interactive.Dependencies{BaseEvents: evt.NoopSink{}})
 	if err != nil {
 		t.Fatalf("NewSession() error = %v", err)
 	}
@@ -672,7 +672,7 @@ func TestHandleEnterRoutesToSteerDuringBusyRegularRun(t *testing.T) {
 		SteerQueue: q,
 	}, nil)
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 10})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewRunStartedEvent("interactive", "gpt-test", "", 4, 256)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewRunStartedEvent("interactive", "gpt-test", "", 4, 256)})
 	m.input.SetValue("hello")
 
 	updateModel(t, m, tea.KeyPressMsg{Code: tea.KeyEnter})
@@ -687,7 +687,7 @@ func TestHandleEnterRoutesToSteerDuringBusyRegularRun(t *testing.T) {
 
 func TestSteerQueueSharedBetweenComposerAndOneshotRun(t *testing.T) {
 	t.Parallel()
-	sess, err := interactive.NewSession(interactive.Dependencies{BaseEvents: output.NoopSink{}})
+	sess, err := interactive.NewSession(interactive.Dependencies{BaseEvents: evt.NoopSink{}})
 	if err != nil {
 		t.Fatalf("NewSession() error = %v", err)
 	}
@@ -1247,7 +1247,7 @@ func TestUpdateSkillStateKnownSkillAllowsToggle(t *testing.T) {
 
 func TestClearConversationClearsSharedSteerQueueAndResetsState(t *testing.T) {
 	t.Parallel()
-	sess, err := interactive.NewSession(interactive.Dependencies{BaseEvents: output.NoopSink{}})
+	sess, err := interactive.NewSession(interactive.Dependencies{BaseEvents: evt.NoopSink{}})
 	if err != nil {
 		t.Fatalf("NewSession() error = %v", err)
 	}
@@ -1256,7 +1256,7 @@ func TestClearConversationClearsSharedSteerQueueAndResetsState(t *testing.T) {
 
 	m := newModel(Config{Controller: sess, SteerQueue: queue}, nil)
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 10})
-	m.applyConversationState(output.ConversationStateEvent{State: conversationStateWaiting, Held: true, Pending: 1})
+	m.applyConversationState(evt.ConversationStateEvent{State: conversationStateWaiting, Held: true, Pending: 1})
 
 	if err := m.performClearConversationState(); err != nil {
 		t.Fatalf("performClearConversationState() = %v", err)

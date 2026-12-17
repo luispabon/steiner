@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/tui/theme"
 )
 
@@ -23,7 +23,7 @@ func TestToolCallQueuedBindsOnStartWithoutDuplicate(t *testing.T) {
 	buffer := newQueuedTestBuffer()
 	args := map[string]any{"type": "code", "task": "inspect"}
 
-	buffer.AppendEvent(output.NewToolCallQueuedEvent(1, "sub_agent", "call_1", args))
+	buffer.AppendEvent(evt.NewToolCallQueuedEvent(1, "sub_agent", "call_1", args))
 	if len(buffer.segments) != 1 || buffer.segments[0].delegData == nil {
 		t.Fatalf("segments = %d, want one delegation box", len(buffer.segments))
 	}
@@ -35,7 +35,7 @@ func TestToolCallQueuedBindsOnStartWithoutDuplicate(t *testing.T) {
 		t.Fatal("call_1 not recorded as queued")
 	}
 
-	buffer.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", "call_1", args))
+	buffer.AppendEvent(evt.NewToolCallStartedEvent(1, "sub_agent", "call_1", args))
 	if len(buffer.segments) != 1 {
 		t.Fatalf("segments = %d after start, want 1 (no duplicate box)", len(buffer.segments))
 	}
@@ -55,8 +55,8 @@ func TestToolCallQueuedCancellationFinishesBox(t *testing.T) {
 	buffer := newQueuedTestBuffer()
 	args := map[string]any{"type": "code", "task": "inspect"}
 
-	buffer.AppendEvent(output.NewToolCallQueuedEvent(1, "sub_agent", "call_1", args))
-	buffer.AppendEvent(output.NewToolCallFinishedEvent(1, "sub_agent", "call_1", "", errors.New("tool not dispatched")))
+	buffer.AppendEvent(evt.NewToolCallQueuedEvent(1, "sub_agent", "call_1", args))
+	buffer.AppendEvent(evt.NewToolCallFinishedEvent(1, "sub_agent", "call_1", "", errors.New("tool not dispatched")))
 
 	dd := buffer.segments[0].delegData
 	if dd.status != "failed" {
@@ -90,7 +90,7 @@ func TestQueuedDelegationHeaderRendering(t *testing.T) {
 func TestToolCallQueuedClearResetsState(t *testing.T) {
 	t.Parallel()
 	buffer := newQueuedTestBuffer()
-	buffer.AppendEvent(output.NewToolCallQueuedEvent(1, "sub_agent", "call_1", map[string]any{"type": "code"}))
+	buffer.AppendEvent(evt.NewToolCallQueuedEvent(1, "sub_agent", "call_1", map[string]any{"type": "code"}))
 	if len(buffer.queuedDelegations) == 0 {
 		t.Fatal("queuedDelegations empty after queued event, want one entry")
 	}
@@ -103,7 +103,7 @@ func TestToolCallQueuedClearResetsState(t *testing.T) {
 func TestToolCallQueuedEmptyCallIDIgnored(t *testing.T) {
 	t.Parallel()
 	buffer := newQueuedTestBuffer()
-	buffer.AppendEvent(output.NewToolCallQueuedEvent(1, "sub_agent", "", map[string]any{"type": "code"}))
+	buffer.AppendEvent(evt.NewToolCallQueuedEvent(1, "sub_agent", "", map[string]any{"type": "code"}))
 	if len(buffer.segments) != 0 {
 		t.Fatalf("segments = %d, want 0 (empty call ID must not create a box)", len(buffer.segments))
 	}

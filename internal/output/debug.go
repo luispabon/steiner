@@ -7,7 +7,7 @@ import (
 	"github.com/luispabon/steiner/internal/evt"
 )
 
-func formatContextDiagnosticsEvent(payload ContextDiagnosticsEvent) string {
+func formatContextDiagnosticsEvent(payload evt.ContextDiagnosticsEvent) string {
 	switch payload.Kind {
 	case "budget":
 		return formatContextBudgetSummary(payload)
@@ -30,7 +30,7 @@ func formatAnyContextDiagnosticsEvent(payload any) string {
 	return formatContextDiagnosticsEvent(diag)
 }
 
-func formatContextBudgetSummary(payload ContextDiagnosticsEvent) string {
+func formatContextBudgetSummary(payload evt.ContextDiagnosticsEvent) string {
 	scope := humanizeDiagnosticScope(payload.Scope)
 	if scope == "" {
 		scope = "context"
@@ -75,7 +75,7 @@ func formatContextBudgetSummary(payload ContextDiagnosticsEvent) string {
 	return strings.Join(parts, "; ")
 }
 
-func formatContextFileAnnotationSummary(payload ContextDiagnosticsEvent) string {
+func formatContextFileAnnotationSummary(payload evt.ContextDiagnosticsEvent) string {
 	parts := []string{formatDiagnosticHeadline(payload, "file annotation")}
 	if action := strings.TrimSpace(payload.Action); action != "" {
 		parts = append(parts, action)
@@ -92,7 +92,7 @@ func formatContextFileAnnotationSummary(payload ContextDiagnosticsEvent) string 
 	return strings.Join(parts, "; ")
 }
 
-func formatContextCompactionSummary(payload ContextDiagnosticsEvent) string {
+func formatContextCompactionSummary(payload evt.ContextDiagnosticsEvent) string {
 	parts := []string{formatDiagnosticHeadline(payload, "compaction")}
 	parts = append(parts, formatDiagnosticEscalation(payload)...)
 	parts = append(parts, formatCompactionMode(payload)...)
@@ -107,7 +107,7 @@ func formatContextCompactionSummary(payload ContextDiagnosticsEvent) string {
 	return strings.Join(parts, "; ")
 }
 
-func formatCompactionMode(payload ContextDiagnosticsEvent) []string {
+func formatCompactionMode(payload evt.ContextDiagnosticsEvent) []string {
 	mode := strings.TrimSpace(payload.Mode)
 	if mode == "" {
 		return nil
@@ -115,7 +115,7 @@ func formatCompactionMode(payload ContextDiagnosticsEvent) []string {
 	return []string{fmt.Sprintf("mode=%s", mode)}
 }
 
-func formatCompactionUsage(payload ContextDiagnosticsEvent) []string {
+func formatCompactionUsage(payload evt.ContextDiagnosticsEvent) []string {
 	if payload.BeforePromptTokens <= 0 && payload.BeforeUsagePercent <= 0 && payload.AfterPromptTokens <= 0 && payload.AfterUsagePercent <= 0 {
 		return nil
 	}
@@ -133,7 +133,7 @@ func formatCompactionUsage(payload ContextDiagnosticsEvent) []string {
 	}
 }
 
-func formatCompactionBudget(payload ContextDiagnosticsEvent) []string {
+func formatCompactionBudget(payload evt.ContextDiagnosticsEvent) []string {
 	parts := make([]string, 0, 3)
 	if payload.RetainedUnits > 0 {
 		parts = append(parts, fmt.Sprintf("retained units=%d", payload.RetainedUnits))
@@ -147,18 +147,18 @@ func formatCompactionBudget(payload ContextDiagnosticsEvent) []string {
 	return parts
 }
 
-func formatCompactionSummaryDetails(payload ContextDiagnosticsEvent) []string {
+func formatCompactionSummaryDetails(payload evt.ContextDiagnosticsEvent) []string {
 	parts := make([]string, 0, 6)
 	if summary := compactionSummaryPreview(payload); summary != "" {
-		parts = append(parts, fmt.Sprintf("kept summary %q", TruncateWithEllipsis(summary, 160)))
+		parts = append(parts, fmt.Sprintf("kept summary %q", evt.TruncateWithEllipsis(summary, 160)))
 	}
 	if payload.SummaryBytes > 0 {
 		parts = append(parts, fmt.Sprintf("summary %d bytes", payload.SummaryBytes))
 	}
 	switch status := strings.TrimSpace(payload.RequestBlock); status {
-	case RequestBlockNew, RequestBlockCarried:
+	case evt.RequestBlockNew, evt.RequestBlockCarried:
 		parts = append(parts, fmt.Sprintf("latest request kept verbatim (%s)", status))
-	case RequestBlockDropped:
+	case evt.RequestBlockDropped:
 		parts = append(parts, "latest request dropped to fit")
 	}
 	if payload.Truncated {
@@ -173,7 +173,7 @@ func formatCompactionSummaryDetails(payload ContextDiagnosticsEvent) []string {
 	return parts
 }
 
-func formatCompactionFallback(payload ContextDiagnosticsEvent) []string {
+func formatCompactionFallback(payload evt.ContextDiagnosticsEvent) []string {
 	parts := make([]string, 0, 3)
 	if model := strings.TrimSpace(payload.CompactionModel); model != "" {
 		parts = append(parts, fmt.Sprintf("compaction_model=%s", model))
@@ -192,7 +192,7 @@ func formatCompactionFallback(payload ContextDiagnosticsEvent) []string {
 
 // formatCompactionFailure renders the explicit result of a failed compaction and
 // the summary attempts behind it. Zero and empty fields are omitted.
-func formatCompactionFailure(payload ContextDiagnosticsEvent) []string {
+func formatCompactionFailure(payload evt.ContextDiagnosticsEvent) []string {
 	parts := make([]string, 0, 6)
 	if result := strings.TrimSpace(payload.CompactionResult); result != "" {
 		parts = append(parts, fmt.Sprintf("compaction_result=%s", result))
@@ -218,7 +218,7 @@ func formatCompactionFailure(payload ContextDiagnosticsEvent) []string {
 	return parts
 }
 
-func compactionSummaryPreview(payload ContextDiagnosticsEvent) string {
+func compactionSummaryPreview(payload evt.ContextDiagnosticsEvent) string {
 	summary := strings.TrimSpace(payload.SummaryTitle)
 	preview := strings.TrimSpace(payload.SummaryPreview)
 	switch {
@@ -231,11 +231,11 @@ func compactionSummaryPreview(payload ContextDiagnosticsEvent) string {
 	}
 }
 
-func formatContextSessionHealthSummary(payload ContextDiagnosticsEvent) string {
+func formatContextSessionHealthSummary(payload evt.ContextDiagnosticsEvent) string {
 	parts := []string{formatDiagnosticHeadline(payload, "session health")}
 	parts = append(parts, formatDiagnosticEscalation(payload)...)
 	if payload.CompactionCount > 0 {
-		parts = append(parts, fmt.Sprintf("after %d compaction%s", payload.CompactionCount, PluralSuffix(payload.CompactionCount, "", "s")))
+		parts = append(parts, fmt.Sprintf("after %d compaction%s", payload.CompactionCount, evt.PluralSuffix(payload.CompactionCount, "", "s")))
 	}
 	if notes := joinDiagnosticNotes(payload.Notes); notes != "" {
 		parts = append(parts, "notes "+notes)
@@ -243,7 +243,7 @@ func formatContextSessionHealthSummary(payload ContextDiagnosticsEvent) string {
 	return strings.Join(parts, "; ")
 }
 
-func formatGenericContextDiagnostics(payload ContextDiagnosticsEvent) string {
+func formatGenericContextDiagnostics(payload evt.ContextDiagnosticsEvent) string {
 	parts := []string{fmt.Sprintf("context diagnostics kind=%s", payload.Kind)}
 	if payload.Scope != "" {
 		parts = append(parts, fmt.Sprintf("scope=%s", payload.Scope))
@@ -288,7 +288,7 @@ func formatPercent(value float64) string {
 	return fmt.Sprintf("%.0f%%", value)
 }
 
-func formatDiagnosticHeadline(payload ContextDiagnosticsEvent, subject string) string {
+func formatDiagnosticHeadline(payload evt.ContextDiagnosticsEvent, subject string) string {
 	parts := make([]string, 0, 5)
 	if severity := strings.TrimSpace(payload.Severity); severity != "" {
 		parts = append(parts, severity+":")
@@ -308,7 +308,7 @@ func formatDiagnosticHeadline(payload ContextDiagnosticsEvent, subject string) s
 
 // formatCompactionCounts reports what a compaction summarized and what it kept,
 // splitting retained user messages into genuine ones and sub-agent results.
-func formatCompactionCounts(payload ContextDiagnosticsEvent) []string {
+func formatCompactionCounts(payload evt.ContextDiagnosticsEvent) []string {
 	parts := make([]string, 0, 3)
 	if payload.SummarizedMessages > 0 {
 		parts = append(parts, fmt.Sprintf("%d messages summarized", payload.SummarizedMessages))
@@ -322,7 +322,7 @@ func formatCompactionCounts(payload ContextDiagnosticsEvent) []string {
 	return parts
 }
 
-func formatDiagnosticEscalation(payload ContextDiagnosticsEvent) []string {
+func formatDiagnosticEscalation(payload evt.ContextDiagnosticsEvent) []string {
 	parts := make([]string, 0, 3)
 	if state := strings.TrimSpace(payload.SessionState); state != "" {
 		parts = append(parts, "state "+state)

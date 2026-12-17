@@ -17,6 +17,7 @@ import (
 	"github.com/luispabon/steiner/internal/config"
 	"github.com/luispabon/steiner/internal/delegation"
 	"github.com/luispabon/steiner/internal/diagnostics"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/history"
 	"github.com/luispabon/steiner/internal/lsp"
 	"github.com/luispabon/steiner/internal/mcp"
@@ -127,7 +128,7 @@ type cliRuntime struct {
 	stdin                        io.Reader
 	human                        *output.EventStream
 	status                       *output.EventStream
-	events                       output.EventSink
+	events                       evt.EventSink
 	sharedInput                  *bufio.Reader
 	approvalIn                   *bufio.Reader
 	closeFn                      func() error
@@ -269,11 +270,11 @@ func closeRuntime(rt *cliRuntime) {
 
 // emitCloseWarning emits a session_health warning diagnostic event if err is
 // non-nil, prefixing the message with action.
-func emitCloseWarning(events output.EventSink, action string, err error) {
+func emitCloseWarning(events evt.EventSink, action string, err error) {
 	if err == nil {
 		return
 	}
-	events.Emit(output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
+	events.Emit(evt.NewContextDiagnosticsEvent(evt.ContextDiagnosticsEvent{
 		Kind:     "session_health",
 		Severity: "warning",
 		Notes:    []string{fmt.Sprintf("%s: %v", action, err)},

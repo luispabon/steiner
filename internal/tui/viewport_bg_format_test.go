@@ -11,7 +11,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/tui/theme"
 )
 
@@ -94,22 +94,22 @@ func (s *bgFormatScenario) op() func(m *Model) {
 	switch s.r.IntN(15) {
 	case 0:
 		text := strings.Repeat("reply words ", 1+s.r.IntN(20)) + "\n\n`code` and **bold**\n\n- item\n- 世界 🎉\tok"
-		return sendMsg(runtimeEventMsg{Event: output.NewAssistantMessageEvent(1, "assistant", text)})
+		return sendMsg(runtimeEventMsg{Event: evt.NewAssistantMessageEvent(1, "assistant", text)})
 	case 1:
 		s.openTools = append(s.openTools, id)
-		return sendMsg(runtimeEventMsg{Event: output.NewToolCallStartedEvent(1, "read", id, map[string]any{"file_path": "/src/" + id + ".go"})})
+		return sendMsg(runtimeEventMsg{Event: evt.NewToolCallStartedEvent(1, "read", id, map[string]any{"file_path": "/src/" + id + ".go"})})
 	case 2:
 		if len(s.openTools) == 0 {
 			return s.op()
 		}
 		call := s.openTools[0]
 		s.openTools = s.openTools[1:]
-		return sendMsg(runtimeEventMsg{Event: output.NewToolCallFinishedEvent(1, "read", call, "package a\n\nfunc A() {}\n", nil)})
+		return sendMsg(runtimeEventMsg{Event: evt.NewToolCallFinishedEvent(1, "read", call, "package a\n\nfunc A() {}\n", nil)})
 	case 3:
 		return sendMsg(chunk(1, ""))
 	case 4:
 		s.children = append(s.children, id)
-		return sendMsg(runtimeEventMsg{Event: output.WithAgentScope(output.NewDelegationStartedEvent(callOcc("call_"+id, id), "explore "+id, "", "explore"), id)})
+		return sendMsg(runtimeEventMsg{Event: evt.WithAgentScope(evt.NewDelegationStartedEvent(callOcc("call_"+id, id), "explore "+id, "", "explore"), id)})
 	case 5:
 		if len(s.children) == 0 {
 			return s.op()
@@ -122,7 +122,7 @@ func (s *bgFormatScenario) op() func(m *Model) {
 		}
 		child := s.children[0]
 		s.children = s.children[1:]
-		return sendMsg(runtimeEventMsg{Event: output.NewDelegationCompleteEvent(output.DelegationCompleteParams{
+		return sendMsg(runtimeEventMsg{Event: evt.NewDelegationCompleteEvent(evt.DelegationCompleteParams{
 			DelegationOccurrence: callOcc("call_"+child, child), Status: "complete", TurnCount: 1, Output: "done",
 		})})
 	case 7:
@@ -154,9 +154,9 @@ func (s *bgFormatScenario) op() func(m *Model) {
 			}
 		}
 	case 11:
-		return sendMsg(runtimeEventMsg{Event: output.NewUserInputEvent("look at "+id, "interactive", nil)})
+		return sendMsg(runtimeEventMsg{Event: evt.NewUserInputEvent("look at "+id, "interactive", nil)})
 	case 12:
-		return sendMsg(runtimeEventMsg{Event: output.NewThinkingChunkEventWithSource(1, "weighing "+id+". ", output.ChunkSourceAssistant)})
+		return sendMsg(runtimeEventMsg{Event: evt.NewThinkingChunkEventWithSource(1, "weighing "+id+". ", evt.ChunkSourceAssistant)})
 	case 13:
 		return sendMsg(toggleThinkingMsg{})
 	default:
@@ -190,7 +190,7 @@ func TestSyncViewportIncrementalLinesMatchOldPipeline(t *testing.T) {
 	clock := newTestClock()
 	for seed := range raceSeeds(8) {
 		s := &bgFormatScenario{r: rand.New(rand.NewPCG(seed, 3))}
-		run := sendMsg(runtimeEventMsg{Event: output.NewRunStartedEvent("interactive", "bench-model", "", 4, 256)})
+		run := sendMsg(runtimeEventMsg{Event: evt.NewRunStartedEvent("interactive", "bench-model", "", 4, 256)})
 		inc, oracle := newBgFormatTwinModel(clock, run), newBgFormatTwinModel(clock, run)
 		for step := range 60 {
 			clock.advance(time.Duration(s.r.IntN(3)) * time.Second)

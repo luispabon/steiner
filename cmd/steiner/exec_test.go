@@ -10,6 +10,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/tool"
@@ -95,7 +96,7 @@ func TestExecModeWiresSessionIDToPromptCacheKey(t *testing.T) {
 			homeDir:  t.TempDir(),
 			human:    output.NewStream(io.Discard),
 			status:   output.NewStream(io.Discard),
-			events:   output.NoopSink{},
+			events:   evt.NoopSink{},
 		}, nil
 	}
 
@@ -147,11 +148,11 @@ func TestExecMaxTurnsDedicatedFlagSemantics(t *testing.T) {
 					homeDir:  t.TempDir(),
 					human:    output.NewStream(io.Discard),
 					status:   output.NewStream(io.Discard),
-					events: output.SinkFunc(func(ev output.Event) {
-						if ev.Type != output.EventTypeRunStarted {
+					events: evt.SinkFunc(func(ev evt.Event) {
+						if ev.Type != evt.EventTypeRunStarted {
 							return
 						}
-						if payload, ok := ev.Payload.(output.RunStartedEvent); ok {
+						if payload, ok := ev.Payload.(evt.RunStartedEvent); ok {
 							runMaxTurns = payload.MaxTurns
 							sawRunStarted = true
 						}
@@ -210,11 +211,11 @@ func TestExecPositiveMaxTurnsBeatsCLISetLimit(t *testing.T) {
 					homeDir:  t.TempDir(),
 					human:    output.NewStream(io.Discard),
 					status:   output.NewStream(io.Discard),
-					events: output.SinkFunc(func(ev output.Event) {
-						if ev.Type != output.EventTypeRunStarted {
+					events: evt.SinkFunc(func(ev evt.Event) {
+						if ev.Type != evt.EventTypeRunStarted {
 							return
 						}
-						if payload, ok := ev.Payload.(output.RunStartedEvent); ok {
+						if payload, ok := ev.Payload.(evt.RunStartedEvent); ok {
 							runMaxTurns = payload.MaxTurns
 							sawRunStarted = true
 						}
@@ -253,7 +254,7 @@ func TestExecModeEmptyPromptReturnsError(t *testing.T) {
 			homeDir:     t.TempDir(),
 			human:       output.NewStream(io.Discard),
 			status:      output.NewStream(io.Discard),
-			events:      output.NoopSink{},
+			events:      evt.NoopSink{},
 			sharedInput: bufio.NewReader(strings.NewReader("\n")),
 		}, nil
 	}

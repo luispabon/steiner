@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/toolpreview"
 )
@@ -138,7 +139,7 @@ func (r *PlainRenderer) Render(segment Segment) {
 }
 
 // OnEvent renders a structured event.
-func (r *PlainRenderer) OnEvent(event Event) {
+func (r *PlainRenderer) OnEvent(event evt.Event) {
 	if r == nil || r.w == nil {
 		return
 	}
@@ -203,11 +204,11 @@ func (r *PlainRenderer) renderLocked(segment Segment) {
 	r.writeStringLocked(r.decorate(segment.Channel, line) + "\n")
 }
 
-func (r *PlainRenderer) onEventLocked(event Event) {
+func (r *PlainRenderer) onEventLocked(event evt.Event) {
 	switch payload := event.Payload.(type) {
-	case ToolCallStartedEvent:
+	case evt.ToolCallStartedEvent:
 		r.rememberToolCallLocked(payload)
-	case ToolCallFinishedEvent:
+	case evt.ToolCallFinishedEvent:
 		defer r.forgetToolCallLocked(payload.CallID)
 	}
 
@@ -217,14 +218,14 @@ func (r *PlainRenderer) onEventLocked(event Event) {
 		r.renderLocked(segment)
 	}
 
-	if payload, ok := event.Payload.(ToolCallFinishedEvent); ok && payload.Error == "" {
+	if payload, ok := event.Payload.(evt.ToolCallFinishedEvent); ok && payload.Error == "" {
 		if preview, doc, ok := r.previewRenderDataLocked(payload); ok {
 			r.renderPreviewDocumentLocked(preview, doc)
 		}
 	}
 }
 
-func (r *PlainRenderer) rememberToolCallLocked(payload ToolCallStartedEvent) {
+func (r *PlainRenderer) rememberToolCallLocked(payload evt.ToolCallStartedEvent) {
 	if r == nil || payload.CallID == "" {
 		return
 	}
@@ -244,7 +245,7 @@ func (r *PlainRenderer) forgetToolCallLocked(callID string) {
 	delete(r.toolCalls, callID)
 }
 
-func (r *PlainRenderer) previewRenderDataLocked(payload ToolCallFinishedEvent) (toolpreview.Preview, PreviewDocument, bool) {
+func (r *PlainRenderer) previewRenderDataLocked(payload evt.ToolCallFinishedEvent) (toolpreview.Preview, PreviewDocument, bool) {
 	if payload.Error != "" {
 		return toolpreview.Preview{}, PreviewDocument{}, false
 	}

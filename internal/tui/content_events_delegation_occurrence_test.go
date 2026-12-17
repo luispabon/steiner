@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/toolpreview"
 )
 
@@ -27,13 +27,13 @@ func TestDelegationOccurrenceAdmissionFinishKeepsCardOwnership(t *testing.T) {
 			b := &contentBuffer{collapseState: make(map[int]bool)}
 			var cards []*delegationDisplayState
 			for i, status := range []string{order.first, order.second} {
-				b.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", "duplicate", map[string]any{"task": []string{"first", "second"}[i]}))
+				b.AppendEvent(evt.NewToolCallStartedEvent(1, "sub_agent", "duplicate", map[string]any{"task": []string{"first", "second"}[i]}))
 				cards = append(cards, lastDelegationCard(b))
 				var err error
 				if status != "accepted" {
 					err = errors.New("exact admission error")
 				}
-				b.AppendEvent(output.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "duplicate", "", err, toolpreview.Preview{}, &output.DelegationAdmission{Status: status, BatchID: []string{"b1", "b2"}[i]}))
+				b.AppendEvent(evt.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "duplicate", "", err, toolpreview.Preview{}, &evt.DelegationAdmission{Status: status, BatchID: []string{"b1", "b2"}[i]}))
 			}
 			first, second := cards[0], cards[1]
 			if first == nil || second == nil || first == second {
@@ -70,15 +70,15 @@ func TestDelegationOccurrenceAdmissionFinishKeepsCardOwnership(t *testing.T) {
 func TestDelegationOccurrenceReusedCallIDStartsNewLifecycle(t *testing.T) {
 	t.Parallel()
 	b := &contentBuffer{collapseState: make(map[int]bool)}
-	b.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", "reused", map[string]any{"task": "old"}))
+	b.AppendEvent(evt.NewToolCallStartedEvent(1, "sub_agent", "reused", map[string]any{"task": "old"}))
 	old := b.segments[0].delegData
-	b.AppendEvent(output.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "reused", "", errors.New("old rejection"), toolpreview.Preview{}, &output.DelegationAdmission{Status: "rejected"}))
-	b.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", "reused", map[string]any{"task": "new"}))
+	b.AppendEvent(evt.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "reused", "", errors.New("old rejection"), toolpreview.Preview{}, &evt.DelegationAdmission{Status: "rejected"}))
+	b.AppendEvent(evt.NewToolCallStartedEvent(1, "sub_agent", "reused", map[string]any{"task": "new"}))
 	fresh := b.segments[len(b.segments)-1].delegData
 	if old == fresh || findDelegationSegment(b.segments, old) >= 0 {
 		t.Fatalf("old occurrence survived reuse: old=%p fresh=%p", old, fresh)
 	}
-	b.AppendEvent(output.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "reused", "", nil, toolpreview.Preview{}, &output.DelegationAdmission{Status: "accepted", BatchID: "new-batch", Group: "new-group"}))
+	b.AppendEvent(evt.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "reused", "", nil, toolpreview.Preview{}, &evt.DelegationAdmission{Status: "accepted", BatchID: "new-batch", Group: "new-group"}))
 	if findDelegationSegment(b.segments, fresh) < 0 || fresh.acceptedGroup() != "new-group" || b.segments[len(b.segments)-1].kind != segmentDelegationGroup {
 		t.Fatalf("fresh occurrence was not accepted: %#v", fresh)
 	}
@@ -87,15 +87,15 @@ func TestDelegationOccurrenceReusedCallIDStartsNewLifecycle(t *testing.T) {
 func TestReplayDuplicateCallIDRejectedThenAcceptedTargetsSecondCard(t *testing.T) {
 	t.Parallel()
 	b := newGroupTestBuffer()
-	b.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", "same", map[string]any{"task": "first"}))
+	b.AppendEvent(evt.NewToolCallStartedEvent(1, "sub_agent", "same", map[string]any{"task": "first"}))
 	first := b.segments[0].delegData
-	b.AppendEvent(output.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "same", `{"ok":false,"error":{"message":"denied"}}`, errors.New("denied"), toolpreview.Preview{}, &output.DelegationAdmission{Status: "rejected"}))
+	b.AppendEvent(evt.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "same", `{"ok":false,"error":{"message":"denied"}}`, errors.New("denied"), toolpreview.Preview{}, &evt.DelegationAdmission{Status: "rejected"}))
 
-	b.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", "same", map[string]any{"task": "second"}))
+	b.AppendEvent(evt.NewToolCallStartedEvent(1, "sub_agent", "same", map[string]any{"task": "second"}))
 	second := b.segments[len(b.segments)-1].delegData
-	occ := output.DelegationOccurrence{CallID: "same", BatchID: "batch", AgentID: "agent-orphan"}
-	b.AppendEvent(output.NewDelegationAcceptedEvent(occ, "group"))
-	b.AppendEvent(output.NewDelegationStartedEvent(occ, "second", "", "explore"))
+	occ := evt.DelegationOccurrence{CallID: "same", BatchID: "batch", AgentID: "agent-orphan"}
+	b.AppendEvent(evt.NewDelegationAcceptedEvent(occ, "group"))
+	b.AppendEvent(evt.NewDelegationStartedEvent(occ, "second", "", "explore"))
 
 	if first != nil && findDelegationSegment(b.segments, first) >= 0 {
 		t.Fatal("rejected first card remains")
@@ -117,12 +117,12 @@ func TestDuplicateCallIDsAcrossBatchesSettleOwnCards(t *testing.T) {
 	var cards [2]*delegationDisplayState
 	for i, batch := range []string{"batch-1", "batch-2"} {
 		agent := "agent-" + batch
-		occ := output.DelegationOccurrence{CallID: "same", BatchID: batch, AgentID: agent}
-		b.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", "same", subAgentArgs("review")))
+		occ := evt.DelegationOccurrence{CallID: "same", BatchID: batch, AgentID: agent}
+		b.AppendEvent(evt.NewToolCallStartedEvent(1, "sub_agent", "same", subAgentArgs("review")))
 		cards[i] = lastDelegationCard(b)
-		b.AppendEvent(output.NewDelegationAcceptedEvent(occ, "review"))
-		b.AppendEvent(output.NewDelegationQueuedEvent(occ, "explore", "task "+batch))
-		b.AppendEvent(output.NewDelegationStartedEvent(occ, "task "+batch, "", "explore"))
+		b.AppendEvent(evt.NewDelegationAcceptedEvent(occ, "review"))
+		b.AppendEvent(evt.NewDelegationQueuedEvent(occ, "explore", "task "+batch))
+		b.AppendEvent(evt.NewDelegationStartedEvent(occ, "task "+batch, "", "explore"))
 	}
 	if cards[0] == cards[1] || b.activeDelegations["agent-batch-1"].dd != cards[0] || b.activeDelegations["agent-batch-2"].dd != cards[1] {
 		t.Fatalf("occurrences share a card: %p %p active=%#v", cards[0], cards[1], b.activeDelegations)
@@ -130,8 +130,8 @@ func TestDuplicateCallIDsAcrossBatchesSettleOwnCards(t *testing.T) {
 	if len(b.segments) != 2 {
 		t.Fatalf("segments = %v, want one frame per batch", segmentKinds(b.segments))
 	}
-	b.AppendEvent(output.NewDelegationFailedEvent(output.DelegationFailedParams{DelegationOccurrence: output.DelegationOccurrence{CallID: "same", BatchID: "batch-2", AgentID: "agent-batch-2"}, Error: "boom"}))
-	b.AppendEvent(output.NewDelegationCompleteEvent(output.DelegationCompleteParams{DelegationOccurrence: output.DelegationOccurrence{CallID: "same", BatchID: "batch-1", AgentID: "agent-batch-1"}, Status: "completed"}))
+	b.AppendEvent(evt.NewDelegationFailedEvent(evt.DelegationFailedParams{DelegationOccurrence: evt.DelegationOccurrence{CallID: "same", BatchID: "batch-2", AgentID: "agent-batch-2"}, Error: "boom"}))
+	b.AppendEvent(evt.NewDelegationCompleteEvent(evt.DelegationCompleteParams{DelegationOccurrence: evt.DelegationOccurrence{CallID: "same", BatchID: "batch-1", AgentID: "agent-batch-1"}, Status: "completed"}))
 	if cards[0].status != "complete" || cards[1].status != "failed" {
 		t.Fatalf("statuses = %q/%q, want complete/failed", cards[0].status, cards[1].status)
 	}
@@ -148,12 +148,12 @@ func lastDelegationCard(b *contentBuffer) *delegationDisplayState {
 func TestLostOccurrenceDoesNotConsumeFreshRejectedReuse(t *testing.T) {
 	t.Parallel()
 	b := newGroupTestBuffer()
-	b.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", "same", map[string]any{"task": "old"}))
-	b.AppendEvent(output.NewDelegationAcceptedEvent(output.DelegationOccurrence{CallID: "same", BatchID: "old-batch", AgentID: "child"}, "old-group"))
-	b.AppendEvent(output.NewDelegationStartedEvent(output.DelegationOccurrence{CallID: "same", BatchID: "old-batch", AgentID: "child"}, "old", "", "explore"))
+	b.AppendEvent(evt.NewToolCallStartedEvent(1, "sub_agent", "same", map[string]any{"task": "old"}))
+	b.AppendEvent(evt.NewDelegationAcceptedEvent(evt.DelegationOccurrence{CallID: "same", BatchID: "old-batch", AgentID: "child"}, "old-group"))
+	b.AppendEvent(evt.NewDelegationStartedEvent(evt.DelegationOccurrence{CallID: "same", BatchID: "old-batch", AgentID: "child"}, "old", "", "explore"))
 	old := b.activeDelegations["child"].dd
-	b.AppendEvent(output.Event{Type: output.EventTypeSubAgentsDelivered, Payload: output.SubAgentsDeliveredEvent{Items: []output.DeliveredSubAgent{{AgentID: "child", AgentType: "explore", Status: "lost", ParentCallID: "same", BatchID: "old-batch"}}}})
-	b.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", "same", map[string]any{"task": "fresh"}))
+	b.AppendEvent(evt.Event{Type: evt.EventTypeSubAgentsDelivered, Payload: evt.SubAgentsDeliveredEvent{Items: []evt.DeliveredSubAgent{{AgentID: "child", AgentType: "explore", Status: "lost", ParentCallID: "same", BatchID: "old-batch"}}}})
+	b.AppendEvent(evt.NewToolCallStartedEvent(1, "sub_agent", "same", map[string]any{"task": "fresh"}))
 	var fresh *delegationDisplayState
 	for _, token := range flattenDelegationSegments(b.segments) {
 		if token.dd != nil && token.dd.taskPreview == "fresh" {
@@ -163,7 +163,7 @@ func TestLostOccurrenceDoesNotConsumeFreshRejectedReuse(t *testing.T) {
 	if fresh == nil {
 		t.Fatal("fresh delegation card missing")
 	}
-	b.AppendEvent(output.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "same", `{"ok":false,"error":{"message":"fresh denied"}}`, errors.New("fresh denied"), toolpreview.Preview{}, &output.DelegationAdmission{Status: "rejected"}))
+	b.AppendEvent(evt.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "same", `{"ok":false,"error":{"message":"fresh denied"}}`, errors.New("fresh denied"), toolpreview.Preview{}, &evt.DelegationAdmission{Status: "rejected"}))
 
 	if old.status != "failed" || old.resultStatus != "lost" {
 		t.Fatalf("lost original = %#v", old)

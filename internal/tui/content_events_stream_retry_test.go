@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 // retryResetBuffer builds a root transcript that renders thinking blocks so a
@@ -17,34 +17,34 @@ func retryResetBuffer() *contentBuffer {
 }
 
 func startRootModelCall(b *contentBuffer, turn int) {
-	b.AppendEvent(output.NewModelCallStartedEvent(turn, "test-model", 1))
+	b.AppendEvent(evt.NewModelCallStartedEvent(turn, "test-model", 1))
 }
 
 func appendAssistantChunk(b *contentBuffer, turn int, text string) {
-	b.AppendEvent(output.NewAssistantChunkEventWithSource(turn, text, output.ChunkSourceAssistant))
+	b.AppendEvent(evt.NewAssistantChunkEventWithSource(turn, text, evt.ChunkSourceAssistant))
 }
 
 func appendThinkingChunk(b *contentBuffer, turn int, text string) {
-	b.AppendEvent(output.NewThinkingChunkEventWithSource(turn, text, output.ChunkSourceAssistant))
+	b.AppendEvent(evt.NewThinkingChunkEventWithSource(turn, text, evt.ChunkSourceAssistant))
 }
 
 // appendUnboundChildAssistantChunk streams an assistant chunk scoped to a child
 // that no delegation card is bound to.
 func appendUnboundChildAssistantChunk(b *contentBuffer, agentID, text string) {
-	b.AppendEvent(output.WithAgentScope(output.NewAssistantChunkEventWithSource(1, text, output.ChunkSourceAssistant), agentID))
+	b.AppendEvent(evt.WithAgentScope(evt.NewAssistantChunkEventWithSource(1, text, evt.ChunkSourceAssistant), agentID))
 }
 
 // appendUnboundChildThinkingChunk streams a thinking chunk scoped to a child
 // that no delegation card is bound to.
 func appendUnboundChildThinkingChunk(b *contentBuffer, text string) {
-	b.AppendEvent(output.WithAgentScope(output.NewThinkingChunkEventWithSource(1, text, output.ChunkSourceAssistant), "ghost-child"))
+	b.AppendEvent(evt.WithAgentScope(evt.NewThinkingChunkEventWithSource(1, text, evt.ChunkSourceAssistant), "ghost-child"))
 }
 
 // retryDiagnostic builds the provider retry diagnostic the agent emits when it
 // discards a partially streamed attempt.
-func retryDiagnostic(reset bool, agentID string) output.Event {
-	ev := output.NewProviderDiagnosticEvent(output.ProviderDiagnosticEvent{
-		Kind:        output.DiagnosticKindRetry,
+func retryDiagnostic(reset bool, agentID string) evt.Event {
+	ev := evt.NewProviderDiagnosticEvent(evt.ProviderDiagnosticEvent{
+		Kind:        evt.DiagnosticKindRetry,
 		Severity:    "warning",
 		Message:     "retrying after partial stream",
 		Attempt:     2,
@@ -52,7 +52,7 @@ func retryDiagnostic(reset bool, agentID string) output.Event {
 		RetryReset:  reset,
 	})
 	if agentID != "" {
-		ev = output.WithAgentScope(ev, agentID)
+		ev = evt.WithAgentScope(ev, agentID)
 	}
 	return ev
 }
@@ -151,11 +151,11 @@ func assertThinkingBlocksFinalized(t *testing.T, b *contentBuffer) {
 func TestRetryDiagnosticWithoutTextKeepsActivityRetryLabel(t *testing.T) {
 	t.Parallel()
 	m := newModel(Config{}, nil)
-	m.applyEvent(output.NewProviderDiagnosticEvent(output.ProviderDiagnosticEvent{
-		Kind: output.DiagnosticKindRetry, Severity: "warning", Message: "retrying", Attempt: 2, MaxAttempts: 5,
+	m.applyEvent(evt.NewProviderDiagnosticEvent(evt.ProviderDiagnosticEvent{
+		Kind: evt.DiagnosticKindRetry, Severity: "warning", Message: "retrying", Attempt: 2, MaxAttempts: 5,
 	}))
-	m.applyEvent(output.NewProviderDiagnosticEvent(output.ProviderDiagnosticEvent{
-		Kind: output.DiagnosticKindRetry, Severity: "warning", RetryReset: true,
+	m.applyEvent(evt.NewProviderDiagnosticEvent(evt.ProviderDiagnosticEvent{
+		Kind: evt.DiagnosticKindRetry, Severity: "warning", RetryReset: true,
 	}))
 	if got, want := m.activity.retry, "retrying 2/5"; got != want {
 		t.Errorf("activity retry label = %q, want the earlier attempt label %q", got, want)
@@ -190,8 +190,8 @@ func TestRetryResetDiscardsInFlightStream(t *testing.T) {
 				appendThinkingChunk(b, 1, "abandoned reasoning")
 				b.AppendEvent(retryDiagnostic(true, ""))
 				appendAssistantChunk(b, 1, "retried closing")
-				b.AppendEvent(output.NewAssistantMessageEvent(1, "assistant", "retried closing"))
-				b.AppendEvent(output.NewAPIResponseEvent(nil, nil, "", nil))
+				b.AppendEvent(evt.NewAssistantMessageEvent(1, "assistant", "retried closing"))
+				b.AppendEvent(evt.NewAPIResponseEvent(nil, nil, "", nil))
 			},
 			check: func(t *testing.T, b *contentBuffer) {
 				if got, want := streamAssistantTexts(b), []string{"retried closing"}; !reflect.DeepEqual(got, want) {
@@ -215,11 +215,11 @@ func TestRetryResetDiscardsInFlightStream(t *testing.T) {
 				startRootModelCall(b, 1)
 				appendAssistantChunk(b, 1, "abandoned opening")
 				appendThinkingChunk(b, 1, "first reasoning")
-				b.AppendEvent(output.NewProviderDiagnosticEvent(output.ProviderDiagnosticEvent{Severity: "warning", Message: "disk almost full"}))
+				b.AppendEvent(evt.NewProviderDiagnosticEvent(evt.ProviderDiagnosticEvent{Severity: "warning", Message: "disk almost full"}))
 				appendAssistantChunk(b, 1, "abandoned closing")
 				appendThinkingChunk(b, 1, "second reasoning")
 				b.AppendEvent(retryDiagnostic(true, ""))
-				b.AppendEvent(output.NewAssistantMessageEvent(1, "assistant", "retried answer"))
+				b.AppendEvent(evt.NewAssistantMessageEvent(1, "assistant", "retried answer"))
 			},
 			check: func(t *testing.T, b *contentBuffer) {
 				rendered := renderedRetryTranscript(b)
@@ -301,13 +301,13 @@ func TestRetryResetDiscardsInFlightStream(t *testing.T) {
 			build: func(_ *testing.T, b *contentBuffer) {
 				startRootModelCall(b, 1)
 				appendAssistantChunk(b, 1, "first answer")
-				b.AppendEvent(output.NewAPIResponseEvent(nil, nil, "", nil))
+				b.AppendEvent(evt.NewAPIResponseEvent(nil, nil, "", nil))
 				startRootModelCall(b, 2)
 				appendAssistantChunk(b, 2, "par")
 				appendThinkingChunk(b, 2, "second reasoning")
 				b.AppendEvent(retryDiagnostic(true, ""))
 				appendAssistantChunk(b, 2, "tial")
-				b.AppendEvent(output.NewAPIResponseEvent(nil, nil, "", nil))
+				b.AppendEvent(evt.NewAPIResponseEvent(nil, nil, "", nil))
 			},
 			check: func(t *testing.T, b *contentBuffer) {
 				if got, want := streamAssistantTexts(b), []string{"first answer", "tial"}; !reflect.DeepEqual(got, want) {
@@ -330,8 +330,8 @@ func TestRetryResetDiscardsInFlightStream(t *testing.T) {
 				startRootModelCall(b, 1)
 				appendAssistantChunk(b, 1, "par")
 				b.AppendEvent(retryDiagnostic(true, ""))
-				b.AppendEvent(output.NewAssistantMessageEvent(1, "assistant", "recovered answer"))
-				b.AppendEvent(output.NewAPIResponseEvent(nil, nil, "", nil))
+				b.AppendEvent(evt.NewAssistantMessageEvent(1, "assistant", "recovered answer"))
+				b.AppendEvent(evt.NewAPIResponseEvent(nil, nil, "", nil))
 			},
 			check: func(t *testing.T, b *contentBuffer) {
 				rendered := renderedRetryTranscript(b)
@@ -353,7 +353,7 @@ func TestRetryResetDiscardsInFlightStream(t *testing.T) {
 				startRootModelCall(b, 1)
 				appendAssistantChunk(b, 1, "par")
 				b.AppendEvent(retryDiagnostic(true, ""))
-				b.AppendEvent(output.NewAssistantMessageEvent(1, "assistant", "recovered answer"))
+				b.AppendEvent(evt.NewAssistantMessageEvent(1, "assistant", "recovered answer"))
 			},
 			check: func(t *testing.T, b *contentBuffer) {
 				rendered := renderedRetryTranscript(b)
@@ -380,7 +380,7 @@ func TestRetryResetDiscardsInFlightStream(t *testing.T) {
 			build: func(_ *testing.T, b *contentBuffer) {
 				startRootModelCall(b, 1)
 				appendAssistantChunk(b, 1, "first answer")
-				b.AppendEvent(output.NewAPIResponseEvent(nil, nil, "", nil))
+				b.AppendEvent(evt.NewAPIResponseEvent(nil, nil, "", nil))
 				b.AppendEvent(retryDiagnostic(true, ""))
 			},
 			check: func(t *testing.T, b *contentBuffer) {
@@ -400,7 +400,7 @@ func TestRetryResetDiscardsInFlightStream(t *testing.T) {
 			build: func(_ *testing.T, b *contentBuffer) {
 				// A compaction summary streams through the root sink without a
 				// ModelCallStarted event, so no discard window is open.
-				b.AppendEvent(output.NewAssistantMessageEvent(1, "assistant", "earlier answer"))
+				b.AppendEvent(evt.NewAssistantMessageEvent(1, "assistant", "earlier answer"))
 				appendAssistantChunk(b, 1, "compaction summary")
 				b.AppendEvent(retryDiagnostic(true, ""))
 			},
@@ -429,8 +429,8 @@ func TestRetryResetDiscardsInFlightStream(t *testing.T) {
 				appendAssistantChunk(b, 1, "beta")
 				b.AppendEvent(retryDiagnostic(true, ""))
 				appendAssistantChunk(b, 1, "gamma")
-				b.AppendEvent(output.NewAssistantMessageEvent(1, "assistant", "gamma"))
-				b.AppendEvent(output.NewAPIResponseEvent(nil, nil, "", nil))
+				b.AppendEvent(evt.NewAssistantMessageEvent(1, "assistant", "gamma"))
+				b.AppendEvent(evt.NewAPIResponseEvent(nil, nil, "", nil))
 			},
 			check: func(t *testing.T, b *contentBuffer) {
 				if got, want := streamAssistantTexts(b), []string{"gamma"}; !reflect.DeepEqual(got, want) {
@@ -452,7 +452,7 @@ func TestRetryResetDiscardsInFlightStream(t *testing.T) {
 			build: func(_ *testing.T, b *contentBuffer) {
 				startRootModelCall(b, 1)
 				appendAssistantChunk(b, 1, "par")
-				b.AppendEvent(output.WithAgentScope(output.NewAPIResponseEvent(nil, nil, "", nil), "child-1"))
+				b.AppendEvent(evt.WithAgentScope(evt.NewAPIResponseEvent(nil, nil, "", nil), "child-1"))
 				b.AppendEvent(retryDiagnostic(true, ""))
 			},
 			check: func(t *testing.T, b *contentBuffer) {
@@ -510,7 +510,7 @@ func TestRetryResetDiscardsInFlightStream(t *testing.T) {
 				appendAssistantChunk(b, 2, "second call abandoned text")
 				b.AppendEvent(retryDiagnostic(true, ""))
 				appendAssistantChunk(b, 2, "second call retried text")
-				b.AppendEvent(output.NewAPIResponseEvent(nil, nil, "", nil))
+				b.AppendEvent(evt.NewAPIResponseEvent(nil, nil, "", nil))
 			},
 			check: func(t *testing.T, b *contentBuffer) {
 				if got, want := streamAssistantTexts(b), []string{"previous call pending text", "second call retried text"}; !reflect.DeepEqual(got, want) {
@@ -547,7 +547,7 @@ func TestRetryResetDiscardsInFlightStream(t *testing.T) {
 				appendAssistantChunk(b, 1, "root abandoned closing")
 				b.AppendEvent(retryDiagnostic(true, ""))
 				appendAssistantChunk(b, 1, "root retried answer")
-				b.AppendEvent(output.NewAPIResponseEvent(nil, nil, "", nil))
+				b.AppendEvent(evt.NewAPIResponseEvent(nil, nil, "", nil))
 			},
 			check: func(t *testing.T, b *contentBuffer) {
 				if got, want := streamAssistantTexts(b), []string{"child visible answer", "root retried answer"}; !reflect.DeepEqual(got, want) {
@@ -637,7 +637,7 @@ func TestRetryResetDiscardsInFlightStream(t *testing.T) {
 					t.Fatalf("streaming thinking mid-turn = %q, want only the newest block %q", got, want)
 				}
 				appendUnboundChildThinkingChunk(b, "child second reasoning")
-				b.AppendEvent(output.NewAPIResponseEvent(nil, nil, "", nil))
+				b.AppendEvent(evt.NewAPIResponseEvent(nil, nil, "", nil))
 			},
 			check: func(t *testing.T, b *contentBuffer) {
 				if got, want := thinkingBodies(b), []string{"root first reasoning", "child reasoning", "root second reasoning", "child second reasoning"}; !reflect.DeepEqual(got, want) {
@@ -668,7 +668,7 @@ func TestRetryResetDiscardsInFlightStream(t *testing.T) {
 				appendThinkingChunk(b, 1, "root more abandoned reasoning")
 				b.AppendEvent(retryDiagnostic(true, ""))
 				appendThinkingChunk(b, 1, "root retried reasoning")
-				b.AppendEvent(output.NewAPIResponseEvent(nil, nil, "", nil))
+				b.AppendEvent(evt.NewAPIResponseEvent(nil, nil, "", nil))
 			},
 			check: func(t *testing.T, b *contentBuffer) {
 				if got, want := thinkingBodies(b), []string{"child kept reasoning", "root retried reasoning"}; !reflect.DeepEqual(got, want) {
@@ -701,7 +701,7 @@ func TestRetryResetDiscardsInFlightStream(t *testing.T) {
 				appendThinkingChunk(b, 1, "attempt two thinking")
 				appendAssistantChunk(b, 1, "attempt two answer")
 				appendThinkingChunk(b, 1, "attempt two more thinking")
-				b.AppendEvent(output.NewAPIResponseEvent(nil, nil, "", nil))
+				b.AppendEvent(evt.NewAPIResponseEvent(nil, nil, "", nil))
 			},
 			check: func(t *testing.T, b *contentBuffer) {
 				if got, want := streamAssistantTexts(b), []string{"attempt two answer"}; !reflect.DeepEqual(got, want) {
@@ -733,7 +733,7 @@ func TestRetryResetDiscardsInFlightStream(t *testing.T) {
 					t.Fatalf("rendered after the reset = %q, want the cached preview dropped", after)
 				}
 				appendAssistantChunk(b, 1, "retried answer")
-				b.AppendEvent(output.NewAPIResponseEvent(nil, nil, "", nil))
+				b.AppendEvent(evt.NewAPIResponseEvent(nil, nil, "", nil))
 			},
 			check: func(t *testing.T, b *contentBuffer) {
 				if got, want := streamAssistantTexts(b), []string{"retried answer"}; !reflect.DeepEqual(got, want) {
@@ -776,7 +776,7 @@ func TestRetryResetDiscardsInFlightStream(t *testing.T) {
 			name: "discard past a leading notice keeps the notice and renders consistently",
 			build: func(t *testing.T, b *contentBuffer) {
 				t.Helper()
-				b.AppendEvent(output.NewProviderDiagnosticEvent(output.ProviderDiagnosticEvent{Severity: "warning", Message: "disk almost full"}))
+				b.AppendEvent(evt.NewProviderDiagnosticEvent(evt.ProviderDiagnosticEvent{Severity: "warning", Message: "disk almost full"}))
 				startRootModelCall(b, 1)
 				appendAssistantChunk(b, 1, "abandoned answer")
 				appendThinkingChunk(b, 1, "abandoned reasoning")
@@ -785,7 +785,7 @@ func TestRetryResetDiscardsInFlightStream(t *testing.T) {
 				}
 				b.AppendEvent(retryDiagnostic(true, ""))
 				appendAssistantChunk(b, 1, "retried answer")
-				b.AppendEvent(output.NewAPIResponseEvent(nil, nil, "", nil))
+				b.AppendEvent(evt.NewAPIResponseEvent(nil, nil, "", nil))
 			},
 			check: func(t *testing.T, b *contentBuffer) {
 				if got, want := streamAssistantTexts(b), []string{"retried answer"}; !reflect.DeepEqual(got, want) {

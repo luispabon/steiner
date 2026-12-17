@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/tui/theme"
 )
 
@@ -80,7 +80,7 @@ func TestRegularToolCallLifecycleTracksElapsedAndClears(t *testing.T) {
 	defer func() { nanoNow = originalNanoNow }()
 
 	b := &contentBuffer{styles: testStyles(theme.AccentAmber)}
-	b.AppendEvent(output.NewToolCallStartedEvent(1, "read", "call-1", map[string]any{"path": "main.go"}))
+	b.AppendEvent(evt.NewToolCallStartedEvent(1, "read", "call-1", map[string]any{"path": "main.go"}))
 	loc, ok := b.activeToolCalls["call-1"]
 	if !ok || loc.td == nil {
 		t.Fatalf("activeToolCalls[call-1] = %#v, want locator", loc)
@@ -113,7 +113,7 @@ func TestRegularToolCallLifecycleTracksElapsedAndClears(t *testing.T) {
 	}
 
 	now += 2_000_000_000
-	b.AppendEvent(output.NewToolCallFinishedEvent(1, "read", "call-1", "done", nil))
+	b.AppendEvent(evt.NewToolCallFinishedEvent(1, "read", "call-1", "done", nil))
 	if b.HasActiveToolCalls() || loc.td.active {
 		t.Fatalf("active calls after finish = %v, tool active = %v, want false", b.HasActiveToolCalls(), loc.td.active)
 	}
@@ -136,9 +136,9 @@ func TestRegularToolCallErrorKeepsIconAfterElapsed(t *testing.T) {
 	defer func() { nanoNow = originalNanoNow }()
 
 	b := &contentBuffer{styles: testStyles(theme.AccentAmber)}
-	b.AppendEvent(output.NewToolCallStartedEvent(1, "bash", "call-error", map[string]any{"command": "false"}))
+	b.AppendEvent(evt.NewToolCallStartedEvent(1, "bash", "call-error", map[string]any{"command": "false"}))
 	now += 250_000_000
-	b.AppendEvent(output.NewToolCallFinishedEvent(1, "bash", "call-error", "", errTestToolCall))
+	b.AppendEvent(evt.NewToolCallFinishedEvent(1, "bash", "call-error", "", errTestToolCall))
 
 	td := b.segments[0].toolData
 	if td == nil || td.meta != "✗" || td.elapsed != "250ms" {
@@ -159,9 +159,9 @@ func TestRegularToolCallGroupFinishesCallsIndependently(t *testing.T) {
 	defer func() { nanoNow = originalNanoNow }()
 
 	b := &contentBuffer{styles: testStyles(theme.AccentAmber)}
-	b.AppendEvent(output.NewToolCallStartedEvent(1, "bash", "call-1", map[string]any{"command": "one"}))
+	b.AppendEvent(evt.NewToolCallStartedEvent(1, "bash", "call-1", map[string]any{"command": "one"}))
 	now += 50_000_000
-	b.AppendEvent(output.NewToolCallStartedEvent(1, "bash", "call-2", map[string]any{"command": "two"}))
+	b.AppendEvent(evt.NewToolCallStartedEvent(1, "bash", "call-2", map[string]any{"command": "two"}))
 	group := b.segments[0].toolGroupData
 	if group == nil || len(group.entries) != 2 {
 		t.Fatalf("group = %#v, want two regular calls", group)
@@ -171,7 +171,7 @@ func TestRegularToolCallGroupFinishesCallsIndependently(t *testing.T) {
 	}
 
 	now += 950_000_000
-	b.AppendEvent(output.NewToolCallFinishedEvent(1, "bash", "call-2", "two", nil))
+	b.AppendEvent(evt.NewToolCallFinishedEvent(1, "bash", "call-2", "two", nil))
 	if _, ok := b.activeToolCalls["call-2"]; ok {
 		t.Fatal("call-2 remains active after finish")
 	}
@@ -199,12 +199,12 @@ func TestRegularToolCallEmptyCallIDUsesCompletionFallback(t *testing.T) {
 	defer func() { nanoNow = originalNanoNow }()
 
 	b := &contentBuffer{styles: testStyles(theme.AccentAmber)}
-	b.AppendEvent(output.NewToolCallStartedEvent(1, "read", "", map[string]any{"path": "main.go"}))
+	b.AppendEvent(evt.NewToolCallStartedEvent(1, "read", "", map[string]any{"path": "main.go"}))
 	if b.HasActiveToolCalls() {
 		t.Fatal("empty CallID entered active-tool tracking")
 	}
 	now += 125_000_000
-	b.AppendEvent(output.NewToolCallFinishedEvent(1, "read", "", "done", nil))
+	b.AppendEvent(evt.NewToolCallFinishedEvent(1, "read", "", "done", nil))
 
 	td := b.segments[0].toolData
 	if td == nil || td.meta != "✓" || td.elapsed != "125ms" || td.active {
@@ -219,15 +219,15 @@ func TestRegularToolCallFinishRecoversFromStaleGroupedLocator(t *testing.T) {
 	defer func() { nanoNow = originalNanoNow }()
 
 	b := &contentBuffer{styles: testStyles(theme.AccentAmber)}
-	b.AppendEvent(output.NewToolCallStartedEvent(1, "bash", "call-1", map[string]any{"command": "one"}))
-	b.AppendEvent(output.NewToolCallStartedEvent(1, "bash", "call-2", map[string]any{"command": "two"}))
+	b.AppendEvent(evt.NewToolCallStartedEvent(1, "bash", "call-1", map[string]any{"command": "one"}))
+	b.AppendEvent(evt.NewToolCallStartedEvent(1, "bash", "call-2", map[string]any{"command": "two"}))
 	group := b.segments[0].toolGroupData
 	if group == nil {
 		t.Fatal("tool calls did not form a group")
 	}
 	b.activeToolCalls["call-2"] = toolCallLocator{seg: 99, td: group.entries[1]}
 	now += 300_000_000
-	b.AppendEvent(output.NewToolCallFinishedEvent(1, "bash", "call-2", "two", nil))
+	b.AppendEvent(evt.NewToolCallFinishedEvent(1, "bash", "call-2", "two", nil))
 
 	if group.entries[1].meta != "✓" || group.entries[1].elapsed != "300ms" {
 		t.Fatalf("grouped stale-locator state = %#v, want ✓ and 300ms", group.entries[1])
@@ -252,7 +252,7 @@ func TestRegularToolCallFinishRecoversFromStaleLocator(t *testing.T) {
 		segments:        []contentSegment{{kind: segmentToolCall, toolData: td}},
 		activeToolCalls: map[string]toolCallLocator{"call-1": {seg: 99, td: td}},
 	}
-	b.AppendEvent(output.NewToolCallFinishedEvent(1, "read", "call-1", "done", nil))
+	b.AppendEvent(evt.NewToolCallFinishedEvent(1, "read", "call-1", "done", nil))
 	if td.meta != "✓" || td.active || b.HasActiveToolCalls() {
 		t.Fatalf("stale locator finish state = %#v, active calls %v, want finished and empty", td, b.activeToolCalls)
 	}
@@ -263,11 +263,11 @@ func TestAppendUserInputEventImageOnlyWithoutText(t *testing.T) {
 	b := &contentBuffer{styles: testStyles(theme.AccentAmber), workingDir: "/home/user", homeDir: "/home/user"}
 
 	// UserInputEvent with empty content but with images should still append images
-	event := output.Event{
-		Type: output.EventTypeUserInput,
-		Payload: output.UserInputEvent{
+	event := evt.Event{
+		Type: evt.EventTypeUserInput,
+		Payload: evt.UserInputEvent{
 			Content: "   ", // whitespace-only content
-			Images: []output.ImageBlock{
+			Images: []evt.ImageBlock{
 				{
 					ID:        "img-1",
 					FilePath:  "/home/user/test.png",

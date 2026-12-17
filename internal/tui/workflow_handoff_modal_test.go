@@ -7,8 +7,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/interactive"
-	"github.com/luispabon/steiner/internal/output"
 )
 
 func TestWorkflowHandoffModalHeaderText(t *testing.T) {
@@ -41,7 +41,7 @@ func TestWorkflowHandoffModalHeaderText(t *testing.T) {
 			m := newModel(Config{}, nil)
 			m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
 
-			payload := output.WorkflowHandoffEvent{
+			payload := evt.WorkflowHandoffEvent{
 				Next:    tt.next,
 				Target:  "test-target",
 				Message: "",
@@ -96,7 +96,7 @@ func TestWorkflowHandoffModalWarningText(t *testing.T) {
 			m := newModel(Config{}, nil)
 			m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
 
-			payload := output.WorkflowHandoffEvent{
+			payload := evt.WorkflowHandoffEvent{
 				Next:    tt.next,
 				Target:  "test-target",
 				Message: "",
@@ -121,7 +121,7 @@ func TestWorkflowHandoffModalBoldLabels(t *testing.T) {
 	m := newModel(Config{}, nil)
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
 
-	payload := output.WorkflowHandoffEvent{
+	payload := evt.WorkflowHandoffEvent{
 		Next:    "implement",
 		Target:  "test-target",
 		Message: "",
@@ -206,7 +206,7 @@ func TestWorkflowHandoffModalModelLineRendering(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			payload := output.WorkflowHandoffEvent{
+			payload := evt.WorkflowHandoffEvent{
 				Next:    "implement",
 				Target:  "test-target",
 				Message: "",
@@ -239,7 +239,7 @@ func TestWorkflowHandoffModalPlanningFolder(t *testing.T) {
 	m := newModel(Config{}, nil)
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
 
-	payload := output.WorkflowHandoffEvent{
+	payload := evt.WorkflowHandoffEvent{
 		Next:    "implement",
 		Target:  ".project_planning/2026-06-16_my-feature",
 		Message: "",
@@ -266,7 +266,7 @@ func TestWorkflowHandoffModalWithAttachedPickerKeepsLineWidthsBounded(t *testing
 	m := newModel(Config{}, nil)
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 100, Height: 30})
 
-	payload := output.WorkflowHandoffEvent{
+	payload := evt.WorkflowHandoffEvent{
 		Next:    "implement",
 		Target:  ".project_planning/2026-06-23_charm-tui-v2",
 		Message: "handoff now",
@@ -313,7 +313,7 @@ func TestWorkflowHandoffModelPickerAppliedAliasIgnoresCatalogCurrent(t *testing.
 		},
 	}, nil)
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 100, Height: 30})
-	m.workflowHandoff = openWorkflowHandoffModal(m.width, m.height, output.WorkflowHandoffEvent{
+	m.workflowHandoff = openWorkflowHandoffModal(m.width, m.height, evt.WorkflowHandoffEvent{
 		Next:   "implement",
 		Target: "target",
 	}, interactive.WorkflowHandoffModelSelection{ModelAlias: "modal-alias"})
@@ -352,7 +352,7 @@ func TestWorkflowHandoffModelPickerEmptyAliasMarksNothingCurrent(t *testing.T) {
 		},
 	}, nil)
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 100, Height: 30})
-	m.workflowHandoff = openWorkflowHandoffModal(m.width, m.height, output.WorkflowHandoffEvent{
+	m.workflowHandoff = openWorkflowHandoffModal(m.width, m.height, evt.WorkflowHandoffEvent{
 		Next:   "implement",
 		Target: "target",
 	}, interactive.WorkflowHandoffModelSelection{})

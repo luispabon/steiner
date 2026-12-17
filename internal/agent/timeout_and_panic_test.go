@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 )
@@ -21,7 +21,7 @@ func timeoutTestRequest(p provider.Provider, limits Limits) RunRequest {
 			Conversation: []provider.Message{{Role: provider.MessageRoleUser, Content: "hi"}},
 		},
 		Limits: limits,
-		Events: output.NoopSink{},
+		Events: evt.NoopSink{},
 	}
 }
 
@@ -163,7 +163,7 @@ func TestToolPanicIsolated(t *testing.T) {
 			name = "parallel"
 		}
 		t.Run(name, func(t *testing.T) {
-			var events []output.Event
+			var events []evt.Event
 			var mu sync.Mutex
 			req := RunRequest{
 				Executor: parallelTestExecutor{fn: func(_ context.Context, name string) (any, error) {
@@ -173,7 +173,7 @@ func TestToolPanicIsolated(t *testing.T) {
 					return "ok-" + name, nil
 				}},
 				MaxParallelTools: 2,
-				Events: output.SinkFunc(func(e output.Event) {
+				Events: evt.SinkFunc(func(e evt.Event) {
 					mu.Lock()
 					defer mu.Unlock()
 					events = append(events, e)
@@ -205,11 +205,11 @@ func TestToolPanicIsolated(t *testing.T) {
 			}
 			var sawStack bool
 			for _, e := range events {
-				if e.Type == output.EventTypeProviderDiagnostic {
-					if d, ok := e.Payload.(output.ProviderDiagnosticEvent); ok && strings.Contains(d.Message, "goroutine") {
+				if e.Type == evt.EventTypeProviderDiagnostic {
+					if d, ok := e.Payload.(evt.ProviderDiagnosticEvent); ok && strings.Contains(d.Message, "goroutine") {
 						sawStack = true
-						if d.Kind != output.DiagnosticKindToolPanic {
-							t.Errorf("panic diagnostic kind = %q, want %q", d.Kind, output.DiagnosticKindToolPanic)
+						if d.Kind != evt.DiagnosticKindToolPanic {
+							t.Errorf("panic diagnostic kind = %q, want %q", d.Kind, evt.DiagnosticKindToolPanic)
 						}
 					}
 				}

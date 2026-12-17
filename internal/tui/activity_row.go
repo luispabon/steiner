@@ -8,7 +8,7 @@ import (
 	"charm.land/bubbles/v2/spinner"
 	"charm.land/lipgloss/v2"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/tui/theme"
 )
 
@@ -183,7 +183,7 @@ func turnLabel(turn int) string {
 	return fmt.Sprintf("turn %d", turn)
 }
 
-func compactingLabel(payload output.ContextCompactionEvent) string {
+func compactingLabel(payload evt.ContextCompactionEvent) string {
 	parts := make([]string, 0, 2)
 	if payload.CompactionCount > 0 {
 		suffix := ""
@@ -198,7 +198,7 @@ func compactingLabel(payload output.ContextCompactionEvent) string {
 	return strings.Join(parts, " · ")
 }
 
-func compactedLabel(payload output.ContextCompactionEvent) string {
+func compactedLabel(payload evt.ContextCompactionEvent) string {
 	parts := make([]string, 0, 2)
 	switch {
 	case strings.TrimSpace(payload.SummaryTitle) != "":
@@ -214,7 +214,7 @@ func compactedLabel(payload output.ContextCompactionEvent) string {
 	return strings.Join(parts, " · ")
 }
 
-func approvalDetail(payload output.ApprovalEvent) string {
+func approvalDetail(payload evt.ApprovalEvent) string {
 	parts := make([]string, 0, 2)
 	if tool := strings.TrimSpace(payload.Tool); tool != "" {
 		parts = append(parts, tool)
@@ -227,9 +227,9 @@ func approvalDetail(payload output.ApprovalEvent) string {
 
 func approvalResultLabel(eventType string) string {
 	switch eventType {
-	case output.EventTypeApprovalAccepted:
+	case evt.EventTypeApprovalAccepted:
 		return "approval accepted"
-	case output.EventTypeApprovalDenied:
+	case evt.EventTypeApprovalDenied:
 		return "approval denied"
 	default:
 		return "approval resolved"

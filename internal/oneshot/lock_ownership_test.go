@@ -9,9 +9,9 @@ import (
 	"time"
 
 	"github.com/luispabon/steiner/internal/agent"
+	"github.com/luispabon/steiner/internal/evt"
 
 	"github.com/luispabon/steiner/internal/config"
-	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/session"
 	"github.com/luispabon/steiner/internal/tool"
 )
@@ -121,11 +121,11 @@ func (f funcRunnerFactory) NewPhaseRunner(context.Context, Phase, string, tool.A
 	return f.runner, nil
 }
 
-func newHeartbeatTestOrchestrator(runner PhaseRunner, events *[]output.Event) *Orchestrator {
+func newHeartbeatTestOrchestrator(runner PhaseRunner, events *[]evt.Event) *Orchestrator {
 	return &Orchestrator{
 		deps: Dependencies{
 			Config:        configWithEffectiveModels("fallback-model", nil),
-			Events:        output.SinkFunc(func(event output.Event) { *events = append(*events, event) }),
+			Events:        evt.SinkFunc(func(event evt.Event) { *events = append(*events, event) }),
 			RunnerFactory: funcRunnerFactory{runner: runner},
 			SessionStore:  &recordingSessionStore{},
 		},
@@ -168,7 +168,7 @@ func TestRunPhaseHeartbeatsLockWhileRunnerBlocks(t *testing.T) {
 		})
 		return RunResult{}, errors.New("runner done")
 	})
-	var events []output.Event
+	var events []evt.Event
 	o := newHeartbeatTestOrchestrator(runner, &events)
 	manifest := &Manifest{RunID: "run-1", PhaseStatuses: map[Phase]PhaseStatus{}, PhaseSessionIDs: map[Phase]string{}}
 	store := NewManifestStore(filepath.Join(dir, "manifest.json"))
@@ -217,7 +217,7 @@ func TestRunPhaseAbortsWhenLockLost(t *testing.T) {
 			return RunResult{}, errors.New("phase was not aborted after the lock was lost")
 		}
 	})
-	var events []output.Event
+	var events []evt.Event
 	o := newHeartbeatTestOrchestrator(runner, &events)
 	manifest := &Manifest{RunID: "run-1", PhaseStatuses: map[Phase]PhaseStatus{}, PhaseSessionIDs: map[Phase]string{}}
 	store := NewManifestStore(filepath.Join(dir, "manifest.json"))
@@ -265,7 +265,7 @@ func TestRunPhaseFinalManifestWriteFailureEmitsFailureEvents(t *testing.T) {
 		}
 		return RunResult{}, os.Mkdir(manifestPath, 0o755)
 	})
-	var events []output.Event
+	var events []evt.Event
 	o := newHeartbeatTestOrchestrator(runner, &events)
 	manifest := &Manifest{RunID: "run-1", PhaseStatuses: map[Phase]PhaseStatus{}, PhaseSessionIDs: map[Phase]string{}}
 
@@ -279,9 +279,9 @@ func TestRunPhaseFinalManifestWriteFailureEmitsFailureEvents(t *testing.T) {
 	var sawIndicator, sawTransition bool
 	for _, event := range events {
 		switch payload := event.Payload.(type) {
-		case output.PhaseIndicatorEvent:
+		case evt.PhaseIndicatorEvent:
 			sawIndicator = sawIndicator || payload.State == phaseIndicatorCancelled
-		case output.PhaseTransitionEvent:
+		case evt.PhaseTransitionEvent:
 			sawTransition = sawTransition || payload.Status == phaseTransitionFailed
 		}
 	}
@@ -320,7 +320,7 @@ func TestRunPhaseLockLostWithSessionSaveFailureSkipsManifestWrite(t *testing.T) 
 		<-ctx.Done()
 		return RunResult{Conversation: []agent.Message{{Role: agent.MessageRoleUser, Content: "seed"}}}, ctx.Err()
 	})
-	var events []output.Event
+	var events []evt.Event
 	o := newHeartbeatTestOrchestrator(runner, &events)
 	o.deps.SessionStore = &failingSessionStore{}
 	manifest := &Manifest{RunID: "run-1", PhaseStatuses: map[Phase]PhaseStatus{PhasePlan: PhaseStatusRunning}, PhaseSessionIDs: map[Phase]string{}}

@@ -1,11 +1,13 @@
 package tui
 
-import "github.com/luispabon/steiner/internal/output"
+import (
+	"github.com/luispabon/steiner/internal/evt"
+)
 
 // applyContextBudgetEvent records the context budget and clears replay
 // activity when the budget belongs to a loaded session.
-func (m *Model) applyContextBudgetEvent(payload output.ContextBudgetEvent) {
-	if output.ContextDiagnosticKind(payload) == "session_loaded" {
+func (m *Model) applyContextBudgetEvent(payload evt.ContextBudgetEvent) {
+	if evt.ContextDiagnosticKind(payload) == "session_loaded" {
 		m.clearReplayActivity()
 	}
 	m.applyContextBudget(payload)
@@ -13,17 +15,17 @@ func (m *Model) applyContextBudgetEvent(payload output.ContextBudgetEvent) {
 
 // applyContextDiagnosticsEvent fans a diagnostics envelope out to the budget,
 // compaction, and session health handlers it carries.
-func (m *Model) applyContextDiagnosticsEvent(payload output.ContextDiagnosticsEvent) {
+func (m *Model) applyContextDiagnosticsEvent(payload evt.ContextDiagnosticsEvent) {
 	if payload.Kind == "session_loaded" {
 		m.clearReplayActivity()
 	}
-	if budget, ok := output.AsContextBudgetEvent(payload); ok {
+	if budget, ok := evt.AsContextBudgetEvent(payload); ok {
 		m.applyContextBudget(budget)
 	}
-	if compaction, ok := output.AsContextCompactionEvent(payload); ok {
+	if compaction, ok := evt.AsContextCompactionEvent(payload); ok {
 		m.applyCompactionEvent(compaction)
 	}
-	if health, ok := output.AsContextSessionHealthEvent(payload); ok {
+	if health, ok := evt.AsContextSessionHealthEvent(payload); ok {
 		m.applySessionHealthEvent(health)
 	}
 }
@@ -31,7 +33,7 @@ func (m *Model) applyContextDiagnosticsEvent(payload output.ContextDiagnosticsEv
 // applyCompactionEvent updates compaction state, activity, and status context
 // for a context compaction event. Shared by the direct ContextCompactionEvent
 // case and the ContextDiagnosticsEvent envelope.
-func (m *Model) applyCompactionEvent(payload output.ContextCompactionEvent) {
+func (m *Model) applyCompactionEvent(payload evt.ContextCompactionEvent) {
 	cs := newCompactionState(payload)
 	wasActive := m.compaction.Active()
 	m.setCompaction(cs)
@@ -69,7 +71,7 @@ func (m *Model) applyCompactionEvent(payload output.ContextCompactionEvent) {
 // ContextDiagnosticsEvent envelope. A warning or critical session health event
 // for a save failure or a lost sandbox tmp dir also renders its first note as a
 // warning notice.
-func (m *Model) applySessionHealthEvent(payload output.ContextSessionHealthEvent) {
+func (m *Model) applySessionHealthEvent(payload evt.ContextSessionHealthEvent) {
 	if !m.compaction.Active() {
 		m.status.context = appendStatusContext(m.status.context, sessionHealthStatusFragment(payload))
 	}
@@ -77,7 +79,7 @@ func (m *Model) applySessionHealthEvent(payload output.ContextSessionHealthEvent
 		return
 	}
 	switch payload.Scope {
-	case output.SessionHealthScopeSave, output.SessionHealthScopeSandboxTmp:
+	case evt.SessionHealthScopeSave, evt.SessionHealthScopeSandboxTmp:
 		m.content.AppendNotice(noticeWarn, payload.Notes[0], "")
 	}
 }

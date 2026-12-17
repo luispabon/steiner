@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/provider"
 )
 
@@ -106,16 +106,16 @@ func TestStreamWithEventsEmitsRetryDiagnostics(t *testing.T) {
 			if got.Message.Content != "answer" {
 				t.Errorf("content = %q, want %q", got.Message.Content, "answer")
 			}
-			var retries []output.ProviderDiagnosticEvent
+			var retries []evt.ProviderDiagnosticEvent
 			for _, event := range sink.events {
-				if payload, ok := event.Payload.(output.ProviderDiagnosticEvent); ok {
+				if payload, ok := event.Payload.(evt.ProviderDiagnosticEvent); ok {
 					retries = append(retries, payload)
 				}
 			}
 			if len(retries) != 1 {
 				t.Fatalf("diagnostics = %+v, want exactly one retry event", retries)
 			}
-			if retries[0].Kind != output.DiagnosticKindRetry || retries[0].Attempt != tt.wantAttempt ||
+			if retries[0].Kind != evt.DiagnosticKindRetry || retries[0].Attempt != tt.wantAttempt ||
 				retries[0].MaxAttempts != tt.wantMax || retries[0].Delay != tt.wantDelay {
 				t.Errorf("retry diagnostic = %+v, want kind retry, attempt %d, max attempts %d, delay %s",
 					retries[0], tt.wantAttempt, tt.wantMax, tt.wantDelay)
@@ -318,7 +318,7 @@ func TestStreamWithEvents(t *testing.T) {
 			}
 			close(ch)
 
-			var sink output.EventSink
+			var sink evt.EventSink
 			if tc.wantThinkingEvents != nil {
 				sink = &toolSink{}
 			}
@@ -350,7 +350,7 @@ func TestStreamWithEvents(t *testing.T) {
 			if tc.wantThinkingEvents != nil {
 				var gotThinking []string
 				for _, e := range sink.(*toolSink).events {
-					if p, ok := e.Payload.(output.ThinkingChunkEvent); ok {
+					if p, ok := e.Payload.(evt.ThinkingChunkEvent); ok {
 						gotThinking = append(gotThinking, p.Content)
 					}
 				}
@@ -395,10 +395,10 @@ func TestStreamWithEventsEmitsAdvisorThinkingChunksWithAdvisorSource(t *testing.
 	if len(sink.events) != 1 {
 		t.Fatalf("event count = %d, want 1", len(sink.events))
 	}
-	if payload, ok := sink.events[0].Payload.(output.ThinkingChunkEvent); !ok {
+	if payload, ok := sink.events[0].Payload.(evt.ThinkingChunkEvent); !ok {
 		t.Fatalf("event payload type = %T, want ThinkingChunkEvent", sink.events[0].Payload)
-	} else if payload.Source != output.ChunkSourceAdvisor {
-		t.Fatalf("thinking chunk source = %q, want %q", payload.Source, output.ChunkSourceAdvisor)
+	} else if payload.Source != evt.ChunkSourceAdvisor {
+		t.Fatalf("thinking chunk source = %q, want %q", payload.Source, evt.ChunkSourceAdvisor)
 	}
 }
 
@@ -427,7 +427,7 @@ func TestStreamWithEventsReportsProviderDiagnostics(t *testing.T) {
 	if len(sink.events) != 1 {
 		t.Fatalf("event count = %d, want one provider diagnostic", len(sink.events))
 	}
-	payload, ok := sink.events[0].Payload.(output.ProviderDiagnosticEvent)
+	payload, ok := sink.events[0].Payload.(evt.ProviderDiagnosticEvent)
 	if !ok {
 		t.Fatalf("event payload type = %T, want ProviderDiagnosticEvent", sink.events[0].Payload)
 	}

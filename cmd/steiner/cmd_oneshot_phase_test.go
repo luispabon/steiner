@@ -11,8 +11,8 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/oneshot"
-	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/prompt"
 )
 
@@ -20,7 +20,7 @@ func TestNewPhaseRunnerFactoryCopiesParams(t *testing.T) {
 	cmd := &cobra.Command{}
 	flags := &cliFlags{}
 	identity := oneshot.RunIdentity{ID: "run-one", Slug: "run-one"}
-	var events output.EventSink = output.NoopSink{}
+	var events evt.EventSink = evt.NoopSink{}
 	sessionDate := prompt.NewSessionDate(time.Date(2026, 12, 16, 9, 30, 0, 0, time.UTC))
 	baseline := agent.NewCacheBaselineStore()
 	steers := agent.NewSteerQueue()
@@ -92,7 +92,7 @@ func TestNewPhaseRunnerFactoryCopiesParams(t *testing.T) {
 func TestOneshotRunnerFactoryBuilderBindsIdentityPerRun(t *testing.T) {
 	cmd := &cobra.Command{}
 	flags := &cliFlags{}
-	var events output.EventSink = output.NoopSink{}
+	var events evt.EventSink = evt.NoopSink{}
 	steers := agent.NewSteerQueue()
 	builder := newOneshotRunnerFactoryBuilder(cmd, flags, "/tmp/project", events,
 		func() config.EffectiveModelAssignments { return config.EffectiveModelAssignments{} },
@@ -199,7 +199,7 @@ func TestOneshotEntryPointsSetPhaseFactoryFields(t *testing.T) {
 					projectRoot:   projectRoot,
 					sandboxStatus: sandboxStatus,
 					sandboxDetail: sandboxDetail,
-					events:        output.NoopSink{},
+					events:        evt.NoopSink{},
 				}, nil
 			}
 			var captured oneshot.Dependencies

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 )
@@ -83,8 +83,8 @@ func TestSegmentedCompactionAppendsSegment(t *testing.T) {
 		t.Fatalf("retained = %#v, want the last three turns", latest.Messages)
 	}
 
-	if outcome.RequestBlock != output.RequestBlockNew {
-		t.Fatalf("RequestBlock = %q, want %q", outcome.RequestBlock, output.RequestBlockNew)
+	if outcome.RequestBlock != evt.RequestBlockNew {
+		t.Fatalf("RequestBlock = %q, want %q", outcome.RequestBlock, evt.RequestBlockNew)
 	}
 	if got, want := outcome.RequestBlockBytes, len("span request"); got != want {
 		t.Fatalf("RequestBlockBytes = %d, want %d", got, want)
@@ -400,7 +400,7 @@ func TestSegmentedCompactionSplitInChainClampsPlain(t *testing.T) {
 	if outcome.segmentDecision == nil || outcome.segmentDecision.Reason != segmentReasonEmptySource {
 		t.Fatalf("decision = %+v, want the plain empty-source fallback", outcome.segmentDecision)
 	}
-	if outcome.RequestBlock != output.RequestBlockCarried {
+	if outcome.RequestBlock != evt.RequestBlockCarried {
 		t.Fatalf("RequestBlock = %q, want the carried block", outcome.RequestBlock)
 	}
 	if got, want := outcome.RequestBlockBytes, len("old request"); got != want {
@@ -616,8 +616,8 @@ func TestSegmentedAdoptWithoutRequestBlockRewritesOnlyTail(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Compact() error = %v", err)
 	}
-	if outcome.RequestBlock != output.RequestBlockNew {
-		t.Fatalf("RequestBlock = %q, want %q", outcome.RequestBlock, output.RequestBlockNew)
+	if outcome.RequestBlock != evt.RequestBlockNew {
+		t.Fatalf("RequestBlock = %q, want %q", outcome.RequestBlock, evt.RequestBlockNew)
 	}
 	if _, _, ok := SplitRequestBlock(outcome.SummaryText); !ok {
 		t.Fatalf("SummaryText = %q, want the stored block", outcome.SummaryText)

@@ -11,7 +11,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/quota"
 )
 
@@ -45,7 +45,7 @@ func TestCloseRuntimeDrainsQuotaWriter(t *testing.T) {
 	svc := quota.NewService(quota.ServiceOptions{Store: quota.NewStore(path)})
 	svc.Observe(quota.Snapshot{AccountKey: "k", FetchedAt: time.Now()})
 
-	rt := cliRuntime{quotaService: svc, events: output.NoopSink{}}
+	rt := cliRuntime{quotaService: svc, events: evt.NoopSink{}}
 	closed := make(chan struct{})
 	go func() {
 		defer close(closed)

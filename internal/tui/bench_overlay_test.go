@@ -9,7 +9,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/usagestats"
 )
 
@@ -216,7 +216,7 @@ func benchScenarios() []overlayScenario {
 			open: func(_ *testing.B, m *Model) {
 				for i := 0; i < 3; i++ {
 					id := fmt.Sprintf("agent_live_%d", i)
-					updateModelDirect(m, runtimeEventMsg{Event: output.NewDelegationStartedEvent(agentOcc(id), "live task "+id, "", "")})
+					updateModelDirect(m, runtimeEventMsg{Event: evt.NewDelegationStartedEvent(agentOcc(id), "live task "+id, "", "")})
 				}
 				m.syncViewport()
 				m.openDelegateCancelModal()

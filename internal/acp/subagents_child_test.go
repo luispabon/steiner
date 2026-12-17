@@ -4,14 +4,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
-func scopedEvent(agentID string, event output.Event) output.Event {
+func scopedEvent(agentID string, event evt.Event) evt.Event {
 	if agentID == "" {
 		return event
 	}
-	return output.WithAgentScope(event, agentID)
+	return evt.WithAgentScope(event, agentID)
 }
 
 func requireChildSession(t *testing.T, updates []subagentUpdate, childID string) {
@@ -46,27 +46,27 @@ func TestDelegationTrackerRoutesChildEventsToChildSession(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name    string
-		event   output.Event
+		event   evt.Event
 		wantTag string
 	}{
 		{
 			name:    "assistant chunk",
-			event:   output.NewAssistantChunkEventWithSource(1, "child text", output.ChunkSourceAssistant),
+			event:   evt.NewAssistantChunkEventWithSource(1, "child text", evt.ChunkSourceAssistant),
 			wantTag: "agent_message_chunk",
 		},
 		{
 			name:    "thinking chunk",
-			event:   output.NewThinkingChunkEventWithSource(1, "child thought", output.ChunkSourceAssistant),
+			event:   evt.NewThinkingChunkEventWithSource(1, "child thought", evt.ChunkSourceAssistant),
 			wantTag: "agent_thought_chunk",
 		},
 		{
 			name:    "tool call start",
-			event:   output.NewToolCallStartedEvent(1, "read", "child-call", map[string]any{"path": "a.go"}),
+			event:   evt.NewToolCallStartedEvent(1, "read", "child-call", map[string]any{"path": "a.go"}),
 			wantTag: "tool_call",
 		},
 		{
 			name:    "tool call finish",
-			event:   output.NewToolCallFinishedEvent(1, "read", "child-call", "contents", nil),
+			event:   evt.NewToolCallFinishedEvent(1, "read", "child-call", "contents", nil),
 			wantTag: "tool_call_update",
 		},
 	}
@@ -94,7 +94,7 @@ func TestDelegationTrackerDropsChildEventsWithoutCapability(t *testing.T) {
 		testAccepted("call-1", "batch-1", "child-1"),
 		testStarted("call-1", "batch-1", "child-1", "task"),
 	)
-	if updates := tracker.Handle(scopedEvent("child-1", output.NewAssistantChunkEventWithSource(1, "child text", output.ChunkSourceAssistant))); len(updates) != 0 {
+	if updates := tracker.Handle(scopedEvent("child-1", evt.NewAssistantChunkEventWithSource(1, "child text", evt.ChunkSourceAssistant))); len(updates) != 0 {
 		t.Fatalf("child chunk = %+v, want nil without the subagents capability", updates)
 	}
 }
@@ -103,7 +103,7 @@ func TestDelegationTrackerDropsUnknownChildEvents(t *testing.T) {
 	t.Parallel()
 	tracker := testTracker(childCaps())
 	runTracker(t, tracker, testAccepted("call-1", "batch-1", "child-1"))
-	if updates := tracker.Handle(scopedEvent("ghost", output.NewAssistantChunkEventWithSource(1, "text", output.ChunkSourceAssistant))); len(updates) != 0 {
+	if updates := tracker.Handle(scopedEvent("ghost", evt.NewAssistantChunkEventWithSource(1, "text", evt.ChunkSourceAssistant))); len(updates) != 0 {
 		t.Fatalf("unknown child chunk = %+v, want nil", updates)
 	}
 }
@@ -116,17 +116,17 @@ func TestDelegationTrackerScopedApprovalRequiresActionThenIdle(t *testing.T) {
 		testStarted("call-1", "batch-1", "child-1", "task"),
 		testAckFinish("batch-1", "child-1"),
 	)
-	params := output.ApprovalEventParams{Turn: 1, Tool: "mutate", CallID: "child-call", RequestID: "req-1"}
-	updates := tracker.Handle(scopedEvent("child-1", output.NewApprovalRequestedEvent(params)))
+	params := evt.ApprovalEventParams{Turn: 1, Tool: "mutate", CallID: "child-call", RequestID: "req-1"}
+	updates := tracker.Handle(scopedEvent("child-1", evt.NewApprovalRequestedEvent(params)))
 	requireParentState(t, updates, "requires_action")
 	t.Run("decision returns running", func(t *testing.T) {
-		updates := tracker.Handle(scopedEvent("child-1", output.NewApprovalAcceptedEvent(params)))
+		updates := tracker.Handle(scopedEvent("child-1", evt.NewApprovalAcceptedEvent(params)))
 		requireParentState(t, updates, "running")
 	})
 	t.Run("completion returns idle", func(t *testing.T) {
 		// Re-arm a pending approval, then let the child finish instead of
 		// answering it: completion must clear the pending state to idle.
-		requireParentState(t, tracker.Handle(scopedEvent("child-1", output.NewApprovalRequestedEvent(params))), "requires_action")
+		requireParentState(t, tracker.Handle(scopedEvent("child-1", evt.NewApprovalRequestedEvent(params))), "requires_action")
 		finished := runTracker(t, tracker, testComplete("child-1", "complete", 0, ""))
 		if len(finished) == 0 || finished[0].update.SubagentUpdate == nil || finished[0].update.SubagentUpdate.State == nil || finished[0].update.SubagentUpdate.State.Idle == nil {
 			t.Fatalf("completion updates = %+v, want a child idle update", finished)

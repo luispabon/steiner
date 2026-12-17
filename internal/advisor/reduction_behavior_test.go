@@ -10,7 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/luispabon/steiner/internal/agent"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/tool/builtin"
 )
@@ -604,9 +604,9 @@ func TestHandlerEstimatorFallbackStillCallsProvider(t *testing.T) {
 	if !messagesContain(prov.requests[0].Messages) {
 		t.Fatal("fallback estimate did not trigger reduction")
 	}
-	var reduction *output.AdvisorReductionInfo
+	var reduction *evt.AdvisorReductionInfo
 	for _, event := range sink.events {
-		if complete, ok := event.Payload.(output.AdvisorCompleteEvent); ok {
+		if complete, ok := event.Payload.(evt.AdvisorCompleteEvent); ok {
 			reduction = complete.Reduction
 		}
 	}

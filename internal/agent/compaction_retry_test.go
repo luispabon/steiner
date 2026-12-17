@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 )
@@ -303,7 +303,7 @@ func TestCompactionSummaryRetryDoesNotFit(t *testing.T) {
 		t.Fatal("no context size fits the first call")
 	}
 	prov := &fakeProvider{responses: []provider.ChatResponse{retryEmptyReply(), summaryResponse("never sent")}}
-	summary := RunRequest{Provider: prov, ModelBudget: budget(lo), Events: output.NoopSink{}}
+	summary := RunRequest{Provider: prov, ModelBudget: budget(lo), Events: evt.NoopSink{}}
 	_, err := summarizeCompactionCalls(ctx, summary, 1, compactionExecutionPlan{request: req}, false)
 	var summaryErr *compactionSummaryError
 	if !errors.As(err, &summaryErr) || summaryErr.Reason != summaryFailRetryNoFit || summaryErr.Attempts != 1 {
@@ -365,7 +365,7 @@ func TestCompactionSummaryRetryNotes(t *testing.T) {
 			}
 			found := false
 			for _, ev := range rec.snapshot() {
-				payload, ok := output.AsContextCompactionEvent(ev.Payload)
+				payload, ok := evt.AsContextCompactionEvent(ev.Payload)
 				if !ok {
 					continue
 				}

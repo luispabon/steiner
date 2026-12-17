@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/luispabon/steiner/internal/agent"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 func TestSpecializedPreparationRunsAfterAcceptedEvent(t *testing.T) {
@@ -102,9 +102,9 @@ func TestRejectedGroupAdmissionDoesNotPrepareChild(t *testing.T) {
 	}
 }
 
-func acceptedBarrierSink(root string, accepted, release chan struct{}, t *testing.T) output.EventSink {
-	return output.SinkFunc(func(event output.Event) {
-		if event.Type != output.EventTypeDelegationAccepted {
+func acceptedBarrierSink(root string, accepted, release chan struct{}, t *testing.T) evt.EventSink {
+	return evt.SinkFunc(func(event evt.Event) {
+		if event.Type != evt.EventTypeDelegationAccepted {
 			return
 		}
 		if _, err := os.Stat(filepath.Join(root, ".steiner", "traces")); !os.IsNotExist(err) {

@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/tool"
@@ -24,7 +24,7 @@ func TestInvokeToolCarriesCallDiagnostics(t *testing.T) {
 	req := RunRequest{
 		Executor:      executor,
 		ResolvedModel: provider.ResolvedModel{BackendModelID: "test-model"},
-		Events:        output.NoopSink{},
+		Events:        evt.NoopSink{},
 	}
 	p := newTurnProgressor(req, prompt.AssemblyOptions{}, nil)
 	if _, err := p.invokeTool(context.Background(), 3, provider.ToolCall{ID: "1", Name: "read"}); err != nil {

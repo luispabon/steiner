@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/tool"
 )
 
@@ -115,7 +115,7 @@ func TestSupervisorOutstandingCapRejection(t *testing.T) {
 func TestSupervisorQueuedBehindBlockedAcceptanceStartsAfterSlotFree(t *testing.T) {
 	blockA := &atomic.Bool{}
 	blockA.Store(true)
-	events := blockedAcceptedSink{entered: make(chan struct{}), release: make(chan struct{}), queued: make(chan output.Event, 1), enabled: blockA}
+	events := blockedAcceptedSink{entered: make(chan struct{}), release: make(chan struct{}), queued: make(chan evt.Event, 1), enabled: blockA}
 	s := NewSupervisor(SupervisorOptions{MaxParallel: 1})
 	sink := newChannelSink()
 	s.SetCompletionSink(sink)
@@ -135,7 +135,7 @@ func TestSupervisorQueuedBehindBlockedAcceptanceStartsAfterSlotFree(t *testing.T
 		t.Fatalf("B ticket = %+v, want queued B", bTicket)
 	}
 	queuedEvent := recv(t, events.queued, "B queued event")
-	if queuedEvent.Type != output.EventTypeDelegationQueued {
+	if queuedEvent.Type != evt.EventTypeDelegationQueued {
 		t.Fatalf("B event type = %q, want queued", queuedEvent.Type)
 	}
 	if len(s.Pending()) != 2 {
@@ -225,9 +225,9 @@ type gatedAcceptedSink struct {
 
 func (s *gatedAcceptedSink) open() { s.releaseOnce.Do(func() { close(s.release) }) }
 
-func (s *gatedAcceptedSink) Emit(e output.Event) {
+func (s *gatedAcceptedSink) Emit(e evt.Event) {
 	s.queuedEventSink.Emit(e)
-	if e.Type != output.EventTypeDelegationAccepted {
+	if e.Type != evt.EventTypeDelegationAccepted {
 		return
 	}
 	if delegationOccurrenceOf(s.t, e).AgentID != s.gatedID {
@@ -253,8 +253,8 @@ func TestSupervisorQueuedEventOrdering(t *testing.T) {
 		maxParallel int
 		want        []string
 	}{
-		{"free slot emits no queued", 2, []string{output.EventTypeDelegationAccepted, output.EventTypeDelegationStarted}},
-		{"saturated emits queued before started", 1, []string{output.EventTypeDelegationAccepted, output.EventTypeDelegationQueued, output.EventTypeDelegationStarted}},
+		{"free slot emits no queued", 2, []string{evt.EventTypeDelegationAccepted, evt.EventTypeDelegationStarted}},
+		{"saturated emits queued before started", 1, []string{evt.EventTypeDelegationAccepted, evt.EventTypeDelegationQueued, evt.EventTypeDelegationStarted}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -274,7 +274,7 @@ func TestSupervisorQueuedEventOrdering(t *testing.T) {
 			second.job.Events = events
 			secondExecute := second.job.Execute
 			second.job.Execute = func(ctx context.Context) (tool.ExecutionResult, error) {
-				events.Emit(output.NewDelegationStartedEvent(jobOccurrence(second.job), "", "", ""))
+				events.Emit(evt.NewDelegationStartedEvent(jobOccurrence(second.job), "", "", ""))
 				return secondExecute(ctx)
 			}
 

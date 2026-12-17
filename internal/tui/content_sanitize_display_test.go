@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/tui/theme"
 )
 
@@ -106,11 +106,11 @@ func TestDelegationChildArgsAndOperationSanitized(t *testing.T) {
 	const raw = "ls \x1b]0;pwned\x07 -la\r"
 	m := newIdentityTestModel()
 	m.content.styles = testStyles(theme.AccentAmber)
-	m.applyEvent(output.NewToolCallStartedEvent(1, "sub_agent", "replay-call", subAgentArgs("review")))
-	occ := output.DelegationOccurrence{CallID: "replay-call", BatchID: "batch", AgentID: "child-x"}
-	m.applyEvent(output.NewDelegationAcceptedEvent(occ, "review"))
-	m.applyEvent(output.NewDelegationStartedEvent(occ, "find files", "", "explore"))
-	childEvent := output.WithAgentScope(output.NewToolCallStartedEvent(2, "bash", "child-call", map[string]any{"command": raw}), "child-x")
+	m.applyEvent(evt.NewToolCallStartedEvent(1, "sub_agent", "replay-call", subAgentArgs("review")))
+	occ := evt.DelegationOccurrence{CallID: "replay-call", BatchID: "batch", AgentID: "child-x"}
+	m.applyEvent(evt.NewDelegationAcceptedEvent(occ, "review"))
+	m.applyEvent(evt.NewDelegationStartedEvent(occ, "find files", "", "explore"))
+	childEvent := evt.WithAgentScope(evt.NewToolCallStartedEvent(2, "bash", "child-call", map[string]any{"command": raw}), "child-x")
 	m.applyEvent(childEvent)
 
 	loc, ok := m.content.activeDelegations["child-x"]
@@ -129,7 +129,7 @@ func TestDelegationChildArgsAndOperationSanitized(t *testing.T) {
 	if strings.Contains(stripANSI(rendered), "pwned") {
 		t.Error("delegation card leaked OSC payload")
 	}
-	if got := childEvent.Payload.(output.ToolCallStartedEvent).Arguments["command"]; got != raw {
+	if got := childEvent.Payload.(evt.ToolCallStartedEvent).Arguments["command"]; got != raw {
 		t.Errorf("scoped event command = %q, want unchanged %q", got, raw)
 	}
 }

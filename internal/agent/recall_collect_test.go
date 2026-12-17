@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 // fakeRecallArchive records every Write call. failAt maps a 1-based write
@@ -225,11 +225,11 @@ func TestArchiveRecallEntriesNilArchiveDoesNothing(t *testing.T) {
 func TestRecallArchiveWarningIsCompactWarning(t *testing.T) {
 	t.Parallel()
 	event := recallArchiveWarning(errors.New("boom"))
-	payload, ok := event.Payload.(output.ConversationWarningEvent)
+	payload, ok := event.Payload.(evt.ConversationWarningEvent)
 	if !ok {
 		t.Fatalf("payload = %T, want output.ConversationWarningEvent", event.Payload)
 	}
-	if event.Type != output.EventTypeConversationWarning || payload.Kind != output.ConversationWarningKindCompact {
+	if event.Type != evt.EventTypeConversationWarning || payload.Kind != evt.ConversationWarningKindCompact {
 		t.Errorf("event type = %q kind = %q, want a compact conversation warning", event.Type, payload.Kind)
 	}
 	if payload.Message != "archive recall body: boom" {

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/tool"
 )
 
@@ -24,7 +24,7 @@ func TestEventingApproverForwardsPreviewToInnerApprover(t *testing.T) {
 	}
 
 	var gotPreview tool.ApprovalPreview
-	approver := NewEventingApprover(output.NoopSink{}, tool.ApprovalResponderFunc(func(_ context.Context, req tool.ApprovalRequest) error {
+	approver := NewEventingApprover(evt.NoopSink{}, tool.ApprovalResponderFunc(func(_ context.Context, req tool.ApprovalRequest) error {
 		gotPreview = req.Path.Preview
 		req.Response <- tool.ApprovalResponse{Allow: true, Message: "ok"}
 		return nil
@@ -79,8 +79,8 @@ func TestEventingApproverMCPRequestUsesArgumentsPreview(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var events []output.Event
-			approver := NewEventingApprover(output.SinkFunc(func(event output.Event) { events = append(events, event) }), tool.ApprovalResponderFunc(func(_ context.Context, req tool.ApprovalRequest) error {
+			var events []evt.Event
+			approver := NewEventingApprover(evt.SinkFunc(func(event evt.Event) { events = append(events, event) }), tool.ApprovalResponderFunc(func(_ context.Context, req tool.ApprovalRequest) error {
 				req.Response <- tool.ApprovalResponse{Allow: true, Message: "ok"}
 				return nil
 			}))
@@ -105,10 +105,10 @@ func TestEventingApproverMCPRequestUsesArgumentsPreview(t *testing.T) {
 			if !resp.Allow {
 				t.Fatal("approval response = false, want true")
 			}
-			if got, want := eventTypes(events), []string{output.EventTypeApprovalRequested, output.EventTypeApprovalAccepted}; !equalStrings(got, want) {
+			if got, want := eventTypes(events), []string{evt.EventTypeApprovalRequested, evt.EventTypeApprovalAccepted}; !equalStrings(got, want) {
 				t.Fatalf("event types = %v, want %v", got, want)
 			}
-			requested, ok := events[0].Payload.(output.ApprovalEvent)
+			requested, ok := events[0].Payload.(evt.ApprovalEvent)
 			if !ok {
 				t.Fatalf("requested payload type = %T, want ApprovalEvent", events[0].Payload)
 			}
@@ -129,8 +129,8 @@ func TestEventingApproverMCPRequestUsesArgumentsPreview(t *testing.T) {
 }
 
 func TestEventingApproverEmitsLifecycleEvents(t *testing.T) {
-	var events []output.Event
-	approver := NewEventingApprover(output.SinkFunc(func(event output.Event) { events = append(events, event) }), tool.ApprovalResponderFunc(func(_ context.Context, req tool.ApprovalRequest) error {
+	var events []evt.Event
+	approver := NewEventingApprover(evt.SinkFunc(func(event evt.Event) { events = append(events, event) }), tool.ApprovalResponderFunc(func(_ context.Context, req tool.ApprovalRequest) error {
 		req.Response <- tool.ApprovalResponse{Allow: true, Message: "ok"}
 		return nil
 	}))
@@ -149,14 +149,14 @@ func TestEventingApproverEmitsLifecycleEvents(t *testing.T) {
 	if !resp.Allow {
 		t.Fatal("approval response = false, want true")
 	}
-	if got, want := eventTypes(events), []string{output.EventTypeApprovalRequested, output.EventTypeApprovalAccepted}; !equalStrings(got, want) {
+	if got, want := eventTypes(events), []string{evt.EventTypeApprovalRequested, evt.EventTypeApprovalAccepted}; !equalStrings(got, want) {
 		t.Fatalf("event types = %v, want %v", got, want)
 	}
 }
 
 func TestEventingApproverNilInnerDeniesWithoutPanic(t *testing.T) {
-	var events []output.Event
-	approver := NewEventingApprover(output.SinkFunc(func(event output.Event) { events = append(events, event) }), nil)
+	var events []evt.Event
+	approver := NewEventingApprover(evt.SinkFunc(func(event evt.Event) { events = append(events, event) }), nil)
 
 	response := make(chan tool.ApprovalResponse, 1)
 	err := approver.RequestApproval(context.Background(), tool.ApprovalRequest{
@@ -172,15 +172,15 @@ func TestEventingApproverNilInnerDeniesWithoutPanic(t *testing.T) {
 	if resp.Allow {
 		t.Fatal("approval response = true, want false")
 	}
-	if got, want := eventTypes(events), []string{output.EventTypeApprovalRequested, output.EventTypeApprovalDenied}; !equalStrings(got, want) {
+	if got, want := eventTypes(events), []string{evt.EventTypeApprovalRequested, evt.EventTypeApprovalDenied}; !equalStrings(got, want) {
 		t.Fatalf("event types = %v, want %v", got, want)
 	}
 }
 
 func TestEventingApproverInnerErrorPropagatesAndEmitsDenial(t *testing.T) {
-	var events []output.Event
+	var events []evt.Event
 	innerErr := fmt.Errorf("inner boom")
-	approver := NewEventingApprover(output.SinkFunc(func(event output.Event) { events = append(events, event) }), tool.ApprovalResponderFunc(func(_ context.Context, _ tool.ApprovalRequest) error {
+	approver := NewEventingApprover(evt.SinkFunc(func(event evt.Event) { events = append(events, event) }), tool.ApprovalResponderFunc(func(_ context.Context, _ tool.ApprovalRequest) error {
 		return innerErr
 	}))
 
@@ -198,14 +198,14 @@ func TestEventingApproverInnerErrorPropagatesAndEmitsDenial(t *testing.T) {
 	if resp.Allow {
 		t.Fatal("approval response = true, want false")
 	}
-	if got, want := eventTypes(events), []string{output.EventTypeApprovalRequested, output.EventTypeApprovalDenied}; !equalStrings(got, want) {
+	if got, want := eventTypes(events), []string{evt.EventTypeApprovalRequested, evt.EventTypeApprovalDenied}; !equalStrings(got, want) {
 		t.Fatalf("event types = %v, want %v", got, want)
 	}
 }
 
 func TestEventingApproverAllowFalseEmitsDenialNotAcceptance(t *testing.T) {
-	var events []output.Event
-	approver := NewEventingApprover(output.SinkFunc(func(event output.Event) { events = append(events, event) }), tool.ApprovalResponderFunc(func(_ context.Context, req tool.ApprovalRequest) error {
+	var events []evt.Event
+	approver := NewEventingApprover(evt.SinkFunc(func(event evt.Event) { events = append(events, event) }), tool.ApprovalResponderFunc(func(_ context.Context, req tool.ApprovalRequest) error {
 		req.Response <- tool.ApprovalResponse{Allow: false, Message: "denied by user"}
 		return nil
 	}))
@@ -224,19 +224,19 @@ func TestEventingApproverAllowFalseEmitsDenialNotAcceptance(t *testing.T) {
 	if resp.Allow {
 		t.Fatal("approval response = true, want false")
 	}
-	if got, want := eventTypes(events), []string{output.EventTypeApprovalRequested, output.EventTypeApprovalDenied}; !equalStrings(got, want) {
+	if got, want := eventTypes(events), []string{evt.EventTypeApprovalRequested, evt.EventTypeApprovalDenied}; !equalStrings(got, want) {
 		t.Fatalf("event types = %v, want %v", got, want)
 	}
 	for _, event := range events {
-		if event.Type == output.EventTypeApprovalAccepted {
+		if event.Type == evt.EventTypeApprovalAccepted {
 			t.Fatalf("denial emitted an approval-shaped event: %+v", event)
 		}
 	}
 }
 
 func TestEventingApproverContextCancelledDeniesWithoutHanging(t *testing.T) {
-	var events []output.Event
-	approver := NewEventingApprover(output.SinkFunc(func(event output.Event) { events = append(events, event) }), tool.ApprovalResponderFunc(func(_ context.Context, _ tool.ApprovalRequest) error {
+	var events []evt.Event
+	approver := NewEventingApprover(evt.SinkFunc(func(event evt.Event) { events = append(events, event) }), tool.ApprovalResponderFunc(func(_ context.Context, _ tool.ApprovalRequest) error {
 		return nil
 	}))
 
@@ -260,7 +260,7 @@ func TestEventingApproverContextCancelledDeniesWithoutHanging(t *testing.T) {
 	if resp.Message != ctx.Err().Error() {
 		t.Fatalf("response message = %q, want %q", resp.Message, ctx.Err().Error())
 	}
-	if got, want := eventTypes(events), []string{output.EventTypeApprovalRequested, output.EventTypeApprovalDenied}; !equalStrings(got, want) {
+	if got, want := eventTypes(events), []string{evt.EventTypeApprovalRequested, evt.EventTypeApprovalDenied}; !equalStrings(got, want) {
 		t.Fatalf("event types = %v, want %v", got, want)
 	}
 }
@@ -269,14 +269,14 @@ func TestEventingApproverContextCancelledDeniesWithoutHanging(t *testing.T) {
 // that answers only after the request was cancelled adds no second decision
 // event: the cancellation denial is the single recorded outcome.
 func TestEventingApproverLateReplyAfterCancellationDeniesOnce(t *testing.T) {
-	var events []output.Event
+	var events []evt.Event
 	var bridge chan tool.ApprovalResponse
 	response := make(chan tool.ApprovalResponse, 1)
-	approver := NewEventingApprover(output.SinkFunc(func(event output.Event) {
+	approver := NewEventingApprover(evt.SinkFunc(func(event evt.Event) {
 		// The decision event is emitted before the decision response is sent, so
 		// receiving the response below proves both lifecycle events are already
 		// recorded before the late reply is delivered.
-		if event.Type == output.EventTypeApprovalDenied && len(response) != 0 {
+		if event.Type == evt.EventTypeApprovalDenied && len(response) != 0 {
 			t.Error("approval denied event emitted after the response was delivered")
 		}
 		events = append(events, event)
@@ -313,7 +313,7 @@ func TestEventingApproverLateReplyAfterCancellationDeniesOnce(t *testing.T) {
 	// asynchronously by a future implementation. The check above covers the
 	// ordering that is observable: denial is emitted before the response send.
 	bridge <- tool.ApprovalResponse{Allow: true, Message: "late approval"}
-	if got, want := eventTypes(events), []string{output.EventTypeApprovalRequested, output.EventTypeApprovalDenied}; !equalStrings(got, want) {
+	if got, want := eventTypes(events), []string{evt.EventTypeApprovalRequested, evt.EventTypeApprovalDenied}; !equalStrings(got, want) {
 		t.Fatalf("event types = %v, want %v", got, want)
 	}
 }
@@ -326,13 +326,13 @@ func TestEventingApproverPropagatesNoPersist(t *testing.T) {
 		allow bool
 		want  []string
 	}{
-		{name: "accepted", allow: true, want: []string{output.EventTypeApprovalRequested, output.EventTypeApprovalAccepted}},
-		{name: "denied", allow: false, want: []string{output.EventTypeApprovalRequested, output.EventTypeApprovalDenied}},
+		{name: "accepted", allow: true, want: []string{evt.EventTypeApprovalRequested, evt.EventTypeApprovalAccepted}},
+		{name: "denied", allow: false, want: []string{evt.EventTypeApprovalRequested, evt.EventTypeApprovalDenied}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var events []output.Event
-			approver := NewEventingApprover(output.SinkFunc(func(event output.Event) { events = append(events, event) }), tool.ApprovalResponderFunc(func(_ context.Context, req tool.ApprovalRequest) error {
+			var events []evt.Event
+			approver := NewEventingApprover(evt.SinkFunc(func(event evt.Event) { events = append(events, event) }), tool.ApprovalResponderFunc(func(_ context.Context, req tool.ApprovalRequest) error {
 				req.Response <- tool.ApprovalResponse{Allow: tt.allow, Message: "user decision"}
 				return nil
 			}))
@@ -354,7 +354,7 @@ func TestEventingApproverPropagatesNoPersist(t *testing.T) {
 				t.Fatalf("event types = %v, want %v", got, tt.want)
 			}
 			for _, event := range events {
-				payload, ok := event.Payload.(output.ApprovalEvent)
+				payload, ok := event.Payload.(evt.ApprovalEvent)
 				if !ok {
 					t.Fatalf("payload = %T, want output.ApprovalEvent", event.Payload)
 				}
@@ -379,8 +379,8 @@ func TestEventingApproverForwardsOutsidePaths(t *testing.T) {
 	deniedPaths := []string{"/outside/a.txt", "/outside/b.txt"}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var events []output.Event
-			approver := NewEventingApprover(output.SinkFunc(func(event output.Event) { events = append(events, event) }), tool.ApprovalResponderFunc(func(_ context.Context, req tool.ApprovalRequest) error {
+			var events []evt.Event
+			approver := NewEventingApprover(evt.SinkFunc(func(event evt.Event) { events = append(events, event) }), tool.ApprovalResponderFunc(func(_ context.Context, req tool.ApprovalRequest) error {
 				req.Response <- tt.response
 				return nil
 			}))
@@ -405,7 +405,7 @@ func TestEventingApproverForwardsOutsidePaths(t *testing.T) {
 				t.Fatalf("events = %d, want 2", len(events))
 			}
 			for _, event := range events {
-				payload, ok := event.Payload.(output.ApprovalEvent)
+				payload, ok := event.Payload.(evt.ApprovalEvent)
 				if !ok {
 					t.Fatalf("payload type = %T, want ApprovalEvent", event.Payload)
 				}

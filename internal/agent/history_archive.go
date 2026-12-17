@@ -4,7 +4,7 @@ import (
 	"context"
 	"strings"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 // HistoryNoteMarker prefixes the compaction summary line that points at the
@@ -89,6 +89,6 @@ func commitHistoryArchive(ctx context.Context, req RunRequest, pending [][]Messa
 
 // historyArchiveWarning reports a failed archive operation as a compaction
 // warning.
-func historyArchiveWarning(err error) output.Event {
-	return output.NewConversationWarningEvent(output.ConversationWarningKindCompact, "archive compacted history: "+err.Error())
+func historyArchiveWarning(err error) evt.Event {
+	return evt.NewConversationWarningEvent(evt.ConversationWarningKindCompact, "archive compacted history: "+err.Error())
 }

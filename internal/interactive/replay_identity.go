@@ -4,7 +4,7 @@ import (
 	"fmt"
 
 	"github.com/luispabon/steiner/internal/agent"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/tool"
 )
 
@@ -20,8 +20,8 @@ func legacyReplayBatchID(messageIndex int) string {
 // delegation event for one call. Each field comes from the accepted admission
 // first, then the outstanding-sub-agent ledger entry, then legacy synthesis
 // (the batch from messageIndex, the agent from fallbackAgentID).
-func replayOccurrenceFor(callID string, messageIndex int, admission *tool.DelegationAdmission, entry agent.SubAgentLedgerEntry, fallbackAgentID string) output.DelegationOccurrence {
-	occ := output.DelegationOccurrence{CallID: callID}
+func replayOccurrenceFor(callID string, messageIndex int, admission *tool.DelegationAdmission, entry agent.SubAgentLedgerEntry, fallbackAgentID string) evt.DelegationOccurrence {
+	occ := evt.DelegationOccurrence{CallID: callID}
 	if admission != nil && admission.Status == tool.DelegationAdmissionAccepted {
 		occ.BatchID, occ.AgentID = admission.BatchID, admission.AgentID
 	}

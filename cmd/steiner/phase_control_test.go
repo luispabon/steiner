@@ -12,9 +12,9 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/delegation"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/interactive"
 	"github.com/luispabon/steiner/internal/oneshot"
-	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/tui"
 )
 
@@ -115,7 +115,7 @@ func TestQuitJoinsTUIOneshotAndShutsPhaseDownBeforePrune(t *testing.T) {
 	cmd.SetOut(io.Discard)
 	cmd.SetErr(io.Discard)
 	rt := &cliRuntime{
-		events:          output.NoopSink{},
+		events:          evt.NoopSink{},
 		worktreeCleanup: plan,
 		closeFn:         func() error { order.add("close-runtime"); return nil },
 	}

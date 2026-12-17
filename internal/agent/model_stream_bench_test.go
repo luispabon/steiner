@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/provider"
 )
 
@@ -55,7 +55,7 @@ func BenchmarkConsumeModelStreamSmallChunks(b *testing.B) {
 		close(stream)
 		b.StartTimer()
 
-		response, err := consumeModelStream(ctx, output.NoopSink{}, 1, stream, output.ChunkSourceAssistant, nil)
+		response, err := consumeModelStream(ctx, evt.NoopSink{}, 1, stream, evt.ChunkSourceAssistant, nil)
 		if err != nil {
 			b.Fatal(err)
 		}

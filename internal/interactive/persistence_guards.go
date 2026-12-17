@@ -5,12 +5,12 @@ import (
 	"fmt"
 
 	"github.com/luispabon/steiner/internal/agent"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 // refuseRunInProgress surfaces errRunInProgress as an overlay notice and error.
 func (s *Session) refuseRunInProgress(action string) error {
-	s.events.Emit(output.NewOverlayReportEvent("Context Report", fmt.Sprintf("%s: %s", action, errRunInProgress)))
+	s.events.Emit(evt.NewOverlayReportEvent("Context Report", fmt.Sprintf("%s: %s", action, errRunInProgress)))
 	return fmt.Errorf("%s: %w", action, errRunInProgress)
 }
 
@@ -24,7 +24,7 @@ func (s *Session) reportReplacementGuardError(action string, err error) error {
 	if errors.Is(err, errRunInProgress) {
 		return s.refuseRunInProgress(action)
 	}
-	s.events.Emit(output.NewOverlayReportEvent("Context Report", err.Error()))
+	s.events.Emit(evt.NewOverlayReportEvent("Context Report", err.Error()))
 	return err
 }
 
@@ -64,7 +64,7 @@ func pendingRefusal(bg agent.BackgroundAgents, action string) error {
 func (s *Session) refuseWhilePending(action string) error {
 	err := pendingRefusal(s.pendingBackground(), action)
 	if err != nil {
-		s.events.Emit(output.NewOverlayReportEvent("Context Report", err.Error()))
+		s.events.Emit(evt.NewOverlayReportEvent("Context Report", err.Error()))
 	}
 	return err
 }
@@ -73,6 +73,6 @@ func (s *Session) reportLoadGuardError(err error) error {
 	if errors.Is(err, errRunInProgress) {
 		return s.refuseRunInProgress("load session")
 	}
-	s.events.Emit(output.NewOverlayReportEvent("Context Report", err.Error()))
+	s.events.Emit(evt.NewOverlayReportEvent("Context Report", err.Error()))
 	return err
 }

@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/tool"
 )
 
@@ -35,7 +35,7 @@ type Env struct {
 	httpClient func() *http.Client
 	// EventSink is the sink used to emit side-channel events (e.g. workflow_handoff).
 	// When nil or a NoopSink, tools that require event emission will fail cleanly.
-	EventSink output.EventSink
+	EventSink evt.EventSink
 	// Interactive reports whether the session is running in interactive (TUI) mode.
 	// Tools that require a live TUI must check this and return a bounded failure when false.
 	Interactive bool

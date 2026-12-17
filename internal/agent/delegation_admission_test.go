@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/tool"
@@ -50,13 +50,13 @@ func TestBuildToolMessageDelegationAdmission(t *testing.T) {
 		{name: "non-delegation error", tool: "read", err: &tool.ToolExecutionError{Kind: "policy_denied"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			var events []output.Event
-			p := newTurnProgressor(RunRequest{ParallelClassOf: delegateClassifier, Events: output.SinkFunc(func(e output.Event) { events = append(events, e) })}, prompt.AssemblyOptions{}, nil)
+			var events []evt.Event
+			p := newTurnProgressor(RunRequest{ParallelClassOf: delegateClassifier, Events: evt.SinkFunc(func(e evt.Event) { events = append(events, e) })}, prompt.AssemblyOptions{}, nil)
 			message := p.buildToolMessage(1, provider.ToolCall{ID: "call", Name: test.tool}, test.result, test.err, nil)
 			assertAdmission(t, "message", message.DelegationAdmission, test.want)
 			for _, event := range events {
-				if event.Type == output.EventTypeToolCallFinished {
-					assertAdmission(t, "event", event.Payload.(output.ToolCallFinishedEvent).DelegationAdmission, test.want)
+				if event.Type == evt.EventTypeToolCallFinished {
+					assertAdmission(t, "event", event.Payload.(evt.ToolCallFinishedEvent).DelegationAdmission, test.want)
 				}
 			}
 		})
@@ -72,8 +72,8 @@ func TestSynthesisedRejectedAdmissionCarriesBatchID(t *testing.T) {
 
 func TestModelGuidanceKeepsToolMessageContent(t *testing.T) {
 	cause := errors.New(`follow_up: agent "child-6"'s code worktree is no longer usable; delegate a fresh code agent instead of resuming this one`)
-	var events []output.Event
-	p := newTurnProgressor(RunRequest{ParallelClassOf: delegateClassifier, Events: output.SinkFunc(func(e output.Event) { events = append(events, e) })}, prompt.AssemblyOptions{}, nil)
+	var events []evt.Event
+	p := newTurnProgressor(RunRequest{ParallelClassOf: delegateClassifier, Events: evt.SinkFunc(func(e evt.Event) { events = append(events, e) })}, prompt.AssemblyOptions{}, nil)
 	plain := p.buildToolMessage(1, provider.ToolCall{ID: "plain", Name: "delegate"}, nil, cause, nil)
 	marked := p.buildToolMessage(1, provider.ToolCall{ID: "marked", Name: "delegate"}, nil, tool.WithModelGuidance(cause), nil)
 	if marked.Content != plain.Content {
@@ -82,7 +82,7 @@ func TestModelGuidanceKeepsToolMessageContent(t *testing.T) {
 	if len(events) != 2 {
 		t.Fatalf("events = %d, want two tool_call_finished events", len(events))
 	}
-	if got := events[1].Payload.(output.ToolCallFinishedEvent).Error; got != cause.Error() {
+	if got := events[1].Payload.(evt.ToolCallFinishedEvent).Error; got != cause.Error() {
 		t.Fatalf("event error = %q, want machine-readable error kept %q", got, cause.Error())
 	}
 }

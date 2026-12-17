@@ -12,7 +12,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 func TestWheelRoutingPin(t *testing.T) {
@@ -150,7 +150,7 @@ func TestChunksDoNotTouchViewportPin(t *testing.T) {
 	t.Parallel()
 	m := auditModelSized(t, 1, 0, false)
 	d := newAuditDriver(m)
-	d.send(runtimeEventMsg{Event: output.NewRunStartedEvent("interactive", "bench-model", "", 4, 256)})
+	d.send(runtimeEventMsg{Event: evt.NewRunStartedEvent("interactive", "bench-model", "", 4, 256)})
 	d.send(tickMsg{})
 	if m.vpViewCache == "" {
 		t.Fatal("viewport view cache not populated before the chunk")

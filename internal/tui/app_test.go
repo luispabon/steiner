@@ -11,8 +11,8 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/interactive"
-	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/session"
 )
@@ -112,7 +112,7 @@ func TestResumeSeedsInitialModeBeforeToggle(t *testing.T) {
 	t.Parallel()
 	store := tuiTestSessionStore{}
 	sess, err := interactive.NewSession(interactive.Dependencies{
-		BaseEvents:   output.NoopSink{},
+		BaseEvents:   evt.NoopSink{},
 		SessionStore: store,
 		Config: config.Config{
 			Modes: config.ModesConfig{Default: config.ExecutionModeBuild},
@@ -150,7 +150,7 @@ func TestPickerResumeRestoresResetBeforeSessionLoaded(t *testing.T) {
 	historicalSkill, _ := prompt.RenderSkillActivation("optimize", "tiny skill body")
 	store := tuiTestSessionStore{skills: []string{"review"}, historicalSkill: historicalSkill}
 	sess, err := interactive.NewSession(interactive.Dependencies{
-		BaseEvents: output.NoopSink{}, SessionStore: store, SkillNames: []string{"review", "optimize"},
+		BaseEvents: evt.NoopSink{}, SessionStore: store, SkillNames: []string{"review", "optimize"},
 		Config: config.Config{Modes: config.ModesConfig{Default: config.ExecutionModeBuild}},
 	})
 	if err != nil {
@@ -180,7 +180,7 @@ func TestPickerResumeRestoresResetBeforeSessionLoaded(t *testing.T) {
 		case msg := <-app.bridge.Messages():
 			if event, ok := msg.(runtimeEventMsg); ok {
 				m.applyEvent(event.Event)
-				if event.Event.Type == output.EventTypeContextDiagnostics && output.ContextDiagnosticKind(event.Event.Payload) == "session_loaded" {
+				if event.Event.Type == evt.EventTypeContextDiagnostics && evt.ContextDiagnosticKind(event.Event.Payload) == "session_loaded" {
 					loaded = true
 				}
 			}
@@ -218,7 +218,7 @@ func TestResumeResetSurvivesQueuedReplay(t *testing.T) {
 	t.Parallel()
 	store := tuiTestSessionStore{skills: []string{"review"}}
 	sess, err := interactive.NewSession(interactive.Dependencies{
-		BaseEvents: output.NoopSink{}, SessionStore: store, SkillNames: []string{"review", "optimize"},
+		BaseEvents: evt.NoopSink{}, SessionStore: store, SkillNames: []string{"review", "optimize"},
 		Config: config.Config{Modes: config.ModesConfig{Default: config.ExecutionModeBuild}},
 	})
 	if err != nil {
@@ -244,7 +244,7 @@ func TestResumeResetSurvivesQueuedReplay(t *testing.T) {
 		case msg := <-app.bridge.Messages():
 			if event, ok := msg.(runtimeEventMsg); ok {
 				m.applyEvent(event.Event)
-				if event.Event.Type == output.EventTypeContextDiagnostics && output.ContextDiagnosticKind(event.Event.Payload) == "session_loaded" {
+				if event.Event.Type == evt.EventTypeContextDiagnostics && evt.ContextDiagnosticKind(event.Event.Payload) == "session_loaded" {
 					loaded = true
 				}
 			}

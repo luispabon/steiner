@@ -9,7 +9,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 var benchBlocksSink []string
@@ -367,28 +367,28 @@ func updateModelDirect(m *Model, msg tea.Msg) *Model {
 // markdown segments, tool calls, a delegation, and completion.
 func populateBenchModel(m *Model) {
 	// Run started
-	m = updateModelDirect(m, runtimeEventMsg{Event: output.NewRunStartedEvent("interactive", "bench-model", "", 4, 256)})
+	m = updateModelDirect(m, runtimeEventMsg{Event: evt.NewRunStartedEvent("interactive", "bench-model", "", 4, 256)})
 
 	// Assistant markdown response
-	m = updateModelDirect(m, runtimeEventMsg{Event: output.NewAssistantChunkEventWithSource(1, "Looking at the code, I can see several optimization opportunities:\n\n", output.ChunkSourceAssistant)})
-	m = updateModelDirect(m, runtimeEventMsg{Event: output.NewAssistantChunkEventWithSource(1, "1. **Redundant allocations**: The `renderContent` loop allocates new strings on each iteration.\n", output.ChunkSourceAssistant)})
-	m = updateModelDirect(m, runtimeEventMsg{Event: output.NewAssistantChunkEventWithSource(1, "2. **Repeated regex compilation**: The pattern compilation happens per-frame.\n", output.ChunkSourceAssistant)})
-	m = updateModelDirect(m, runtimeEventMsg{Event: output.NewAssistantChunkEventWithSource(1, "3. **Cache invalidation**: Full re-renders even when nothing changed.\n\n", output.ChunkSourceAssistant)})
+	m = updateModelDirect(m, runtimeEventMsg{Event: evt.NewAssistantChunkEventWithSource(1, "Looking at the code, I can see several optimization opportunities:\n\n", evt.ChunkSourceAssistant)})
+	m = updateModelDirect(m, runtimeEventMsg{Event: evt.NewAssistantChunkEventWithSource(1, "1. **Redundant allocations**: The `renderContent` loop allocates new strings on each iteration.\n", evt.ChunkSourceAssistant)})
+	m = updateModelDirect(m, runtimeEventMsg{Event: evt.NewAssistantChunkEventWithSource(1, "2. **Repeated regex compilation**: The pattern compilation happens per-frame.\n", evt.ChunkSourceAssistant)})
+	m = updateModelDirect(m, runtimeEventMsg{Event: evt.NewAssistantChunkEventWithSource(1, "3. **Cache invalidation**: Full re-renders even when nothing changed.\n\n", evt.ChunkSourceAssistant)})
 
 	// Tool call
-	m = updateModelDirect(m, runtimeEventMsg{Event: output.NewToolCallStartedEvent(1, "read", "call_1", map[string]any{"file_path": "/src/main.go"})})
-	m = updateModelDirect(m, runtimeEventMsg{Event: output.NewToolCallFinishedEvent(1, "read", "call_1", `package main\n\nfunc main() {\n    // optimized code\n}`, nil)})
+	m = updateModelDirect(m, runtimeEventMsg{Event: evt.NewToolCallStartedEvent(1, "read", "call_1", map[string]any{"file_path": "/src/main.go"})})
+	m = updateModelDirect(m, runtimeEventMsg{Event: evt.NewToolCallFinishedEvent(1, "read", "call_1", `package main\n\nfunc main() {\n    // optimized code\n}`, nil)})
 
 	// Another markdown chunk
-	m = updateModelDirect(m, runtimeEventMsg{Event: output.NewAssistantChunkEventWithSource(1, "Here's the optimized implementation:\n\n", output.ChunkSourceAssistant)})
+	m = updateModelDirect(m, runtimeEventMsg{Event: evt.NewAssistantChunkEventWithSource(1, "Here's the optimized implementation:\n\n", evt.ChunkSourceAssistant)})
 
 	// Tool call
-	m = updateModelDirect(m, runtimeEventMsg{Event: output.NewToolCallStartedEvent(1, "write", "call_2", map[string]any{"file_path": "/src/main.go", "content": "optimized code"})})
-	m = updateModelDirect(m, runtimeEventMsg{Event: output.NewToolCallFinishedEvent(1, "write", "call_2", "written successfully", nil)})
+	m = updateModelDirect(m, runtimeEventMsg{Event: evt.NewToolCallStartedEvent(1, "write", "call_2", map[string]any{"file_path": "/src/main.go", "content": "optimized code"})})
+	m = updateModelDirect(m, runtimeEventMsg{Event: evt.NewToolCallFinishedEvent(1, "write", "call_2", "written successfully", nil)})
 
 	// Delegation event (complete it so buffer is settled for benchmarking)
-	m = updateModelDirect(m, runtimeEventMsg{Event: output.NewDelegationStartedEvent(agentOcc("agent_1"), "design the optimization", "", "")})
-	m = updateModelDirect(m, runtimeEventMsg{Event: output.NewDelegationCompleteEvent(output.DelegationCompleteParams{
+	m = updateModelDirect(m, runtimeEventMsg{Event: evt.NewDelegationStartedEvent(agentOcc("agent_1"), "design the optimization", "", "")})
+	m = updateModelDirect(m, runtimeEventMsg{Event: evt.NewDelegationCompleteEvent(evt.DelegationCompleteParams{
 		DelegationOccurrence: agentOcc("agent_1"),
 		Status:               "complete",
 		TurnCount:            2,
@@ -398,17 +398,17 @@ func populateBenchModel(m *Model) {
 	})})
 
 	// Thinking block
-	m = updateModelDirect(m, runtimeEventMsg{Event: output.NewThinkingChunkEventWithSource(1, "The user asked for optimization suggestions. I identified three key areas and proposed solutions.", output.ChunkSourceAssistant)})
+	m = updateModelDirect(m, runtimeEventMsg{Event: evt.NewThinkingChunkEventWithSource(1, "The user asked for optimization suggestions. I identified three key areas and proposed solutions.", evt.ChunkSourceAssistant)})
 
 	// Context token budget
-	updateModelDirect(m, runtimeEventMsg{Event: output.NewContextTokenBudgetEvent("conversation", 1, 500, 500, 4096, 2, 70, 32, 600, "ok", false)})
+	updateModelDirect(m, runtimeEventMsg{Event: evt.NewContextTokenBudgetEvent("conversation", 1, 500, 500, 4096, 2, 70, 32, 600, "ok", false)})
 }
 
 // populateBenchModelHeavy populates a Model with ~100 fixture events of mixed types:
 // 30 assistant markdown chunks, 20 tool calls, 10 user messages, 5 thinking blocks,
 // 5 delegations, and 5 tool call groups (2-3 calls each).
 func populateBenchModelHeavy(m *Model) {
-	m = updateModelDirect(m, runtimeEventMsg{Event: output.NewRunStartedEvent("interactive", "bench-model", "", 4, 256)})
+	m = updateModelDirect(m, runtimeEventMsg{Event: evt.NewRunStartedEvent("interactive", "bench-model", "", 4, 256)})
 
 	// 30 assistant markdown chunks with varying lengths
 	chunkSizes := []int{100, 200, 150, 300, 250, 180, 220, 280, 320, 160,
@@ -416,9 +416,9 @@ func populateBenchModelHeavy(m *Model) {
 		120, 195, 265, 285, 155, 275, 235, 305, 125, 245}
 	for i, size := range chunkSizes {
 		content := strings.Repeat("x", size) + " "
-		m = updateModelDirect(m, runtimeEventMsg{Event: output.NewAssistantChunkEventWithSource(1, content, output.ChunkSourceAssistant)})
+		m = updateModelDirect(m, runtimeEventMsg{Event: evt.NewAssistantChunkEventWithSource(1, content, evt.ChunkSourceAssistant)})
 		if i%5 == 0 {
-			m = updateModelDirect(m, runtimeEventMsg{Event: output.NewAssistantChunkEventWithSource(1, "\n\n", output.ChunkSourceAssistant)})
+			m = updateModelDirect(m, runtimeEventMsg{Event: evt.NewAssistantChunkEventWithSource(1, "\n\n", evt.ChunkSourceAssistant)})
 		}
 	}
 
@@ -431,28 +431,28 @@ func populateBenchModelHeavy(m *Model) {
 		callID := fmt.Sprintf("call_heavy_%d", i)
 		outputSize := 500 + (i%4)*500
 		toolOutput := strings.Repeat("y", outputSize)
-		m = updateModelDirect(m, runtimeEventMsg{Event: output.NewToolCallStartedEvent(1, toolName, callID, map[string]any{"arg": "value"})})
-		m = updateModelDirect(m, runtimeEventMsg{Event: output.NewToolCallFinishedEvent(1, toolName, callID, toolOutput, nil)})
+		m = updateModelDirect(m, runtimeEventMsg{Event: evt.NewToolCallStartedEvent(1, toolName, callID, map[string]any{"arg": "value"})})
+		m = updateModelDirect(m, runtimeEventMsg{Event: evt.NewToolCallFinishedEvent(1, toolName, callID, toolOutput, nil)})
 	}
 
 	// 10 user messages
 	for i := 0; i < 10; i++ {
 		msg := "User message " + strings.Repeat("z", 100+i*10)
-		m = updateModelDirect(m, runtimeEventMsg{Event: output.NewUserInputEvent(msg, "interactive", nil)})
+		m = updateModelDirect(m, runtimeEventMsg{Event: evt.NewUserInputEvent(msg, "interactive", nil)})
 	}
 
 	// 5 thinking blocks
 	for i := 0; i < 5; i++ {
 		thought := "Thinking about problem " + strings.Repeat("t", 200+i*50)
-		m = updateModelDirect(m, runtimeEventMsg{Event: output.NewThinkingChunkEventWithSource(1, thought, output.ChunkSourceAssistant)})
+		m = updateModelDirect(m, runtimeEventMsg{Event: evt.NewThinkingChunkEventWithSource(1, thought, evt.ChunkSourceAssistant)})
 	}
 
 	// 5 delegations (started + completed pairs)
 	for i := 0; i < 5; i++ {
 		agentID := fmt.Sprintf("agent_heavy_%d", i)
-		m = updateModelDirect(m, runtimeEventMsg{Event: output.NewDelegationStartedEvent(agentOcc(agentID), "task preview "+fmt.Sprintf("%d", i), "", "")})
+		m = updateModelDirect(m, runtimeEventMsg{Event: evt.NewDelegationStartedEvent(agentOcc(agentID), "task preview "+fmt.Sprintf("%d", i), "", "")})
 		delegOutput := strings.Repeat("d", 300+i*100)
-		m = updateModelDirect(m, runtimeEventMsg{Event: output.NewDelegationCompleteEvent(output.DelegationCompleteParams{
+		m = updateModelDirect(m, runtimeEventMsg{Event: evt.NewDelegationCompleteEvent(evt.DelegationCompleteParams{
 			DelegationOccurrence: agentOcc(agentID),
 			Status:               "complete",
 			TurnCount:            3 + i,
@@ -471,10 +471,10 @@ func populateBenchModelHeavy(m *Model) {
 			callIdx++
 			outputSize := 400 + (grp%3)*600
 			toolOutput := strings.Repeat("g", outputSize)
-			m = updateModelDirect(m, runtimeEventMsg{Event: output.NewToolCallStartedEvent(1, "read", callID, map[string]any{"file": "test.go"})})
-			m = updateModelDirect(m, runtimeEventMsg{Event: output.NewToolCallFinishedEvent(1, "read", callID, toolOutput, nil)})
+			m = updateModelDirect(m, runtimeEventMsg{Event: evt.NewToolCallStartedEvent(1, "read", callID, map[string]any{"file": "test.go"})})
+			m = updateModelDirect(m, runtimeEventMsg{Event: evt.NewToolCallFinishedEvent(1, "read", callID, toolOutput, nil)})
 		}
 	}
 
-	updateModelDirect(m, runtimeEventMsg{Event: output.NewContextTokenBudgetEvent("conversation", 1, 500, 500, 4096, 2, 70, 32, 600, "ok", false)})
+	updateModelDirect(m, runtimeEventMsg{Event: evt.NewContextTokenBudgetEvent("conversation", 1, 500, 500, 4096, 2, 70, 32, 600, "ok", false)})
 }

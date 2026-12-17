@@ -10,7 +10,7 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/session"
 )
 
@@ -408,11 +408,11 @@ func TestForkSavedSessionRejectsUnsupportedLedgerBeforeSideEffects(t *testing.T)
 		DelegationGroups: &agent.DelegationGroupLedger{Version: 2, Names: []string{"keep-disk"}},
 	}
 	images := &fakeImageSessionStore{}
-	var events []output.Event
+	var events []evt.Event
 	s := testNewSession(t, Dependencies{
 		SessionStore: store,
 		ImageStore:   images,
-		BaseEvents:   output.SinkFunc(func(event output.Event) { events = append(events, event) }),
+		BaseEvents:   evt.SinkFunc(func(event evt.Event) { events = append(events, event) }),
 	})
 	beforeID := s.SessionID()
 	beforeConversation := s.Conversation()
@@ -430,7 +430,7 @@ func TestForkSavedSessionRejectsUnsupportedLedgerBeforeSideEffects(t *testing.T)
 		t.Fatal("unsupported fork changed live session")
 	}
 	for _, event := range events {
-		if report, ok := event.Payload.(output.ContextReportEvent); ok && strings.Contains(report.Content, "Forked from:") {
+		if report, ok := event.Payload.(evt.ContextReportEvent); ok && strings.Contains(report.Content, "Forked from:") {
 			t.Fatal("unsupported fork emitted success notice")
 		}
 	}

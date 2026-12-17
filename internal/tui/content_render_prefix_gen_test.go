@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/tui/theme"
 )
 
@@ -25,8 +25,8 @@ func quietFrame(b *contentBuffer) {
 	}
 }
 
-func thinkingDelta(text string) output.Event {
-	return output.NewThinkingChunkEventWithSource(1, text, output.ChunkSourceAssistant)
+func thinkingDelta(text string) evt.Event {
+	return evt.NewThinkingChunkEventWithSource(1, text, evt.ChunkSourceAssistant)
 }
 
 func TestThinkingDeltaInTailKeepsPrefixValid(t *testing.T) {
@@ -148,18 +148,18 @@ func TestPrefixGenSitesMatchColdRender(t *testing.T) {
 	timeNow = func() time.Time { return time.Unix(0, nanoNow()) }
 	defer func() { nanoNow, timeNow = savedNano, savedTime }()
 
-	ev := func(e output.Event) func(*contentBuffer) {
+	ev := func(e evt.Event) func(*contentBuffer) {
 		return func(b *contentBuffer) { b.AppendEvent(e) }
 	}
 	toolStart := func(id string) func(*contentBuffer) {
-		return ev(output.NewToolCallStartedEvent(1, "read", id, map[string]any{"file_path": "/src/" + id + ".go"}))
+		return ev(evt.NewToolCallStartedEvent(1, "read", id, map[string]any{"file_path": "/src/" + id + ".go"}))
 	}
 	toolDone := func(id, out string) func(*contentBuffer) {
-		return ev(output.NewToolCallFinishedEvent(1, "read", id, out, nil))
+		return ev(evt.NewToolCallFinishedEvent(1, "read", id, out, nil))
 	}
 	answer := func(text string) func(*contentBuffer) {
 		return func(b *contentBuffer) {
-			b.AppendEvent(output.NewAssistantChunkEventWithSource(1, text, output.ChunkSourceAssistant))
+			b.AppendEvent(evt.NewAssistantChunkEventWithSource(1, text, evt.ChunkSourceAssistant))
 			b.finishStreaming()
 		}
 	}
@@ -189,7 +189,7 @@ func TestPrefixGenSitesMatchColdRender(t *testing.T) {
 		}},
 		{"delegation lifecycle", []func(*contentBuffer){
 			answer("go"),
-			ev(output.NewDelegationStartedEvent(agentOcc("a1"), "investigate", "", "")),
+			ev(evt.NewDelegationStartedEvent(agentOcc("a1"), "investigate", "", "")),
 			func(b *contentBuffer) { b.AdvanceDelegationSpinners() },
 			func(b *contentBuffer) { b.ToggleLastDelegationOutput() },
 			func(b *contentBuffer) { b.finalizeActiveDelegation("a1") },
@@ -197,8 +197,8 @@ func TestPrefixGenSitesMatchColdRender(t *testing.T) {
 		}},
 		{"advisor start and complete", []func(*contentBuffer){
 			answer("go"),
-			ev(output.NewAdvisorStartedEvent("m", 1, 3, "why?", nil)),
-			ev(output.NewAdvisorCompleteEvent(output.AdvisorCompleteParams{Model: "m", UseNumber: 1, MaxUses: 3, Note: "because"})),
+			ev(evt.NewAdvisorStartedEvent("m", 1, 3, "why?", nil)),
+			ev(evt.NewAdvisorCompleteEvent(evt.AdvisorCompleteParams{Model: "m", UseNumber: 1, MaxUses: 3, Note: "because"})),
 			answer("after"),
 		}},
 		{"mixed", []func(*contentBuffer){

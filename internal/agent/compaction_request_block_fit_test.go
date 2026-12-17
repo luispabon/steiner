@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 )
@@ -88,7 +88,7 @@ func TestCompactionAppliesWhenRequestBlockBreaksSummaryFit(t *testing.T) {
 	if !strings.HasPrefix(longRequest, strings.Split(request, "\n[truncated:")[0]) {
 		t.Fatalf("stored request = %q, want the carried long request", request)
 	}
-	if outcome.RequestBlock != output.RequestBlockCarried {
-		t.Fatalf("RequestBlock = %q, want %q", outcome.RequestBlock, output.RequestBlockCarried)
+	if outcome.RequestBlock != evt.RequestBlockCarried {
+		t.Fatalf("RequestBlock = %q, want %q", outcome.RequestBlock, evt.RequestBlockCarried)
 	}
 }

@@ -4,7 +4,7 @@ import (
 	"slices"
 
 	"github.com/luispabon/steiner/internal/config"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/tool"
 )
@@ -26,7 +26,7 @@ type baseContextManager struct {
 		sandboxEnabled        bool
 		sandboxWritableMounts []string
 	}
-	events output.EventSink
+	events evt.EventSink
 }
 
 // CachedSystemPreamble returns the memoized system preamble for the given
@@ -89,6 +89,6 @@ func (b *baseContextManager) FileReadState(path string, turn int) tool.FileReadS
 	return b.fileTracker.ReadState(path, turn)
 }
 
-func (b *baseContextManager) SetEventSink(sink output.EventSink) {
+func (b *baseContextManager) SetEventSink(sink evt.EventSink) {
 	b.events = sink
 }

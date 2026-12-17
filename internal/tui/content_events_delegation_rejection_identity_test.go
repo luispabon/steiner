@@ -5,20 +5,20 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/toolpreview"
 )
 
 func TestDelegationRejectionIdentityKeepsAcceptedCardAndError(t *testing.T) {
 	t.Parallel()
 	b := newGroupTestBuffer()
-	occ := output.DelegationOccurrence{CallID: "accepted-call", BatchID: "accepted-batch", AgentID: "child"}
-	b.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", "accepted-call", subAgentArgs("accepted-group")))
+	occ := evt.DelegationOccurrence{CallID: "accepted-call", BatchID: "accepted-batch", AgentID: "child"}
+	b.AppendEvent(evt.NewToolCallStartedEvent(1, "sub_agent", "accepted-call", subAgentArgs("accepted-group")))
 	accepted := lastDelegationCard(b)
-	b.AppendEvent(output.NewDelegationAcceptedEvent(occ, "accepted-group"))
-	b.AppendEvent(output.NewDelegationStartedEvent(occ, "find files", "", "explore"))
+	b.AppendEvent(evt.NewDelegationAcceptedEvent(occ, "accepted-group"))
+	b.AppendEvent(evt.NewDelegationStartedEvent(occ, "find files", "", "explore"))
 	const rejection = "provider: current call rejected"
-	b.appendToolCallFinishedEvent(output.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "accepted-call", "", errors.New(rejection), toolpreview.Preview{}, &output.DelegationAdmission{Status: "rejected"}))
+	b.appendToolCallFinishedEvent(evt.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "accepted-call", "", errors.New(rejection), toolpreview.Preview{}, &evt.DelegationAdmission{Status: "rejected"}))
 	if b.activeDelegations["child"].dd != accepted || findDelegationSegment(b.segments, accepted) < 0 {
 		t.Fatal("conflicting rejection removed or replaced accepted card")
 	}
@@ -33,20 +33,20 @@ func TestDelegationRejectionIdentityKeepsAcceptedCardAndError(t *testing.T) {
 func TestDelegationRejectionIdentityLateRejectedCallDoesNotStealActiveChild(t *testing.T) {
 	t.Parallel()
 	m := newIdentityTestModel()
-	m.applyEvent(output.NewToolCallStartedEvent(1, "sub_agent", "original-call", map[string]any{"type": "explore", "task": "original task"}))
-	m.applyEvent(output.NewDelegationAcceptedEvent(output.DelegationOccurrence{CallID: "original-call", BatchID: "old-batch", AgentID: "child"}, "old-group"))
-	m.applyEvent(output.NewDelegationQueuedEvent(output.DelegationOccurrence{CallID: "original-call", BatchID: "old-batch", AgentID: "child"}, "explore", "original task"))
-	m.applyEvent(output.NewDelegationStartedEvent(output.DelegationOccurrence{CallID: "original-call", BatchID: "old-batch", AgentID: "child"}, "original task", "", "explore"))
+	m.applyEvent(evt.NewToolCallStartedEvent(1, "sub_agent", "original-call", map[string]any{"type": "explore", "task": "original task"}))
+	m.applyEvent(evt.NewDelegationAcceptedEvent(evt.DelegationOccurrence{CallID: "original-call", BatchID: "old-batch", AgentID: "child"}, "old-group"))
+	m.applyEvent(evt.NewDelegationQueuedEvent(evt.DelegationOccurrence{CallID: "original-call", BatchID: "old-batch", AgentID: "child"}, "explore", "original task"))
+	m.applyEvent(evt.NewDelegationStartedEvent(evt.DelegationOccurrence{CallID: "original-call", BatchID: "old-batch", AgentID: "child"}, "original task", "", "explore"))
 	original := m.content.activeDelegations["child"]
 	originalCard := original.dd
 	originalRoster := m.roster.entries["child"]
 	if originalCard == nil || originalRoster == nil || originalRoster.status != rosterRunning {
 		t.Fatalf("test setup missing active child: locator=%#v roster=%#v", original, originalRoster)
 	}
-	m.applyEvent(output.NewToolCallStartedEvent(1, "follow_up", "rejected-call", map[string]any{"agent_id": "child", "message": "rejected follow-up"}))
-	m.applyEvent(output.NewToolCallFinishedEventWithAdmission(1, "follow_up", "rejected-call", "", errors.New("not admitted"), toolpreview.Preview{}, &output.DelegationAdmission{Status: "rejected"}))
+	m.applyEvent(evt.NewToolCallStartedEvent(1, "follow_up", "rejected-call", map[string]any{"agent_id": "child", "message": "rejected follow-up"}))
+	m.applyEvent(evt.NewToolCallFinishedEventWithAdmission(1, "follow_up", "rejected-call", "", errors.New("not admitted"), toolpreview.Preview{}, &evt.DelegationAdmission{Status: "rejected"}))
 
-	m.applyEvent(output.NewDelegationStartedEvent(callOcc("rejected-call", "child"), "late rejected task", "", "explore"))
+	m.applyEvent(evt.NewDelegationStartedEvent(callOcc("rejected-call", "child"), "late rejected task", "", "explore"))
 	got := m.content.activeDelegations["child"]
 	if got.dd != originalCard || got.seg != original.seg {
 		t.Fatalf("late rejected call stole active locator: got=%#v want=%#v", got, original)
@@ -68,24 +68,24 @@ func TestDelegationRejectionIdentityLateRejectedCallDoesNotStealActiveChild(t *t
 func TestDelegationRejectionIdentityAllowsFreshAcceptedFollowUpAfterCompletion(t *testing.T) {
 	t.Parallel()
 	m := newIdentityTestModel()
-	m.applyEvent(output.NewToolCallStartedEvent(1, "sub_agent", "original-call", map[string]any{"type": "explore", "task": "original task"}))
-	m.applyEvent(output.NewDelegationAcceptedEvent(output.DelegationOccurrence{CallID: "original-call", BatchID: "old-batch", AgentID: "child"}, "old-group"))
-	m.applyEvent(output.NewDelegationQueuedEvent(output.DelegationOccurrence{CallID: "original-call", BatchID: "old-batch", AgentID: "child"}, "explore", "original task"))
-	m.applyEvent(output.NewDelegationStartedEvent(output.DelegationOccurrence{CallID: "original-call", BatchID: "old-batch", AgentID: "child"}, "original task", "", "explore"))
+	m.applyEvent(evt.NewToolCallStartedEvent(1, "sub_agent", "original-call", map[string]any{"type": "explore", "task": "original task"}))
+	m.applyEvent(evt.NewDelegationAcceptedEvent(evt.DelegationOccurrence{CallID: "original-call", BatchID: "old-batch", AgentID: "child"}, "old-group"))
+	m.applyEvent(evt.NewDelegationQueuedEvent(evt.DelegationOccurrence{CallID: "original-call", BatchID: "old-batch", AgentID: "child"}, "explore", "original task"))
+	m.applyEvent(evt.NewDelegationStartedEvent(evt.DelegationOccurrence{CallID: "original-call", BatchID: "old-batch", AgentID: "child"}, "original task", "", "explore"))
 	original := m.content.activeDelegations["child"]
 	originalCard := original.dd
-	m.applyEvent(output.NewDelegationCompleteEvent(output.DelegationCompleteParams{DelegationOccurrence: output.DelegationOccurrence{CallID: "original-call", BatchID: "old-batch", AgentID: "child"}, Status: "completed"}))
+	m.applyEvent(evt.NewDelegationCompleteEvent(evt.DelegationCompleteParams{DelegationOccurrence: evt.DelegationOccurrence{CallID: "original-call", BatchID: "old-batch", AgentID: "child"}, Status: "completed"}))
 	if originalCard.status != "complete" {
 		t.Fatalf("test setup original card status = %q, want complete", originalCard.status)
 	}
 
-	m.applyEvent(output.NewToolCallStartedEvent(1, "follow_up", "fresh-call", map[string]any{"agent_id": "child", "message": "fresh work"}))
+	m.applyEvent(evt.NewToolCallStartedEvent(1, "follow_up", "fresh-call", map[string]any{"agent_id": "child", "message": "fresh work"}))
 	fresh := m.content.segments[len(m.content.segments)-1].delegData
 	if fresh == nil || fresh == originalCard {
 		t.Fatalf("fresh follow-up card = %#v, original=%p", fresh, originalCard)
 	}
-	m.applyEvent(output.NewToolCallFinishedEventWithAdmission(1, "follow_up", "fresh-call", "", nil, toolpreview.Preview{}, &output.DelegationAdmission{Status: "accepted", AgentID: "child", BatchID: "fresh-batch", Group: "fresh-group"}))
-	m.applyEvent(output.NewDelegationStartedEvent(output.DelegationOccurrence{CallID: "fresh-call", BatchID: "fresh-batch", AgentID: "child"}, "fresh work", "", "explore"))
+	m.applyEvent(evt.NewToolCallFinishedEventWithAdmission(1, "follow_up", "fresh-call", "", nil, toolpreview.Preview{}, &evt.DelegationAdmission{Status: "accepted", AgentID: "child", BatchID: "fresh-batch", Group: "fresh-group"}))
+	m.applyEvent(evt.NewDelegationStartedEvent(evt.DelegationOccurrence{CallID: "fresh-call", BatchID: "fresh-batch", AgentID: "child"}, "fresh work", "", "explore"))
 
 	if fresh.agentID != "child" || fresh.parentCallID != "fresh-call" || fresh.status != "active" || fresh.acceptedGroup() != "fresh-group" {
 		t.Fatalf("fresh follow-up binding = %#v", fresh)
@@ -115,12 +115,12 @@ func TestRejectedFrameMemberRerendersCachedFrame(t *testing.T) {
 	useTrueColor(t)
 	freezeDelegationClock(t)
 	build := func(b *contentBuffer) *delegationDisplayState {
-		b.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", "settled-call", subAgentArgs("")))
+		b.AppendEvent(evt.NewToolCallStartedEvent(1, "sub_agent", "settled-call", subAgentArgs("")))
 		settled := lastDelegationCard(b)
 		occ := callOcc("settled-call", "child-1")
-		b.AppendEvent(output.NewDelegationStartedEvent(occ, "settled work", "", "explore"))
-		b.AppendEvent(output.NewDelegationCompleteEvent(output.DelegationCompleteParams{DelegationOccurrence: occ, Status: "completed"}))
-		b.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", "provisional-call", subAgentArgs("")))
+		b.AppendEvent(evt.NewDelegationStartedEvent(occ, "settled work", "", "explore"))
+		b.AppendEvent(evt.NewDelegationCompleteEvent(evt.DelegationCompleteParams{DelegationOccurrence: occ, Status: "completed"}))
+		b.AppendEvent(evt.NewToolCallStartedEvent(1, "sub_agent", "provisional-call", subAgentArgs("")))
 		return settled
 	}
 	warm := groupTestBuffer()
@@ -150,7 +150,7 @@ func TestRejectedMiddleFrameMemberKeepsNeighbourOrder(t *testing.T) {
 	b := groupTestBuffer()
 	var cards []*delegationDisplayState
 	for _, id := range []string{"a", "b", "c"} {
-		b.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", id, subAgentArgs("")))
+		b.AppendEvent(evt.NewToolCallStartedEvent(1, "sub_agent", id, subAgentArgs("")))
 		cards = append(cards, lastDelegationCard(b))
 	}
 	rejectRegroupCard(b, "b")
@@ -209,7 +209,7 @@ func TestDelegationRejectionIdentityRemapsPendingSurvivors(t *testing.T) {
 		activeAdvisorSegment:    4,
 	}
 
-	b.appendToolCallFinishedEvent(output.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "rejected", "", nil, toolpreview.Preview{}, &output.DelegationAdmission{Status: "rejected"}))
+	b.appendToolCallFinishedEvent(evt.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "rejected", "", nil, toolpreview.Preview{}, &evt.DelegationAdmission{Status: "rejected"}))
 
 	assertSurvivorLocator := func(name string, loc delegationLocator) {
 		t.Helper()

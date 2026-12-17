@@ -14,9 +14,9 @@ import (
 	sdk "github.com/caelis-labs/acp-go-sdk"
 
 	"github.com/luispabon/steiner/internal/config"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/interactive"
 	"github.com/luispabon/steiner/internal/modelcatalog"
-	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/provider"
 )
 
@@ -558,11 +558,11 @@ func TestConfigOptionStoreApplyPending(t *testing.T) {
 		store := newConfigOptionStore(cfg)
 		recorder := &configOptionEventRecorder{}
 		sess := newConfigOptionTestSession(t, cfg, func(deps *interactive.Dependencies) {
-			deps.BaseEvents = output.SinkFunc(func(event output.Event) {
+			deps.BaseEvents = evt.SinkFunc(func(event evt.Event) {
 				switch event.Type {
-				case output.EventTypeModeChanged:
+				case evt.EventTypeModeChanged:
 					recorder.record("mode")
-				case output.EventTypeOrchestrationLevelChanged:
+				case evt.EventTypeOrchestrationLevelChanged:
 					recorder.record("orchestration")
 				}
 			})

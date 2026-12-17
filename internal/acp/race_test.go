@@ -13,8 +13,8 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/interactive"
-	"github.com/luispabon/steiner/internal/output"
 )
 
 func raceSingleRoot(t *testing.T) string {
@@ -44,7 +44,7 @@ func TestRaceTwoSessionsIsolatedBlockedApprovalWork(t *testing.T) {
 	starts := make(chan runStart, 4)
 	approvalRunner := func(side string) func(*interactive.Session, context.Context, interactive.RunInput) (interactive.RunResult, error) {
 		return func(live *interactive.Session, ctx context.Context, in interactive.RunInput) (interactive.RunResult, error) {
-			live.EventSink().Emit(output.NewAssistantChunkEventWithSource(1, side+"-WORK", output.ChunkSourceAssistant))
+			live.EventSink().Emit(evt.NewAssistantChunkEventWithSource(1, side+"-WORK", evt.ChunkSourceAssistant))
 			select {
 			case starts <- runStart{side: side, in: in}:
 			case <-ctx.Done():
@@ -55,7 +55,7 @@ func TestRaceTwoSessionsIsolatedBlockedApprovalWork(t *testing.T) {
 				return interactive.RunResult{}, err
 			}
 			if !resp.Allow {
-				live.EventSink().Emit(output.NewStopReasonEvent(1, string(agent.StopReasonCancelled), nil))
+				live.EventSink().Emit(evt.NewStopReasonEvent(1, string(agent.StopReasonCancelled), nil))
 				return interactive.RunResult{Conversation: in.Conversation, StopReason: agent.StopReasonCancelled}, nil
 			}
 			return promptTestCompleted(in, side+"-DONE"), nil
@@ -264,7 +264,7 @@ func TestRaceResultArrivalVersusIncomingPrompt(t *testing.T) {
 			call := int(calls.Add(1))
 			switch call {
 			case 1:
-				live.EventSink().Emit(output.NewAssistantChunkEventWithSource(1, "first-work", output.ChunkSourceAssistant))
+				live.EventSink().Emit(evt.NewAssistantChunkEventWithSource(1, "first-work", evt.ChunkSourceAssistant))
 				select {
 				case runStarts <- runStart{call: 1, in: in}:
 				case <-ctx.Done():
@@ -275,7 +275,7 @@ func TestRaceResultArrivalVersusIncomingPrompt(t *testing.T) {
 				}
 				return interactive.RunResult{Conversation: in.Conversation, StopReason: agent.StopReasonCancelled}, nil
 			case 2:
-				live.EventSink().Emit(output.NewAssistantChunkEventWithSource(1, "second-work", output.ChunkSourceAssistant))
+				live.EventSink().Emit(evt.NewAssistantChunkEventWithSource(1, "second-work", evt.ChunkSourceAssistant))
 				select {
 				case runStarts <- runStart{call: 2, in: in}:
 				case <-ctx.Done():
@@ -308,8 +308,8 @@ func TestRaceResultArrivalVersusIncomingPrompt(t *testing.T) {
 		t.Fatalf("first run input = %+v", start1.in.Conversation)
 	}
 	proto := raceLookupProtocol(t, conn, sessionID)
-	live.tap.waitEvent(t, "first ack", func(ev output.Event) bool {
-		p, ok := ev.Payload.(output.UserInputEvent)
+	live.tap.waitEvent(t, "first ack", func(ev evt.Event) bool {
+		p, ok := ev.Payload.(evt.UserInputEvent)
 		return ok && p.SubmissionID == "acp-1"
 	})
 	raceFlush(t, proto)
@@ -401,11 +401,11 @@ func TestRaceAutonomousSteerStaleIdleBeforeAck(t *testing.T) {
 				case 1:
 					return promptTestCompleted(in, "WARMUPDONE"), nil
 				case 2:
-					live.EventSink().Emit(output.NewAssistantChunkEventWithSource(1, "autonomous-one", output.ChunkSourceAssistant))
+					live.EventSink().Emit(evt.NewAssistantChunkEventWithSource(1, "autonomous-one", evt.ChunkSourceAssistant))
 					run1Started <- struct{}{}
 					return promptTestCompleted(in, "AUTOONEDONE"), nil
 				case 3:
-					live.EventSink().Emit(output.NewAssistantChunkEventWithSource(1, "autonomous-two", output.ChunkSourceAssistant))
+					live.EventSink().Emit(evt.NewAssistantChunkEventWithSource(1, "autonomous-two", evt.ChunkSourceAssistant))
 					run2Started <- struct{}{}
 					select {
 					case <-drainNow.ch:
@@ -417,7 +417,7 @@ func TestRaceAutonomousSteerStaleIdleBeforeAck(t *testing.T) {
 					if drain.Message != nil {
 						conv = append(conv, *drain.Message)
 					}
-					live.EventSink().Emit(output.NewSteerReceivedEventWithSubmissions(drain.UserText, nil, drain.SubmissionIDs))
+					live.EventSink().Emit(evt.NewSteerReceivedEventWithSubmissions(drain.UserText, nil, drain.SubmissionIDs))
 					return interactive.RunResult{Conversation: conv, StopReason: agent.StopReasonComplete}, nil
 				default:
 					return interactive.RunResult{}, fmt.Errorf("unexpected run call %d", call)
@@ -543,16 +543,16 @@ func TestRaceCancelBlockedApprovalInAutonomousRun(t *testing.T) {
 			case 1:
 				return promptTestCompleted(in, "WARMUPDONE"), nil
 			case 2:
-				live.EventSink().Emit(output.NewAssistantChunkEventWithSource(1, "autonomous-approval-work", output.ChunkSourceAssistant))
+				live.EventSink().Emit(evt.NewAssistantChunkEventWithSource(1, "autonomous-approval-work", evt.ChunkSourceAssistant))
 				approvalStarted <- struct{}{}
 				if _, err := raceRequestApproval(ctx, live, "call-autonomous"); err != nil && ctx.Err() == nil {
 					return interactive.RunResult{}, err
 				}
 				approvalInterrupted <- struct{}{}
-				live.EventSink().Emit(output.NewStopReasonEvent(1, string(agent.StopReasonCancelled), nil))
+				live.EventSink().Emit(evt.NewStopReasonEvent(1, string(agent.StopReasonCancelled), nil))
 				return interactive.RunResult{Conversation: in.Conversation, StopReason: agent.StopReasonCancelled}, nil
 			case 3:
-				live.EventSink().Emit(output.NewAssistantChunkEventWithSource(1, "post-cancel-work", output.ChunkSourceAssistant))
+				live.EventSink().Emit(evt.NewAssistantChunkEventWithSource(1, "post-cancel-work", evt.ChunkSourceAssistant))
 				postCancelStarted <- struct{}{}
 				return promptTestCompleted(in, "POSTCANCELDONE"), nil
 			default:
@@ -603,9 +603,9 @@ func TestRaceCancelBlockedApprovalInAutonomousRun(t *testing.T) {
 		t.Fatalf("Cancel() error = %v", err)
 	}
 	awaitPromptValue(t, approvalInterrupted, "approval-like wait interruption")
-	live.tap.waitEventAfter(t, mark, "denied autonomous approval", func(ev output.Event) bool {
-		p, ok := ev.Payload.(output.ApprovalEvent)
-		return ok && ev.Type == output.EventTypeApprovalDenied && p.CallID == "call-autonomous"
+	live.tap.waitEventAfter(t, mark, "denied autonomous approval", func(ev evt.Event) bool {
+		p, ok := ev.Payload.(evt.ApprovalEvent)
+		return ok && ev.Type == evt.EventTypeApprovalDenied && p.CallID == "call-autonomous"
 	})
 	live.tap.waitEventAfter(t, mark, "idle after autonomous cancel", raceStateEvent("idle"))
 	raceFlush(t, proto)
@@ -664,15 +664,15 @@ func TestRaceGroupedCompletionsHeldAfterCancel(t *testing.T) {
 		return raceLiveOptions{runner: func(live *interactive.Session, ctx context.Context, in interactive.RunInput) (interactive.RunResult, error) {
 			switch call := int(calls.Add(1)); call {
 			case 1:
-				live.EventSink().Emit(output.NewAssistantChunkEventWithSource(1, "cancel-me-work", output.ChunkSourceAssistant))
+				live.EventSink().Emit(evt.NewAssistantChunkEventWithSource(1, "cancel-me-work", evt.ChunkSourceAssistant))
 				run1Started <- struct{}{}
 				<-ctx.Done()
 				cancelSeen <- struct{}{}
 				<-allowExit.ch
-				live.EventSink().Emit(output.NewStopReasonEvent(1, string(agent.StopReasonCancelled), nil))
+				live.EventSink().Emit(evt.NewStopReasonEvent(1, string(agent.StopReasonCancelled), nil))
 				return interactive.RunResult{Conversation: in.Conversation, StopReason: agent.StopReasonCancelled}, nil
 			case 2:
-				live.EventSink().Emit(output.NewAssistantChunkEventWithSource(1, "after-grouped-work", output.ChunkSourceAssistant))
+				live.EventSink().Emit(evt.NewAssistantChunkEventWithSource(1, "after-grouped-work", evt.ChunkSourceAssistant))
 				run2Inputs <- in
 				return promptTestCompleted(in, "AFTERGROUPEDDONE"), nil
 			default:
@@ -696,8 +696,8 @@ func TestRaceGroupedCompletionsHeldAfterCancel(t *testing.T) {
 	completionSink := awaitPromptValue(t, live.completions, "completion sink")
 	awaitPromptValue(t, run1Started, "cancelled run start")
 	proto := raceLookupProtocol(t, conn, sessionID)
-	live.tap.waitEvent(t, "first ack", func(ev output.Event) bool {
-		p, ok := ev.Payload.(output.UserInputEvent)
+	live.tap.waitEvent(t, "first ack", func(ev evt.Event) bool {
+		p, ok := ev.Payload.(evt.UserInputEvent)
 		return ok && p.SubmissionID == "acp-1"
 	})
 	raceFlush(t, proto)
@@ -795,11 +795,11 @@ func TestRaceCloseSessionWithLiveBackgroundWork(t *testing.T) {
 			if call != 1 {
 				return interactive.RunResult{}, fmt.Errorf("unexpected run call %d", call)
 			}
-			live.EventSink().Emit(output.NewAssistantChunkEventWithSource(1, "close-live-work", output.ChunkSourceAssistant))
+			live.EventSink().Emit(evt.NewAssistantChunkEventWithSource(1, "close-live-work", evt.ChunkSourceAssistant))
 			runStarted <- struct{}{}
 			<-ctx.Done()
 			runCanceled <- struct{}{}
-			live.EventSink().Emit(output.NewStopReasonEvent(1, string(agent.StopReasonCancelled), nil))
+			live.EventSink().Emit(evt.NewStopReasonEvent(1, string(agent.StopReasonCancelled), nil))
 			return interactive.RunResult{Conversation: in.Conversation, StopReason: agent.StopReasonCancelled}, nil
 		}}
 	})
@@ -817,8 +817,8 @@ func TestRaceCloseSessionWithLiveBackgroundWork(t *testing.T) {
 	completionSink := awaitPromptValue(t, live.completions, "completion sink")
 	awaitPromptValue(t, runStarted, "live run start")
 	proto := raceLookupProtocol(t, conn, sessionID)
-	live.tap.waitEvent(t, "close owner ack", func(ev output.Event) bool {
-		p, ok := ev.Payload.(output.UserInputEvent)
+	live.tap.waitEvent(t, "close owner ack", func(ev evt.Event) bool {
+		p, ok := ev.Payload.(evt.UserInputEvent)
 		return ok && p.SubmissionID == "acp-1"
 	})
 	raceFlush(t, proto)

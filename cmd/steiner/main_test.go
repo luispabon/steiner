@@ -23,6 +23,7 @@ import (
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
 	"github.com/luispabon/steiner/internal/delegation"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/interactive"
 	"github.com/luispabon/steiner/internal/mcp/testdata/fixtureserver"
 	"github.com/luispabon/steiner/internal/metadata"
@@ -800,7 +801,7 @@ func TestCLIRunnerReturnsCancelledDiagnosticsWithoutError(t *testing.T) {
 			registry: tool.NewRegistry(),
 			workDir:  t.TempDir(),
 			homeDir:  t.TempDir(),
-			events:   output.NoopSink{},
+			events:   evt.NoopSink{},
 		},
 	}
 
@@ -814,7 +815,7 @@ func TestCLIRunnerReturnsCancelledDiagnosticsWithoutError(t *testing.T) {
 	if len(result.Diagnostics) != 1 {
 		t.Fatalf("Diagnostics len = %d, want 1", len(result.Diagnostics))
 	}
-	stop, ok := result.Diagnostics[0].Payload.(output.StopReasonEvent)
+	stop, ok := result.Diagnostics[0].Payload.(evt.StopReasonEvent)
 	if !ok {
 		t.Fatalf("diagnostic payload type = %T, want output.StopReasonEvent", result.Diagnostics[0].Payload)
 	}
@@ -824,7 +825,7 @@ func TestCLIRunnerReturnsCancelledDiagnosticsWithoutError(t *testing.T) {
 }
 
 func TestCLIRunnerSearchBackendFailureFinishesRun(t *testing.T) {
-	var events []output.Event
+	var events []evt.Event
 	runner := cliRunner{
 		runtime: cliRuntime{
 			cfg: func() config.Config {
@@ -836,7 +837,7 @@ func TestCLIRunnerSearchBackendFailureFinishesRun(t *testing.T) {
 			registry: tool.NewRegistry(),
 			workDir:  t.TempDir(),
 			homeDir:  t.TempDir(),
-			events: output.SinkFunc(func(event output.Event) {
+			events: evt.SinkFunc(func(event evt.Event) {
 				events = append(events, event)
 			}),
 		},
@@ -848,10 +849,10 @@ func TestCLIRunnerSearchBackendFailureFinishesRun(t *testing.T) {
 	if len(events) != 2 {
 		t.Fatalf("events len = %d, want run_started and run_finished", len(events))
 	}
-	if _, ok := events[0].Payload.(output.RunStartedEvent); !ok {
+	if _, ok := events[0].Payload.(evt.RunStartedEvent); !ok {
 		t.Fatalf("first payload = %T, want output.RunStartedEvent", events[0].Payload)
 	}
-	finished, ok := events[1].Payload.(output.RunFinishedEvent)
+	finished, ok := events[1].Payload.(evt.RunFinishedEvent)
 	if !ok {
 		t.Fatalf("second payload = %T, want output.RunFinishedEvent", events[1].Payload)
 	}
@@ -876,7 +877,7 @@ func TestCLIRunnerAcceptsConfiguredSearchCredentials(t *testing.T) {
 }
 
 func TestCLIRunnerEmitsRunLifecycleEvents(t *testing.T) {
-	var events []output.Event
+	var events []evt.Event
 	runner := cliRunner{
 		runtime: cliRuntime{
 			cfg: testRuntimeConfig("test-model"),
@@ -895,7 +896,7 @@ func TestCLIRunnerEmitsRunLifecycleEvents(t *testing.T) {
 			registry: tool.NewRegistry(),
 			workDir:  t.TempDir(),
 			homeDir:  t.TempDir(),
-			events: output.SinkFunc(func(event output.Event) {
+			events: evt.SinkFunc(func(event evt.Event) {
 				events = append(events, event)
 			}),
 		},
@@ -910,7 +911,7 @@ func TestCLIRunnerEmitsRunLifecycleEvents(t *testing.T) {
 	if len(events) < 2 {
 		t.Fatalf("events len = %d, want at least 2", len(events))
 	}
-	start, ok := events[0].Payload.(output.RunStartedEvent)
+	start, ok := events[0].Payload.(evt.RunStartedEvent)
 	if !ok {
 		t.Fatalf("first payload type = %T, want output.RunStartedEvent", events[0].Payload)
 	}
@@ -922,7 +923,7 @@ func TestCLIRunnerEmitsRunLifecycleEvents(t *testing.T) {
 	}
 
 	last := events[len(events)-1]
-	finished, ok := last.Payload.(output.RunFinishedEvent)
+	finished, ok := last.Payload.(evt.RunFinishedEvent)
 	if !ok {
 		t.Fatalf("last payload type = %T, want output.RunFinishedEvent", last.Payload)
 	}
@@ -946,8 +947,8 @@ func TestCLIRunnerEmitsFallbackWarningOncePerModel(t *testing.T) {
 	}
 
 	// Capture emitted events
-	var emittedEvents []output.Event
-	eventSink := output.SinkFunc(func(event output.Event) {
+	var emittedEvents []evt.Event
+	eventSink := evt.SinkFunc(func(event evt.Event) {
 		emittedEvents = append(emittedEvents, event)
 	})
 
@@ -972,7 +973,7 @@ func TestCLIRunnerEmitsFallbackWarningOncePerModel(t *testing.T) {
 	const wantMessage = "Model metadata warning: unknown/custom-unknown-model has unknown context limits. Using conservative fallback: context_window=32768, max_output_tokens=4096. Set models.unknown.advanced.limits.context_window to remove this warning."
 	var found bool
 	for _, e := range emittedEvents {
-		if p, ok := e.Payload.(output.ConfigWarningEvent); ok && strings.Contains(p.Message, wantMessage) {
+		if p, ok := e.Payload.(evt.ConfigWarningEvent); ok && strings.Contains(p.Message, wantMessage) {
 			found = true
 			break
 		}
@@ -1030,7 +1031,7 @@ func TestPrepareRunReasoningOverrideScope(t *testing.T) {
 					workDir:  t.TempDir(),
 					homeDir:  t.TempDir(),
 					status:   output.NewStream(io.Discard),
-					events:   output.NoopSink{},
+					events:   evt.NoopSink{},
 				},
 				currentReasoningOverride: tt.override,
 			}
@@ -1220,7 +1221,7 @@ func TestCLIRunnerPassesRegistryToolsToProvider(t *testing.T) {
 			),
 			workDir: t.TempDir(),
 			homeDir: t.TempDir(),
-			events:  output.NoopSink{},
+			events:  evt.NoopSink{},
 		},
 	}
 
@@ -1266,7 +1267,7 @@ func TestCLIRunnerUsesSelectedSkillSubset(t *testing.T) {
 			registry: tool.NewRegistry(),
 			workDir:  t.TempDir(),
 			homeDir:  filepath.Dir(filepath.Dir(filepath.Dir(skillsRoot))),
-			events:   output.NoopSink{},
+			events:   evt.NoopSink{},
 		},
 	}
 
@@ -1404,7 +1405,7 @@ func TestCLIRunnerReturnsContextDiagnostics(t *testing.T) {
 			}),
 			workDir:     workDir,
 			homeDir:     t.TempDir(),
-			events:      output.NoopSink{},
+			events:      evt.NoopSink{},
 			sharedInput: bufio.NewReader(strings.NewReader("")),
 		},
 	}
@@ -1421,10 +1422,10 @@ func TestCLIRunnerReturnsContextDiagnostics(t *testing.T) {
 	foundStopReason := false
 	for _, event := range result.Diagnostics {
 		switch event.Type {
-		case output.EventTypeContextDiagnostics:
-			kinds = append(kinds, output.ContextDiagnosticKind(event.Payload))
-		case output.EventTypeStopReason:
-			payload, ok := event.Payload.(output.StopReasonEvent)
+		case evt.EventTypeContextDiagnostics:
+			kinds = append(kinds, evt.ContextDiagnosticKind(event.Payload))
+		case evt.EventTypeStopReason:
+			payload, ok := event.Payload.(evt.StopReasonEvent)
 			if !ok {
 				t.Fatalf("stop payload type = %T, want output.StopReasonEvent", event.Payload)
 			}
@@ -1475,7 +1476,7 @@ func TestCLIRunnerPropagatesSelectedModelBudgetToLiveRunRequest(t *testing.T) {
 			registry: tool.NewRegistry(),
 			workDir:  t.TempDir(),
 			homeDir:  t.TempDir(),
-			events:   output.NoopSink{},
+			events:   evt.NoopSink{},
 		},
 	}
 
@@ -1500,8 +1501,8 @@ func TestRequestSnapshotStoreStartsEmpty(t *testing.T) {
 
 func TestCLIRunnerUpdatesSnapshotBudgetWhenModelChanges(t *testing.T) {
 	store := &interactive.SnapshotStore{}
-	sink := output.SinkFunc(func(event output.Event) {
-		payload, ok := event.Payload.(output.APIRequestEvent)
+	sink := evt.SinkFunc(func(event evt.Event) {
+		payload, ok := event.Payload.(evt.APIRequestEvent)
 		if !ok {
 			return
 		}
@@ -1643,7 +1644,7 @@ func TestCLIRunnerUsesCurrentModelCallback(t *testing.T) {
 			registry: tool.NewRegistry(),
 			workDir:  t.TempDir(),
 			homeDir:  t.TempDir(),
-			events:   output.NoopSink{},
+			events:   evt.NoopSink{},
 		},
 		currentModel: func() config.ModelConfig {
 			defer func() { callIndex++ }()
@@ -1722,7 +1723,7 @@ func TestCLIRunnerUsesSessionCurrentModelAliasCallback(t *testing.T) {
 			registry: tool.NewRegistry(),
 			workDir:  t.TempDir(),
 			homeDir:  t.TempDir(),
-			events:   output.NoopSink{},
+			events:   evt.NoopSink{},
 		},
 		currentAlias: sess.CurrentModelAlias,
 	}
@@ -1781,7 +1782,7 @@ func TestCLIRunnerPropagatesExtraParamsToProvider(t *testing.T) {
 			registry: tool.NewRegistry(),
 			workDir:  t.TempDir(),
 			homeDir:  t.TempDir(),
-			events:   output.NoopSink{},
+			events:   evt.NoopSink{},
 		},
 		maxTurns: 1,
 	}

@@ -6,7 +6,7 @@ import (
 
 	"github.com/luispabon/steiner/internal/advisor"
 	"github.com/luispabon/steiner/internal/agent"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/tool"
 )
 
@@ -30,11 +30,11 @@ func acceptedAdmission(msg agent.Message) *tool.DelegationAdmission {
 func (s *Session) replayOwnedToolResult(msg agent.Message, owner replayOccurrenceKey, call agent.ToolCall, state replayState, entry agent.SubAgentLedgerEntry) {
 	if isAdvisorToolCall(call.Name) {
 		if labels, pending := replayedPendingInvestigations(msg.Content); pending {
-			s.events.Emit(eventWithTimestamp(output.NewAdvisorPendingInvestigationsEvent(labels), msg.Timestamp))
+			s.events.Emit(eventWithTimestamp(evt.NewAdvisorPendingInvestigationsEvent(labels), msg.Timestamp))
 		} else {
 			question, files := advisorQuestionAndFilesFromArgs(call.Arguments)
-			s.events.Emit(eventWithTimestamp(output.NewAdvisorStartedEvent("", 0, 0, question, files), msg.Timestamp))
-			s.events.Emit(eventWithTimestamp(output.NewAdvisorCompleteEvent(output.AdvisorCompleteParams{Note: msg.Content}), msg.Timestamp))
+			s.events.Emit(eventWithTimestamp(evt.NewAdvisorStartedEvent("", 0, 0, question, files), msg.Timestamp))
+			s.events.Emit(eventWithTimestamp(evt.NewAdvisorCompleteEvent(evt.AdvisorCompleteParams{Note: msg.Content}), msg.Timestamp))
 		}
 	} else if isDelegateToolCall(call.Name) {
 		s.replayDelegateResult(msg, call, owner, state.acks, entry)
@@ -81,11 +81,11 @@ func (s *Session) replayDelegateResult(msg agent.Message, call agent.ToolCall, o
 	outstanding := entry.AgentID != "" && isAckStatus(state.status)
 	switch admission := acceptedAdmission(msg); {
 	case admission != nil:
-		s.events.Emit(eventWithTimestamp(output.NewDelegationAcceptedEvent(occ, admission.Group), msg.Timestamp))
+		s.events.Emit(eventWithTimestamp(evt.NewDelegationAcceptedEvent(occ, admission.Group), msg.Timestamp))
 	case outstanding:
-		s.events.Emit(eventWithTimestamp(output.NewDelegationAcceptedEvent(occ, entry.Group), msg.Timestamp))
+		s.events.Emit(eventWithTimestamp(evt.NewDelegationAcceptedEvent(occ, entry.Group), msg.Timestamp))
 	case legacyChildAdmitted(msg, state.status):
-		s.events.Emit(eventWithTimestamp(output.NewDelegationAcceptedEvent(occ, legacyCallGroup(call)), msg.Timestamp))
+		s.events.Emit(eventWithTimestamp(evt.NewDelegationAcceptedEvent(occ, legacyCallGroup(call)), msg.Timestamp))
 	default:
 		// No admission, no ledger entry and no sign a child ran: a setup
 		// failure. Like a rejected call it replays tool_call_finished only.
@@ -136,18 +136,18 @@ func legacyChildAdmitted(msg agent.Message, status string) bool {
 }
 
 // emitDelegationProgress emits the queued or started event.
-func (s *Session) emitDelegationProgress(occ output.DelegationOccurrence, task, status string, timestamp time.Time) {
+func (s *Session) emitDelegationProgress(occ evt.DelegationOccurrence, task, status string, timestamp time.Time) {
 	if status == "queued" {
-		s.events.Emit(eventWithTimestamp(output.NewDelegationQueuedEvent(occ, "", task), timestamp))
+		s.events.Emit(eventWithTimestamp(evt.NewDelegationQueuedEvent(occ, "", task), timestamp))
 		return
 	}
-	s.events.Emit(eventWithTimestamp(output.NewDelegationStartedEvent(occ, task, "", ""), timestamp))
+	s.events.Emit(eventWithTimestamp(evt.NewDelegationStartedEvent(occ, task, "", ""), timestamp))
 }
 
-func (s *Session) emitDelegationFailure(occ output.DelegationOccurrence, task, err string, timestamp time.Time) {
-	s.events.Emit(eventWithTimestamp(output.NewDelegationFailedEvent(output.DelegationFailedParams{DelegationOccurrence: occ, TaskPreview: task, Error: err}), timestamp))
+func (s *Session) emitDelegationFailure(occ evt.DelegationOccurrence, task, err string, timestamp time.Time) {
+	s.events.Emit(eventWithTimestamp(evt.NewDelegationFailedEvent(evt.DelegationFailedParams{DelegationOccurrence: occ, TaskPreview: task, Error: err}), timestamp))
 }
 
-func (s *Session) emitDelegationComplete(occ output.DelegationOccurrence, state replayedDelegationState, timestamp time.Time) {
-	s.events.Emit(eventWithTimestamp(output.NewDelegationCompleteEvent(output.DelegationCompleteParams{DelegationOccurrence: occ, Status: state.status, TurnCount: state.turnCount, TokenCount: state.tokenCount, ToolCallCount: state.toolCallCount, Output: state.output, InputTokens: state.inputTokens, CacheReadTokens: state.cacheReadTokens, CacheCreateTokens: state.cacheCreateTokens, CacheReportedInputTokens: state.cacheReportedInputTokens}), timestamp))
+func (s *Session) emitDelegationComplete(occ evt.DelegationOccurrence, state replayedDelegationState, timestamp time.Time) {
+	s.events.Emit(eventWithTimestamp(evt.NewDelegationCompleteEvent(evt.DelegationCompleteParams{DelegationOccurrence: occ, Status: state.status, TurnCount: state.turnCount, TokenCount: state.tokenCount, ToolCallCount: state.toolCallCount, Output: state.output, InputTokens: state.inputTokens, CacheReadTokens: state.cacheReadTokens, CacheCreateTokens: state.cacheCreateTokens, CacheReportedInputTokens: state.cacheReportedInputTokens}), timestamp))
 }

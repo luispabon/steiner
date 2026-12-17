@@ -9,7 +9,7 @@ import (
 	"strings"
 
 	"github.com/luispabon/steiner/internal/agent"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/session"
 )
@@ -103,7 +103,7 @@ func (s *Session) renameSession(title string) error {
 	normalized := strings.TrimSpace(session.TitleFromPrompt(title))
 	if normalized == "" {
 		err := errors.New("rename session: title is required")
-		s.events.Emit(output.NewOverlayReportEvent("Context Report", err.Error()))
+		s.events.Emit(evt.NewOverlayReportEvent("Context Report", err.Error()))
 		return err
 	}
 	s.mu.Lock()

@@ -5,7 +5,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 // TestPartialAssistantMessageAfterModelCallFinishedDoesNotDuplicate pins the
@@ -17,13 +17,13 @@ func TestPartialAssistantMessageAfterModelCallFinishedDoesNotDuplicate(t *testin
 	b := newOrderBuffer()
 
 	streamErr := errors.New("stream interrupted after partial output")
-	b.AppendEvent(output.NewAssistantChunkEventWithSource(1, "the report so far", output.ChunkSourceAssistant))
-	b.AppendEvent(output.NewAPIResponseEvent(nil, nil, "", streamErr))
-	b.AppendEvent(output.NewModelCallFinishedEvent(output.ModelCallFinishedParams{
+	b.AppendEvent(evt.NewAssistantChunkEventWithSource(1, "the report so far", evt.ChunkSourceAssistant))
+	b.AppendEvent(evt.NewAPIResponseEvent(nil, nil, "", streamErr))
+	b.AppendEvent(evt.NewModelCallFinishedEvent(evt.ModelCallFinishedParams{
 		Turn: 1, Model: "test-model", Err: streamErr,
 	}))
-	b.AppendEvent(output.NewStopReasonEvent(1, "error", streamErr))
-	b.AppendEvent(output.NewAssistantMessageEvent(1, "assistant", "the report so far"))
+	b.AppendEvent(evt.NewStopReasonEvent(1, "error", streamErr))
+	b.AppendEvent(evt.NewAssistantMessageEvent(1, "assistant", "the report so far"))
 
 	want := []string{"text:the report so far"}
 	if got := orderedSegments(b); !reflect.DeepEqual(got, want) {
@@ -33,7 +33,7 @@ func TestPartialAssistantMessageAfterModelCallFinishedDoesNotDuplicate(t *testin
 		t.Fatal("hadChunks = true after the partial message, want it cleared")
 	}
 
-	b.AppendEvent(output.NewAssistantMessageEvent(2, "assistant", "a later unstreamed message"))
+	b.AppendEvent(evt.NewAssistantMessageEvent(2, "assistant", "a later unstreamed message"))
 	want = append(want, "text:a later unstreamed message")
 	if got := orderedSegments(b); !reflect.DeepEqual(got, want) {
 		t.Fatalf("segments = %q, want %q (a later non-streamed message must render)", got, want)
@@ -49,19 +49,19 @@ func TestDelegatedChildRetryThenFailureDoesNotDuplicatePartial(t *testing.T) {
 	b := scopedChildBuffer()
 	streamErr := errors.New("stream interrupted after partial output")
 
-	b.AppendEvent(output.NewDelegationStartedEvent(agentOcc("child-1"), "do work", "", ""))
-	b.AppendEvent(output.WithAgentScope(output.NewAssistantChunkEventWithSource(1, "draft", output.ChunkSourceAssistant), "child-1"))
-	b.AppendEvent(output.WithAgentScope(output.NewAPIResponseEvent(nil, nil, "", streamErr), "child-1"))
-	b.AppendEvent(output.WithAgentScope(output.NewModelCallFinishedEvent(output.ModelCallFinishedParams{
+	b.AppendEvent(evt.NewDelegationStartedEvent(agentOcc("child-1"), "do work", "", ""))
+	b.AppendEvent(evt.WithAgentScope(evt.NewAssistantChunkEventWithSource(1, "draft", evt.ChunkSourceAssistant), "child-1"))
+	b.AppendEvent(evt.WithAgentScope(evt.NewAPIResponseEvent(nil, nil, "", streamErr), "child-1"))
+	b.AppendEvent(evt.WithAgentScope(evt.NewModelCallFinishedEvent(evt.ModelCallFinishedParams{
 		Turn: 1, Model: "test-model", Err: streamErr,
 	}), "child-1"))
-	b.AppendEvent(output.WithAgentScope(output.NewAssistantChunkEventWithSource(1, "final part", output.ChunkSourceAssistant), "child-1"))
-	b.AppendEvent(output.WithAgentScope(output.NewAPIResponseEvent(nil, nil, "", streamErr), "child-1"))
-	b.AppendEvent(output.WithAgentScope(output.NewModelCallFinishedEvent(output.ModelCallFinishedParams{
+	b.AppendEvent(evt.WithAgentScope(evt.NewAssistantChunkEventWithSource(1, "final part", evt.ChunkSourceAssistant), "child-1"))
+	b.AppendEvent(evt.WithAgentScope(evt.NewAPIResponseEvent(nil, nil, "", streamErr), "child-1"))
+	b.AppendEvent(evt.WithAgentScope(evt.NewModelCallFinishedEvent(evt.ModelCallFinishedParams{
 		Turn: 1, Model: "test-model", Err: streamErr,
 	}), "child-1"))
-	b.AppendEvent(output.WithAgentScope(output.NewStopReasonEvent(1, "error", streamErr), "child-1"))
-	b.AppendEvent(output.WithAgentScope(output.NewAssistantMessageEvent(1, "assistant", "final part"), "child-1"))
+	b.AppendEvent(evt.WithAgentScope(evt.NewStopReasonEvent(1, "error", streamErr), "child-1"))
+	b.AppendEvent(evt.WithAgentScope(evt.NewAssistantMessageEvent(1, "assistant", "final part"), "child-1"))
 
 	dd := b.segments[0].delegData
 	if dd == nil {
@@ -76,7 +76,7 @@ func TestDelegatedChildRetryThenFailureDoesNotDuplicatePartial(t *testing.T) {
 		t.Fatalf("entry kinds = %v, want %v (the committed partial must not append an entry)", kinds, wantKinds)
 	}
 
-	b.AppendEvent(output.WithAgentScope(output.NewAssistantMessageEvent(2, "assistant", "a later child message"), "child-1"))
+	b.AppendEvent(evt.WithAgentScope(evt.NewAssistantMessageEvent(2, "assistant", "a later child message"), "child-1"))
 	if _, _, kinds := collectDelegationTranscript(dd); len(kinds) != 2 || kinds[1] != delegationTranscriptEntryAssistant {
 		t.Fatalf("entry kinds after the later message = %v, want a new assistant entry", kinds)
 	}

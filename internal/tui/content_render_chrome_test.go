@@ -8,7 +8,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 // newTestBuffer returns a minimal contentBuffer suitable for rendering tests.
@@ -203,7 +203,7 @@ func TestCompactionHeaderSeparatesMetaWithMiddots(t *testing.T) {
 func TestCompactionDiagnosticsWiresBannerUsage(t *testing.T) {
 	t.Parallel()
 	b := newTestBuffer(t)
-	b.handleCompactionDiagnostics(output.ContextCompactionEvent{
+	b.handleCompactionDiagnostics(evt.ContextCompactionEvent{
 		Severity:                 "ok",
 		CompactionCount:          1,
 		SummaryTitle:             "ctx",
@@ -232,7 +232,7 @@ func TestCompactionDiagnosticsWiresBannerUsage(t *testing.T) {
 	}
 
 	b = newTestBuffer(t)
-	b.handleCompactionDiagnostics(output.ContextCompactionEvent{
+	b.handleCompactionDiagnostics(evt.ContextCompactionEvent{
 		Severity:        "compacting",
 		CompactionCount: 1,
 	})
@@ -303,7 +303,7 @@ func TestCompactionBoxCollapsedIsSingleRow(t *testing.T) {
 			compactionCount:      2,
 			compactionModel:      "anthropic/claude-haiku-5-5",
 			compactionModelAlias: "haiku",
-			fallbackStatus:       output.CompactionFallbackUsed,
+			fallbackStatus:       evt.CompactionFallbackUsed,
 			fallbackReason:       "primary over budget",
 			cacheReadTokens:      950,
 			inputTokens:          50,
@@ -315,7 +315,7 @@ func TestCompactionBoxCollapsedIsSingleRow(t *testing.T) {
 			subtitle:             "summarizing context",
 			compactionModel:      "anthropic/claude-haiku-5-5",
 			compactionModelAlias: "haiku",
-			fallbackStatus:       output.CompactionFallbackUsed,
+			fallbackStatus:       evt.CompactionFallbackUsed,
 			fallbackReason:       "primary over budget",
 		}
 	}
@@ -370,7 +370,7 @@ func TestCompactionBoxExpandedShowsDetailRows(t *testing.T) {
 		compactionCount:         2,
 		compactionModel:         "anthropic/claude-haiku-5-5",
 		compactionModelAlias:    "haiku",
-		fallbackStatus:          output.CompactionFallbackUsed,
+		fallbackStatus:          evt.CompactionFallbackUsed,
 		fallbackReason:          "primary over budget",
 		beforeTokens:            120000,
 		beforePct:               80,
@@ -453,7 +453,7 @@ func TestCompactionBoxExpandedShowsDetailRows(t *testing.T) {
 		subtitle:             "summarizing context",
 		compactionModel:      "anthropic/claude-haiku-5-5",
 		compactionModelAlias: "haiku",
-		fallbackStatus:       output.CompactionFallbackUsed,
+		fallbackStatus:       evt.CompactionFallbackUsed,
 		fallbackReason:       "primary over budget",
 		expanded:             true,
 	}
@@ -485,7 +485,7 @@ func TestCompactionExpansionPersistsAcrossUpdates(t *testing.T) {
 		{
 			name: "finish event",
 			update: func(b *contentBuffer) {
-				b.handleCompactionDiagnostics(output.ContextCompactionEvent{
+				b.handleCompactionDiagnostics(evt.ContextCompactionEvent{
 					Severity:             "ok",
 					SummaryTitle:         "ctx",
 					CompactionCount:      1,
@@ -494,7 +494,7 @@ func TestCompactionExpansionPersistsAcrossUpdates(t *testing.T) {
 					AfterPromptTokens:    500,
 					CompactionModel:      "anthropic/claude-haiku-5-5",
 					CompactionModelAlias: "haiku",
-					FallbackStatus:       output.CompactionFallbackUsed,
+					FallbackStatus:       evt.CompactionFallbackUsed,
 					FallbackReason:       "primary over budget",
 				})
 			},
@@ -505,12 +505,12 @@ func TestCompactionExpansionPersistsAcrossUpdates(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			m := newModel(Config{Model: "test-model", ModelContexts: map[string]int{"test-model": 100000}}, nil)
 			m = updateModelDirect(m, tea.WindowSizeMsg{Width: 120, Height: 40})
-			m.content.handleCompactionDiagnostics(output.ContextCompactionEvent{
+			m.content.handleCompactionDiagnostics(evt.ContextCompactionEvent{
 				Severity:             "compacting",
 				CompactionCount:      1,
 				CompactionModel:      "anthropic/claude-haiku-5-5",
 				CompactionModelAlias: "haiku",
-				FallbackStatus:       output.CompactionFallbackUsed,
+				FallbackStatus:       evt.CompactionFallbackUsed,
 				FallbackReason:       "primary over budget",
 			})
 			lastIndex := len(m.content.segments) - 1
@@ -555,7 +555,7 @@ func lastCompactionBanner(m *Model) *contentSegment {
 func TestCompactionFinishedBannerStartsCollapsed(t *testing.T) {
 	t.Parallel()
 	b := newTestBuffer(t)
-	b.handleCompactionDiagnostics(output.ContextCompactionEvent{
+	b.handleCompactionDiagnostics(evt.ContextCompactionEvent{
 		Severity:        "ok",
 		SummaryTitle:    "ctx",
 		CompactionCount: 1,
@@ -597,7 +597,7 @@ func TestCompactionModelLabelPrefersAlias(t *testing.T) {
 		},
 		{
 			name:    "skipped fallback names the main model",
-			cd:      &compactionBannerData{finished: true, skipped: true, compactionModel: "anthropic/claude-sonnet-5", compactionModelAlias: "sonnet", fallbackStatus: output.CompactionFallbackSkipped, fallbackReason: "fallback failed: boom"},
+			cd:      &compactionBannerData{finished: true, skipped: true, compactionModel: "anthropic/claude-sonnet-5", compactionModelAlias: "sonnet", fallbackStatus: evt.CompactionFallbackSkipped, fallbackReason: "fallback failed: boom"},
 			want:    "fallback skipped · sonnet",
 			notWant: "haiku",
 		},

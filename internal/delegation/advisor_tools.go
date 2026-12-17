@@ -6,7 +6,7 @@ import (
 
 	"github.com/luispabon/steiner/internal/advisor"
 	"github.com/luispabon/steiner/internal/diagnostics"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/tool"
 	"github.com/luispabon/steiner/internal/usagestats"
@@ -16,7 +16,7 @@ import (
 type advisorRuntime struct {
 	provider               provider.Provider
 	model                  provider.ResolvedModel
-	events                 output.EventSink
+	events                 evt.EventSink
 	recorder               *usagestats.Recorder
 	diagnostics            *diagnostics.Writer
 	workDir                string

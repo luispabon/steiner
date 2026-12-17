@@ -13,8 +13,8 @@ import (
 
 	sdk "github.com/caelis-labs/acp-go-sdk"
 
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/interactive"
-	"github.com/luispabon/steiner/internal/output"
 )
 
 const permissionTestTimeout = 5 * time.Second
@@ -101,8 +101,8 @@ func permissionTestBridge(ctx context.Context, client clientConn, submitter *per
 	})
 }
 
-func permissionTestParams(requestID, callID string) output.ApprovalEventParams {
-	return output.ApprovalEventParams{
+func permissionTestParams(requestID, callID string) evt.ApprovalEventParams {
+	return evt.ApprovalEventParams{
 		Tool:      "bash",
 		CallID:    callID,
 		RequestID: requestID,
@@ -110,8 +110,8 @@ func permissionTestParams(requestID, callID string) output.ApprovalEventParams {
 	}
 }
 
-func permissionTestEvent(agentID string, params output.ApprovalEventParams) output.Event {
-	return output.WithAgentScope(output.NewApprovalRequestedEvent(params), agentID)
+func permissionTestEvent(agentID string, params evt.ApprovalEventParams) evt.Event {
+	return evt.WithAgentScope(evt.NewApprovalRequestedEvent(params), agentID)
 }
 
 func permissionTestReplySelected(optionID string) func(context.Context, sdk.RequestPermissionRequest) (sdk.RequestPermissionResponse, error) {
@@ -193,7 +193,7 @@ func TestPermissionBridgeOptionsAndToolCallID(t *testing.T) {
 	noPersist.NoPersist = true
 	cases := []struct {
 		name           string
-		params         output.ApprovalEventParams
+		params         evt.ApprovalEventParams
 		wantOptions    []sdk.PermissionOption
 		wantToolCallID sdk.ToolCallId
 	}{
@@ -296,15 +296,15 @@ func TestPermissionBridgeObservesOnlyApprovalRequested(t *testing.T) {
 	client := &permissionTestClient{reply: permissionTestReplySelected("allow_once")}
 	submitter := newPermissionTestSubmitter()
 	b := permissionTestBridge(context.Background(), client, submitter, nil)
-	b.observe(output.NewToolCallStartedEvent(1, "bash", "call-1", map[string]any{"command": "ls"}))
-	b.observe(output.Event{Type: output.EventTypeApprovalRequested, Payload: "not an approval"})
+	b.observe(evt.NewToolCallStartedEvent(1, "bash", "call-1", map[string]any{"command": "ls"}))
+	b.observe(evt.Event{Type: evt.EventTypeApprovalRequested, Payload: "not an approval"})
 	b.wait()
 	if len(client.requests()) != 0 || len(submitter.snapshot()) != 0 {
 		t.Fatalf("non-approval events produced requests = %d, submissions = %d", len(client.requests()), len(submitter.snapshot()))
 	}
 
-	payload := output.ApprovalEvent{Tool: "mutate", CallID: "call-2", RequestID: "req-pointer", Mode: "path"}
-	b.observe(output.Event{Type: output.EventTypeApprovalRequested, Payload: &payload})
+	payload := evt.ApprovalEvent{Tool: "mutate", CallID: "call-2", RequestID: "req-pointer", Mode: "path"}
+	b.observe(evt.Event{Type: evt.EventTypeApprovalRequested, Payload: &payload})
 	b.wait()
 	got := submitter.snapshot()
 	if len(got) != 1 || got[0].Identity != "req-pointer" || got[0].Decision != "allow_once" {

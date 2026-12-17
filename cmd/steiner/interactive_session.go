@@ -12,10 +12,10 @@ import (
 	"github.com/luispabon/steiner/internal/config"
 	"github.com/luispabon/steiner/internal/delegation"
 	"github.com/luispabon/steiner/internal/diagnostics"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/interactive"
 	"github.com/luispabon/steiner/internal/modelcatalog"
 	"github.com/luispabon/steiner/internal/oneshot"
-	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/sandbox"
@@ -118,7 +118,7 @@ func buildInteractiveRuntime(rt cliRuntime, sess *interactive.Session) cliRuntim
 	return rt
 }
 
-func resetSandboxTmp(events output.EventSink, sb *sandbox.Sandbox) {
+func resetSandboxTmp(events evt.EventSink, sb *sandbox.Sandbox) {
 	if sb == nil {
 		return
 	}
@@ -141,7 +141,7 @@ func startModelCatalogRefresh(ctx context.Context, rt cliRuntime, sess *interact
 			Force: false,
 			OnResult: func(alias string, err error) {
 				if err != nil && rt.events != nil {
-					rt.events.Emit(output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
+					rt.events.Emit(evt.NewContextDiagnosticsEvent(evt.ContextDiagnosticsEvent{
 						Kind: "session_health", Severity: "warning",
 						Notes: []string{fmt.Sprintf("model catalog refresh failed for %s: %v", alias, err)},
 					}))
@@ -238,7 +238,7 @@ func buildInteractiveAppConfigParams(cmd *cobra.Command, flags *cliFlags, rt cli
 // newOneshotRunnerFactoryBuilder returns a builder that binds a oneshot phase
 // runner factory to a specific run identity. The interactive TUI mints a fresh
 // identity per launch or resume, so the factory must be constructed per run.
-func newOneshotRunnerFactoryBuilder(cmd *cobra.Command, flags *cliFlags, projectRoot string, events output.EventSink, currentEffective func() config.EffectiveModelAssignments, orchestrationLevel func() config.OrchestrationLevel, steers *agent.SteerQueue) tui.OneshotRunnerFactoryBuilder {
+func newOneshotRunnerFactoryBuilder(cmd *cobra.Command, flags *cliFlags, projectRoot string, events evt.EventSink, currentEffective func() config.EffectiveModelAssignments, orchestrationLevel func() config.OrchestrationLevel, steers *agent.SteerQueue) tui.OneshotRunnerFactoryBuilder {
 	return func(identity oneshot.RunIdentity) oneshot.PhaseRunnerFactory {
 		return newPhaseRunnerFactory(phaseRunnerFactoryParams{
 			cmd:                cmd,

@@ -7,7 +7,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 const gitRefreshTimeout = 10 * time.Second
@@ -56,18 +56,18 @@ func (s *gitState) refreshUntilIdle() {
 }
 
 // shouldRefreshGit reports whether event can have changed the working tree.
-func shouldRefreshGit(event output.Event) bool {
+func shouldRefreshGit(event evt.Event) bool {
 	switch event.Type {
-	case output.EventTypeDelegationComplete,
-		output.EventTypeDelegationFailed,
-		output.EventTypeDelegationWorktreeDisposal,
-		output.EventTypeRunFinished:
+	case evt.EventTypeDelegationComplete, evt.
+		EventTypeDelegationFailed, evt.
+		EventTypeDelegationWorktreeDisposal, evt.
+		EventTypeRunFinished:
 		return true
-	case output.EventTypeToolCallFinished:
+	case evt.EventTypeToolCallFinished:
 		if event.Scope.AgentID != "" {
 			return false
 		}
-		payload, ok := event.Payload.(output.ToolCallFinishedEvent)
+		payload, ok := event.Payload.(evt.ToolCallFinishedEvent)
 		return !ok || !isReadOnlyTool(payload.Tool)
 	}
 	return false

@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 func TestSidebarAcceptedGroupIdentity(t *testing.T) {
@@ -14,20 +14,20 @@ func TestSidebarAcceptedGroupIdentity(t *testing.T) {
 	for _, call := range []struct{ callID, batchID, agentID string }{
 		{"call-a", "batch-a", "same-a"}, {"call-b", "batch-a", "same-b"}, {"call-c", "batch-b", "other"},
 	} {
-		occ := output.DelegationOccurrence{CallID: call.callID, BatchID: call.batchID, AgentID: call.agentID}
-		r.observe(ev(output.DelegationQueuedEvent{DelegationOccurrence: occ, AgentType: "review"}), 1)
-		r.observe(ev(output.DelegationStartedEvent{DelegationOccurrence: occ, AgentType: "review"}), 2)
+		occ := evt.DelegationOccurrence{CallID: call.callID, BatchID: call.batchID, AgentID: call.agentID}
+		r.observe(ev(evt.DelegationQueuedEvent{DelegationOccurrence: occ, AgentType: "review"}), 1)
+		r.observe(ev(evt.DelegationStartedEvent{DelegationOccurrence: occ, AgentType: "review"}), 2)
 	}
-	for _, admission := range []output.DelegationAdmission{
+	for _, admission := range []evt.DelegationAdmission{
 		{Status: "accepted", AgentID: "same-a", BatchID: "batch-a", Group: "review"},
 		{Status: "accepted", AgentID: "same-b", BatchID: "batch-a", Group: "review"},
 		{Status: "accepted", AgentID: "other", BatchID: "batch-b", Group: "review"},
 	} {
 		callID := map[string]string{"same-a": "call-a", "same-b": "call-b", "other": "call-c"}[admission.AgentID]
-		r.observe(ev(output.ToolCallFinishedEvent{CallID: callID, DelegationAdmission: &admission}), 3)
+		r.observe(ev(evt.ToolCallFinishedEvent{CallID: callID, DelegationAdmission: &admission}), 3)
 	}
-	r.observe(ev(output.ToolCallQueuedEvent{CallID: "unknown", Arguments: map[string]any{"group": "review"}}), 3)
-	r.observe(ev(output.DelegationStartedEvent{DelegationOccurrence: output.DelegationOccurrence{CallID: "unknown", AgentID: "unknown-child"}, AgentType: "review"}), 4)
+	r.observe(ev(evt.ToolCallQueuedEvent{CallID: "unknown", Arguments: map[string]any{"group": "review"}}), 3)
+	r.observe(ev(evt.DelegationStartedEvent{DelegationOccurrence: evt.DelegationOccurrence{CallID: "unknown", AgentID: "unknown-child"}, AgentType: "review"}), 4)
 
 	entries := r.snapshot()
 	if len(entries) != 4 {
@@ -54,16 +54,16 @@ func TestRosterPreparationFailureUsesAdmissionIdentity(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name   string
-		accept output.Event
+		accept evt.Event
 		callID string
 	}{
-		{"accepted event", ev(output.DelegationAcceptedEvent{DelegationOccurrence: output.DelegationOccurrence{CallID: "prep", BatchID: "batch", AgentID: "prepare"}, Group: "prepare-group"}), "prep"},
-		{"accepted finish fallback", ev(output.ToolCallFinishedEvent{CallID: "prep", DelegationAdmission: &output.DelegationAdmission{Status: "accepted", AgentID: "prepare", BatchID: "batch", Group: "prepare-group"}}), "prep"},
+		{"accepted event", ev(evt.DelegationAcceptedEvent{DelegationOccurrence: evt.DelegationOccurrence{CallID: "prep", BatchID: "batch", AgentID: "prepare"}, Group: "prepare-group"}), "prep"},
+		{"accepted finish fallback", ev(evt.ToolCallFinishedEvent{CallID: "prep", DelegationAdmission: &evt.DelegationAdmission{Status: "accepted", AgentID: "prepare", BatchID: "batch", Group: "prepare-group"}}), "prep"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var r subAgentRoster
 			r.observe(tc.accept, 1)
-			r.observe(ev(output.DelegationFailedEvent{DelegationOccurrence: output.DelegationOccurrence{CallID: tc.callID, BatchID: "batch", AgentID: "prepare"}, AgentType: "code", Error: "preparation failed"}), 2)
+			r.observe(ev(evt.DelegationFailedEvent{DelegationOccurrence: evt.DelegationOccurrence{CallID: tc.callID, BatchID: "batch", AgentID: "prepare"}, AgentType: "code", Error: "preparation failed"}), 2)
 			e := r.entries["prepare"]
 			if e == nil || e.status != rosterFailed || e.group != "prepare-group" {
 				t.Fatalf("preparation failure entry = %+v", e)
@@ -79,9 +79,9 @@ func TestRosterPreparationFailureUsesAdmissionIdentity(t *testing.T) {
 func TestRosterUnknownLegacyLifecycleAndDelivery(t *testing.T) {
 	t.Parallel()
 	var r subAgentRoster
-	r.observe(ev(output.DelegationQueuedEvent{DelegationOccurrence: output.DelegationOccurrence{AgentID: "queued"}, AgentType: "review"}), 1)
-	r.observe(ev(output.DelegationStartedEvent{DelegationOccurrence: output.DelegationOccurrence{AgentID: "running"}, AgentType: "code"}), 2)
-	r.observe(ev(output.SubAgentsDeliveredEvent{Items: []output.DeliveredSubAgent{{AgentID: "lost", AgentType: "explore", Status: "lost"}}}), 4)
+	r.observe(ev(evt.DelegationQueuedEvent{DelegationOccurrence: evt.DelegationOccurrence{AgentID: "queued"}, AgentType: "review"}), 1)
+	r.observe(ev(evt.DelegationStartedEvent{DelegationOccurrence: evt.DelegationOccurrence{AgentID: "running"}, AgentType: "code"}), 2)
+	r.observe(ev(evt.SubAgentsDeliveredEvent{Items: []evt.DeliveredSubAgent{{AgentID: "lost", AgentType: "explore", Status: "lost"}}}), 4)
 	for id, status := range map[string]string{"queued": rosterQueued, "running": rosterRunning, "lost": rosterLost} {
 		e := r.entries[id]
 		if e == nil || e.status != status || e.group != "" {
@@ -99,22 +99,22 @@ func TestRosterUnknownLegacyLifecycleAndDelivery(t *testing.T) {
 func TestRosterAcceptedRunResetAndRejectedFollowup(t *testing.T) {
 	t.Parallel()
 	var r subAgentRoster
-	r.observe(ev(output.DelegationAcceptedEvent{DelegationOccurrence: output.DelegationOccurrence{CallID: "original", BatchID: "old", AgentID: "child"}, Group: "old-group"}), 1)
-	r.observe(ev(output.DelegationStartedEvent{DelegationOccurrence: output.DelegationOccurrence{CallID: "original", BatchID: "old", AgentID: "child"}, AgentType: "code"}), 2)
-	r.observe(ev(output.DelegationAcceptedEvent{DelegationOccurrence: output.DelegationOccurrence{CallID: "fresh", BatchID: "fresh-batch", AgentID: "child"}, Group: "fresh-group"}), 3)
-	r.observe(ev(output.DelegationStartedEvent{DelegationOccurrence: output.DelegationOccurrence{CallID: "fresh", BatchID: "fresh-batch", AgentID: "child"}, AgentType: "code"}), 4)
+	r.observe(ev(evt.DelegationAcceptedEvent{DelegationOccurrence: evt.DelegationOccurrence{CallID: "original", BatchID: "old", AgentID: "child"}, Group: "old-group"}), 1)
+	r.observe(ev(evt.DelegationStartedEvent{DelegationOccurrence: evt.DelegationOccurrence{CallID: "original", BatchID: "old", AgentID: "child"}, AgentType: "code"}), 2)
+	r.observe(ev(evt.DelegationAcceptedEvent{DelegationOccurrence: evt.DelegationOccurrence{CallID: "fresh", BatchID: "fresh-batch", AgentID: "child"}, Group: "fresh-group"}), 3)
+	r.observe(ev(evt.DelegationStartedEvent{DelegationOccurrence: evt.DelegationOccurrence{CallID: "fresh", BatchID: "fresh-batch", AgentID: "child"}, AgentType: "code"}), 4)
 	entry := r.entries["child"]
 	if entry.group != "fresh-group" {
 		t.Fatalf("fresh accepted group = %q, want fresh-group", entry.group)
 	}
 
 	// Rejected lifecycle never settles the accepted current run, including failed events without an occurrence ID.
-	for _, failure := range []output.DelegationFailedEvent{
-		{DelegationOccurrence: output.DelegationOccurrence{CallID: "rejected", AgentID: "child"}, AgentType: "code", Error: "busy"},
-		{DelegationOccurrence: output.DelegationOccurrence{AgentID: "child"}, AgentType: "code", Error: "legacy busy"},
+	for _, failure := range []evt.DelegationFailedEvent{
+		{DelegationOccurrence: evt.DelegationOccurrence{CallID: "rejected", AgentID: "child"}, AgentType: "code", Error: "busy"},
+		{DelegationOccurrence: evt.DelegationOccurrence{AgentID: "child"}, AgentType: "code", Error: "legacy busy"},
 	} {
-		r.observe(ev(output.DelegationQueuedEvent{DelegationOccurrence: output.DelegationOccurrence{CallID: failure.CallID, AgentID: "child"}, AgentType: "code"}), 5)
-		r.observe(ev(output.DelegationStartedEvent{DelegationOccurrence: output.DelegationOccurrence{CallID: failure.CallID, AgentID: "child"}, AgentType: "code"}), 6)
+		r.observe(ev(evt.DelegationQueuedEvent{DelegationOccurrence: evt.DelegationOccurrence{CallID: failure.CallID, AgentID: "child"}, AgentType: "code"}), 5)
+		r.observe(ev(evt.DelegationStartedEvent{DelegationOccurrence: evt.DelegationOccurrence{CallID: failure.CallID, AgentID: "child"}, AgentType: "code"}), 6)
 		r.observe(ev(failure), 7)
 		if entry.status != rosterRunning || entry.group != "fresh-group" {
 			t.Fatalf("rejected follow-up changed accepted running entry: %+v", entry)
@@ -122,20 +122,20 @@ func TestRosterAcceptedRunResetAndRejectedFollowup(t *testing.T) {
 	}
 
 	// Accepted lifecycle may arrive before its acceptance event.
-	r.observe(ev(output.DelegationStartedEvent{DelegationOccurrence: output.DelegationOccurrence{CallID: "late", BatchID: "late-batch", AgentID: "late-child"}, AgentType: "review"}), 8)
-	r.observe(ev(output.DelegationAcceptedEvent{DelegationOccurrence: output.DelegationOccurrence{CallID: "late", BatchID: "late-batch", AgentID: "late-child"}, Group: "late-group"}), 9)
+	r.observe(ev(evt.DelegationStartedEvent{DelegationOccurrence: evt.DelegationOccurrence{CallID: "late", BatchID: "late-batch", AgentID: "late-child"}, AgentType: "review"}), 8)
+	r.observe(ev(evt.DelegationAcceptedEvent{DelegationOccurrence: evt.DelegationOccurrence{CallID: "late", BatchID: "late-batch", AgentID: "late-child"}, Group: "late-group"}), 9)
 	if e := r.entries["late-child"]; e == nil || e.group != "late-group" {
 		t.Fatalf("late accepted identity = %+v", e)
 	}
 
 	// Accepted follow-up without a group resets prior identity in the live row.
-	r.observe(ev(output.DelegationAcceptedEvent{DelegationOccurrence: output.DelegationOccurrence{CallID: "ungrouped", BatchID: "new-batch", AgentID: "child"}}), 10)
-	r.observe(ev(output.DelegationStartedEvent{DelegationOccurrence: output.DelegationOccurrence{CallID: "ungrouped", BatchID: "new-batch", AgentID: "child"}, AgentType: "code"}), 11)
+	r.observe(ev(evt.DelegationAcceptedEvent{DelegationOccurrence: evt.DelegationOccurrence{CallID: "ungrouped", BatchID: "new-batch", AgentID: "child"}}), 10)
+	r.observe(ev(evt.DelegationStartedEvent{DelegationOccurrence: evt.DelegationOccurrence{CallID: "ungrouped", BatchID: "new-batch", AgentID: "child"}, AgentType: "code"}), 11)
 	if entry.group != "" || entry.status != rosterRunning {
 		t.Fatalf("ungrouped current run identity = %+v", entry)
 	}
 	// Delayed delivery from old call must not replace current run identity or settle it.
-	r.observe(ev(output.SubAgentsDeliveredEvent{Items: []output.DeliveredSubAgent{{AgentID: "child", AgentType: "code", Status: "complete", ParentCallID: "fresh", BatchID: "fresh-batch"}}}), 12)
+	r.observe(ev(evt.SubAgentsDeliveredEvent{Items: []evt.DeliveredSubAgent{{AgentID: "child", AgentType: "code", Status: "complete", ParentCallID: "fresh", BatchID: "fresh-batch"}}}), 12)
 	if entry.status != rosterRunning || entry.delivered || entry.group != "" {
 		t.Fatalf("stale delivery changed current run: %+v", entry)
 	}

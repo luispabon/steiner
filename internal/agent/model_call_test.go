@@ -12,7 +12,7 @@ import (
 	"testing"
 
 	"github.com/luispabon/steiner/internal/config"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/usagestats"
@@ -36,8 +36,8 @@ func TestExecuteChatRequestStatefulChatErrorDoesNotFallback(t *testing.T) {
 		},
 	}
 	prov := &statefulFakeProvider{fakeProvider: base}
-	var events []output.Event
-	_, _, err := executeChatRequestWithOptions(context.Background(), prov, 3, provider.ChatRequest{Model: "test"}, prompt.ModelTokenBudget{}, output.SinkFunc(func(event output.Event) {
+	var events []evt.Event
+	_, _, err := executeChatRequestWithOptions(context.Background(), prov, 3, provider.ChatRequest{Model: "test"}, prompt.ModelTokenBudget{}, evt.SinkFunc(func(event evt.Event) {
 		events = append(events, event)
 	}), nil, false, false, nil, chatExecOptions{}, nil)
 	if !errors.Is(err, chatErr) {
@@ -47,12 +47,12 @@ func TestExecuteChatRequestStatefulChatErrorDoesNotFallback(t *testing.T) {
 		t.Fatalf("provider calls = %d, want 1", got)
 	}
 
-	var responses []output.APIResponseEvent
+	var responses []evt.APIResponseEvent
 	for _, event := range events {
-		if event.Type != output.EventTypeAPIResponse {
+		if event.Type != evt.EventTypeAPIResponse {
 			continue
 		}
-		response, ok := event.Payload.(output.APIResponseEvent)
+		response, ok := event.Payload.(evt.APIResponseEvent)
 		if !ok {
 			t.Fatalf("API response payload type = %T", event.Payload)
 		}
@@ -79,7 +79,7 @@ func TestExecuteChatRequestStatelessChatErrorFallsBackToStream(t *testing.T) {
 			return stream, nil
 		},
 	}
-	_, _, err := executeChatRequestWithOptions(context.Background(), prov, 3, provider.ChatRequest{Model: "test"}, prompt.ModelTokenBudget{}, output.NoopSink{}, nil, false, false, nil, chatExecOptions{}, nil)
+	_, _, err := executeChatRequestWithOptions(context.Background(), prov, 3, provider.ChatRequest{Model: "test"}, prompt.ModelTokenBudget{}, evt.NoopSink{}, nil, false, false, nil, chatExecOptions{}, nil)
 	if err != nil {
 		t.Fatalf("executeChatRequestWithOptions() error = %v", err)
 	}
@@ -106,7 +106,7 @@ func TestCompleteModelCallEmitsAssistantChunkSource(t *testing.T) {
 		},
 	}
 
-	var events []output.Event
+	var events []evt.Event
 	budget := prompt.ModelTokenBudget{
 		ContextSize:         4096,
 		MaxCompletionTokens: 128,
@@ -114,7 +114,7 @@ func TestCompleteModelCallEmitsAssistantChunkSource(t *testing.T) {
 	_, _, err := completeModelCall(context.Background(), RunRequest{
 		Provider:           prov,
 		ModelBudget:        budget,
-		Events:             output.SinkFunc(func(event output.Event) { events = append(events, event) }),
+		Events:             evt.SinkFunc(func(event evt.Event) { events = append(events, event) }),
 		StreamingPreferred: true,
 	}, 2, provider.ChatRequest{Model: "test"}, nil, budget, nil)
 	if err != nil {
@@ -124,15 +124,15 @@ func TestCompleteModelCallEmitsAssistantChunkSource(t *testing.T) {
 	var hasThinkingChunk, hasAssistantChunk bool
 	for _, event := range events {
 		switch payload := event.Payload.(type) {
-		case output.ThinkingChunkEvent:
+		case evt.ThinkingChunkEvent:
 			hasThinkingChunk = true
-			if payload.Source != output.ChunkSourceAssistant {
-				t.Fatalf("thinking chunk source = %q, want %q", payload.Source, output.ChunkSourceAssistant)
+			if payload.Source != evt.ChunkSourceAssistant {
+				t.Fatalf("thinking chunk source = %q, want %q", payload.Source, evt.ChunkSourceAssistant)
 			}
-		case output.AssistantChunkEvent:
+		case evt.AssistantChunkEvent:
 			hasAssistantChunk = true
-			if payload.Source != output.ChunkSourceAssistant {
-				t.Fatalf("assistant chunk source = %q, want %q", payload.Source, output.ChunkSourceAssistant)
+			if payload.Source != evt.ChunkSourceAssistant {
+				t.Fatalf("assistant chunk source = %q, want %q", payload.Source, evt.ChunkSourceAssistant)
 			}
 		}
 	}
@@ -166,7 +166,7 @@ func TestConsumeModelStreamPropagatesBackendState(t *testing.T) {
 				ClearBackendState: tc.clear,
 			}
 			close(chunks)
-			response, err := consumeModelStream(context.Background(), output.NoopSink{}, 1, chunks, output.ChunkSourceAssistant, nil)
+			response, err := consumeModelStream(context.Background(), evt.NoopSink{}, 1, chunks, evt.ChunkSourceAssistant, nil)
 			if err != nil {
 				t.Fatalf("consumeModelStream() error = %v", err)
 			}
@@ -202,7 +202,7 @@ func TestCompleteModelCallStreamPropagatesBackendState(t *testing.T) {
 			response, _, err := completeModelCall(context.Background(), RunRequest{
 				Provider:           prov,
 				ModelBudget:        budget,
-				Events:             output.SinkFunc(func(output.Event) {}),
+				Events:             evt.SinkFunc(func(evt.Event) {}),
 				StreamingPreferred: true,
 			}, 2, provider.ChatRequest{Model: "test"}, nil, budget, nil)
 			if err != nil {
@@ -256,11 +256,11 @@ func TestConsumeModelStreamFinalChunkContentReconciliation(t *testing.T) {
 			close(chunks)
 
 			var emitted []string
-			response, err := consumeModelStream(context.Background(), output.SinkFunc(func(event output.Event) {
-				if chunk, ok := event.Payload.(output.AssistantChunkEvent); ok {
+			response, err := consumeModelStream(context.Background(), evt.SinkFunc(func(event evt.Event) {
+				if chunk, ok := event.Payload.(evt.AssistantChunkEvent); ok {
 					emitted = append(emitted, chunk.Content)
 				}
-			}), 1, chunks, output.ChunkSourceAssistant, nil)
+			}), 1, chunks, evt.ChunkSourceAssistant, nil)
 			if err != nil {
 				t.Fatalf("consumeModelStream() error = %v", err)
 			}
@@ -290,11 +290,11 @@ func TestStreamedDeltasThenSnapshotEmitTextOnce(t *testing.T) {
 	close(chunks)
 
 	var emitted strings.Builder
-	response, err := consumeModelStream(context.Background(), output.SinkFunc(func(event output.Event) {
-		if chunk, ok := event.Payload.(output.AssistantChunkEvent); ok {
+	response, err := consumeModelStream(context.Background(), evt.SinkFunc(func(event evt.Event) {
+		if chunk, ok := event.Payload.(evt.AssistantChunkEvent); ok {
 			emitted.WriteString(chunk.Content)
 		}
-	}), 1, chunks, output.ChunkSourceAssistant, nil)
+	}), 1, chunks, evt.ChunkSourceAssistant, nil)
 	if err != nil {
 		t.Fatalf("consumeModelStream() error = %v", err)
 	}
@@ -329,7 +329,7 @@ func TestConsumeModelStreamCopiesReasoningContent(t *testing.T) {
 				Delta:        provider.Message{ReasoningContent: tc.chunkReasoningContent},
 			}
 			close(chunks)
-			response, err := consumeModelStream(context.Background(), output.NoopSink{}, 1, chunks, output.ChunkSourceAssistant, nil)
+			response, err := consumeModelStream(context.Background(), evt.NoopSink{}, 1, chunks, evt.ChunkSourceAssistant, nil)
 			if err != nil {
 				t.Fatalf("consumeModelStream() error = %v", err)
 			}
@@ -352,7 +352,7 @@ func TestCompleteModelCallRetriesHTTP400WithoutImages(t *testing.T) {
 			return provider.ChatResponse{Message: provider.Message{Role: provider.MessageRoleAssistant, Content: "ok"}}, nil
 		},
 	}
-	var events []output.Event
+	var events []evt.Event
 	vision := true
 	_, _, err := completeModelCall(context.Background(), RunRequest{
 		Provider: prov,
@@ -360,7 +360,7 @@ func TestCompleteModelCallRetriesHTTP400WithoutImages(t *testing.T) {
 			Alias:  "test-model",
 			Vision: &vision,
 		},
-		Events: output.SinkFunc(func(event output.Event) { events = append(events, event) }),
+		Events: evt.SinkFunc(func(event evt.Event) { events = append(events, event) }),
 	}, 1, provider.ChatRequest{
 		Model: "test-model",
 		Messages: []provider.Message{{
@@ -380,7 +380,7 @@ func TestCompleteModelCallRetriesHTTP400WithoutImages(t *testing.T) {
 	}
 	var sawFallback bool
 	for _, event := range events {
-		payload, ok := event.Payload.(output.ProviderDiagnosticEvent)
+		payload, ok := event.Payload.(evt.ProviderDiagnosticEvent)
 		if !ok {
 			continue
 		}
@@ -669,8 +669,8 @@ func TestAdaptiveStreamFallback(t *testing.T) {
 		},
 	}
 
-	var events []output.Event
-	eventSink := output.SinkFunc(func(event output.Event) { events = append(events, event) })
+	var events []evt.Event
+	eventSink := evt.SinkFunc(func(event evt.Event) { events = append(events, event) })
 
 	// First call should detect the error and set skipNonStream
 	_, _, err := completeModelCall(context.Background(), RunRequest{
@@ -691,7 +691,7 @@ func TestAdaptiveStreamFallback(t *testing.T) {
 	// Check that a diagnostic event was emitted
 	var sawDiagnostic bool
 	for _, event := range events {
-		if payload, ok := event.Payload.(output.ProviderDiagnosticEvent); ok && payload.Kind == "stream_required" {
+		if payload, ok := event.Payload.(evt.ProviderDiagnosticEvent); ok && payload.Kind == "stream_required" {
 			sawDiagnostic = true
 		}
 	}
@@ -742,7 +742,7 @@ func TestStreamPreservesTypedHTTPError(t *testing.T) {
 		ResolvedModel: provider.ResolvedModel{
 			Alias: "test-model",
 		},
-		Events: output.SinkFunc(func(output.Event) {}),
+		Events: evt.SinkFunc(func(evt.Event) {}),
 	}, 1, provider.ChatRequest{Model: "test"}, nil, prompt.ModelTokenBudget{}, nil)
 
 	if err == nil {
@@ -835,7 +835,7 @@ func TestStripImagesIfVisionDisabledWithCapabilitiesHolder(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			var events []output.Event
+			var events []evt.Event
 			var visionPtr *bool
 			switch tc.name {
 			case "falls back to old behavior when holder is nil and vision is false":
@@ -846,7 +846,7 @@ func TestStripImagesIfVisionDisabledWithCapabilitiesHolder(t *testing.T) {
 				visionPtr = &visionTrue
 			}
 
-			result, _ := stripImagesIfVisionDisabled(visionPtr, tc.messages, tc.alias, 1, output.SinkFunc(func(event output.Event) { events = append(events, event) }), tc.capabilities)
+			result, _ := stripImagesIfVisionDisabled(visionPtr, tc.messages, tc.alias, 1, evt.SinkFunc(func(event evt.Event) { events = append(events, event) }), tc.capabilities)
 
 			// Check if images were stripped
 			hasImages := false
@@ -863,7 +863,7 @@ func TestStripImagesIfVisionDisabledWithCapabilitiesHolder(t *testing.T) {
 			// Check for diagnostic event
 			hasDiagnostic := false
 			for _, event := range events {
-				if payload, ok := event.Payload.(output.ProviderDiagnosticEvent); ok && payload.Kind == "vision_disabled" {
+				if payload, ok := event.Payload.(evt.ProviderDiagnosticEvent); ok && payload.Kind == "vision_disabled" {
 					hasDiagnostic = true
 				}
 			}
@@ -899,7 +899,7 @@ func TestCompleteModelCallLatchesIncapableOnFirstVisionError(t *testing.T) {
 	}
 
 	capabilities := NewVisionCapabilities(false)
-	var events []output.Event
+	var events []evt.Event
 
 	// First call should fail with vision sentinel error and latch the model as incapable
 	_, _, err := completeModelCall(context.Background(), RunRequest{
@@ -909,7 +909,7 @@ func TestCompleteModelCallLatchesIncapableOnFirstVisionError(t *testing.T) {
 			Vision: ptrBool(true),
 		},
 		VisionCapabilities: capabilities,
-		Events:             output.SinkFunc(func(event output.Event) { events = append(events, event) }),
+		Events:             evt.SinkFunc(func(event evt.Event) { events = append(events, event) }),
 	}, 1, provider.ChatRequest{
 		Model: "test-model",
 		Messages: []provider.Message{{
@@ -931,7 +931,7 @@ func TestCompleteModelCallLatchesIncapableOnFirstVisionError(t *testing.T) {
 	// Verify discovery notification was emitted
 	var sawDiscovery bool
 	for _, event := range events {
-		if payload, ok := event.Payload.(output.ProviderDiagnosticEvent); ok && payload.Kind == "vision_discovery" {
+		if payload, ok := event.Payload.(evt.ProviderDiagnosticEvent); ok && payload.Kind == "vision_discovery" {
 			sawDiscovery = true
 		}
 	}
@@ -976,7 +976,7 @@ func TestCompleteModelCallImageRejectionGating(t *testing.T) {
 				Provider:           prov,
 				ResolvedModel:      provider.ResolvedModel{Alias: "test-model"},
 				VisionCapabilities: capabilities,
-				Events:             output.NoopSink{},
+				Events:             evt.NoopSink{},
 			}, 1, provider.ChatRequest{
 				Model: "test-model",
 				Messages: []provider.Message{{
@@ -1106,7 +1106,7 @@ func TestExecuteChatRequestUsesFitPromptEstimate(t *testing.T) {
 			budget:       prompt.ModelTokenBudget{ContextSize: 4096, SummaryMaxTokens: 128},
 			isCompaction: true,
 			estimate:     provider.TokenEstimate{Tokens: 123, RawTokens: 456},
-			wantKind:     output.APIRequestKindCompaction,
+			wantKind:     evt.APIRequestKindCompaction,
 		},
 		{
 			name:     "request without context budget estimates directly",
@@ -1129,7 +1129,7 @@ func TestExecuteChatRequestUsesFitPromptEstimate(t *testing.T) {
 				Tools:     []provider.ToolSpec{{Type: "function", Function: provider.ToolFunctionSpec{Name: "test"}}},
 				MaxTokens: &maxTokens,
 			}
-			var events []output.Event
+			var events []evt.Event
 			var sent provider.ChatRequest
 			prov := &fakeProvider{
 				chatFn: func(_ context.Context, request provider.ChatRequest) (provider.ChatResponse, error) {
@@ -1138,7 +1138,7 @@ func TestExecuteChatRequestUsesFitPromptEstimate(t *testing.T) {
 				},
 			}
 
-			_, _, err := executeChatRequestWithOptions(context.Background(), prov, 1, request, tc.budget, output.SinkFunc(func(event output.Event) {
+			_, _, err := executeChatRequestWithOptions(context.Background(), prov, 1, request, tc.budget, evt.SinkFunc(func(event evt.Event) {
 				events = append(events, event)
 			}), nil, tc.isCompaction, false, nil, chatExecOptions{}, nil)
 			if err != nil {
@@ -1154,9 +1154,9 @@ func TestExecuteChatRequestUsesFitPromptEstimate(t *testing.T) {
 				t.Errorf("sent raw prompt token estimate = %d, want fit raw estimate %d", sent.RawPromptTokenEstimate, tc.estimate.RawTokens)
 			}
 
-			var event output.APIRequestEvent
+			var event evt.APIRequestEvent
 			for _, candidate := range events {
-				if payload, ok := candidate.Payload.(output.APIRequestEvent); ok {
+				if payload, ok := candidate.Payload.(evt.APIRequestEvent); ok {
 					event = payload
 					break
 				}
@@ -1192,18 +1192,18 @@ func TestExecuteChatRequestMarksCompactionRequest(t *testing.T) {
 			return provider.ChatResponse{Message: provider.Message{Role: provider.MessageRoleAssistant, Content: "summary"}}, nil
 		},
 	}
-	var events []output.Event
+	var events []evt.Event
 	budget := prompt.ModelTokenBudget{ContextSize: 4096, MaxCompletionTokens: 128}
-	_, _, err := executeChatRequestWithOptions(context.Background(), prov, 1, provider.ChatRequest{Model: "test"}, budget, output.SinkFunc(func(event output.Event) {
+	_, _, err := executeChatRequestWithOptions(context.Background(), prov, 1, provider.ChatRequest{Model: "test"}, budget, evt.SinkFunc(func(event evt.Event) {
 		events = append(events, event)
 	}), nil, true, false, nil, chatExecOptions{}, nil)
 	if err != nil {
 		t.Fatalf("executeChatRequestWithOptions() error = %v", err)
 	}
 	for _, event := range events {
-		if payload, ok := event.Payload.(output.APIRequestEvent); ok {
-			if payload.Kind != output.APIRequestKindCompaction {
-				t.Fatalf("API request Kind = %q, want %q", payload.Kind, output.APIRequestKindCompaction)
+		if payload, ok := event.Payload.(evt.APIRequestEvent); ok {
+			if payload.Kind != evt.APIRequestKindCompaction {
+				t.Fatalf("API request Kind = %q, want %q", payload.Kind, evt.APIRequestKindCompaction)
 			}
 			return
 		}
@@ -1239,9 +1239,9 @@ func TestExecuteChatRequestCapturesPromptEstimate(t *testing.T) {
 		t.Fatalf("NewOpenAICompat() error = %v", err)
 	}
 
-	var event output.APIRequestEvent
-	_, _, err = executeChatRequestWithOptions(context.Background(), prov, 1, request, prompt.ModelTokenBudget{}, output.SinkFunc(func(e output.Event) {
-		if payload, ok := e.Payload.(output.APIRequestEvent); ok {
+	var event evt.APIRequestEvent
+	_, _, err = executeChatRequestWithOptions(context.Background(), prov, 1, request, prompt.ModelTokenBudget{}, evt.SinkFunc(func(e evt.Event) {
+		if payload, ok := e.Payload.(evt.APIRequestEvent); ok {
 			event = payload
 		}
 	}), nil, false, false, nil, chatExecOptions{}, nil)
@@ -1279,13 +1279,13 @@ func TestExecuteChatRequestCapturesPromptEstimate(t *testing.T) {
 // TestEmitResponseWarningsReportsProviderDiagnostics proves a non-streaming call
 // surfaces the provider warnings it folded instead of dropping them.
 func TestEmitResponseWarningsReportsProviderDiagnostics(t *testing.T) {
-	var events []output.Event
-	sink := output.SinkFunc(func(event output.Event) { events = append(events, event) })
+	var events []evt.Event
+	sink := evt.SinkFunc(func(event evt.Event) { events = append(events, event) })
 	emitResponseWarnings(sink, 3, provider.ChatResponse{Warnings: []string{"provider replaced its process"}})
 	if len(events) != 1 {
 		t.Fatalf("event count = %d, want one provider diagnostic", len(events))
 	}
-	payload, ok := events[0].Payload.(output.ProviderDiagnosticEvent)
+	payload, ok := events[0].Payload.(evt.ProviderDiagnosticEvent)
 	if !ok {
 		t.Fatalf("event payload type = %T, want ProviderDiagnosticEvent", events[0].Payload)
 	}

@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 // gateTestTimeout is a shortened dispatch gate timeout: long enough that clock
@@ -28,24 +28,24 @@ func newGateWaitSignalSink() *gateWaitSignalSink {
 	return &gateWaitSignalSink{recordingEventSink: &recordingEventSink{}, waiting: make(chan struct{})}
 }
 
-func (s *gateWaitSignalSink) Emit(event output.Event) {
+func (s *gateWaitSignalSink) Emit(event evt.Event) {
 	s.recordingEventSink.Emit(event)
-	if event.Type == output.EventTypeDelegationCacheWaiting {
+	if event.Type == evt.EventTypeDelegationCacheWaiting {
 		s.once.Do(func() { close(s.waiting) })
 	}
 }
 
 // releasedEvent asserts the follower emitted exactly a waiting event followed by
 // a release event, and returns the release payload.
-func releasedEvent(t *testing.T, events []output.Event) output.DelegationCacheReleasedEvent {
+func releasedEvent(t *testing.T, events []evt.Event) evt.DelegationCacheReleasedEvent {
 	t.Helper()
 	if len(events) != 2 {
 		t.Fatalf("emitted %d events, want waiting then released", len(events))
 	}
-	if events[0].Type != output.EventTypeDelegationCacheWaiting || events[1].Type != output.EventTypeDelegationCacheReleased {
-		t.Fatalf("event types = %q, %q, want %q, %q", events[0].Type, events[1].Type, output.EventTypeDelegationCacheWaiting, output.EventTypeDelegationCacheReleased)
+	if events[0].Type != evt.EventTypeDelegationCacheWaiting || events[1].Type != evt.EventTypeDelegationCacheReleased {
+		t.Fatalf("event types = %q, %q, want %q, %q", events[0].Type, events[1].Type, evt.EventTypeDelegationCacheWaiting, evt.EventTypeDelegationCacheReleased)
 	}
-	payload, ok := events[1].Payload.(output.DelegationCacheReleasedEvent)
+	payload, ok := events[1].Payload.(evt.DelegationCacheReleasedEvent)
 	if !ok {
 		t.Fatalf("released payload = %T, want output.DelegationCacheReleasedEvent", events[1].Payload)
 	}
@@ -54,7 +54,7 @@ func releasedEvent(t *testing.T, events []output.Event) output.DelegationCacheRe
 
 func TestApplyDispatchGateFollowerEmitsRelease(t *testing.T) {
 	const cacheKey = "gate-key"
-	occ := output.DelegationOccurrence{CallID: "call-1", BatchID: "batch-1", AgentID: "child-follower"}
+	occ := evt.DelegationOccurrence{CallID: "call-1", BatchID: "batch-1", AgentID: "child-follower"}
 	tests := []struct {
 		name string
 		// timeout shortens the gate wait; no case releases the gate itself, so
@@ -64,19 +64,19 @@ func TestApplyDispatchGateFollowerEmitsRelease(t *testing.T) {
 		// the leader's first provider response does.
 		firstResponse bool
 		cancel        bool
-		wantReason    output.DelegationCacheReleaseReason
+		wantReason    evt.DelegationCacheReleaseReason
 		minWaitedMs   int64
 	}{
-		{name: "leader first response", firstResponse: true, wantReason: output.DelegationCacheReleaseLeaderFirstResponse},
-		{name: "timeout", timeout: gateTestTimeout, wantReason: output.DelegationCacheReleaseTimeout, minWaitedMs: 15},
-		{name: "context cancelled", cancel: true, wantReason: output.DelegationCacheReleaseCancelled},
+		{name: "leader first response", firstResponse: true, wantReason: evt.DelegationCacheReleaseLeaderFirstResponse},
+		{name: "timeout", timeout: gateTestTimeout, wantReason: evt.DelegationCacheReleaseTimeout, minWaitedMs: 15},
+		{name: "context cancelled", cancel: true, wantReason: evt.DelegationCacheReleaseCancelled},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			store := NewCacheKeyStore()
 			store.testWaitTimeout = tt.timeout
-			leaderOcc := output.DelegationOccurrence{CallID: "call-0", BatchID: "batch-1", AgentID: "child-leader"}
+			leaderOcc := evt.DelegationOccurrence{CallID: "call-0", BatchID: "batch-1", AgentID: "child-leader"}
 			leaderSink, leaderTeardown := applyDispatchGate(context.Background(), store, cacheKey, leaderOcc, &recordingEventSink{}, &recordingEventSink{})
 			// The leader outlives every case here: releasing it in cleanup keeps
 			// only the case's own release path in play while the follower waits.
@@ -92,12 +92,12 @@ func TestApplyDispatchGateFollowerEmitsRelease(t *testing.T) {
 						cancel()
 						return
 					}
-					leaderSink.Emit(output.Event{Type: output.EventTypeAPIResponse})
+					leaderSink.Emit(evt.Event{Type: evt.EventTypeAPIResponse})
 				}()
 			}
 
 			start := time.Now()
-			_, followerRelease := applyDispatchGate(ctx, store, cacheKey, occ, events, output.NoopSink{})
+			_, followerRelease := applyDispatchGate(ctx, store, cacheKey, occ, events, evt.NoopSink{})
 			followerRelease()
 			elapsedMs := time.Since(start).Milliseconds()
 
@@ -120,21 +120,21 @@ func TestApplyDispatchGateFollowerEmitsRelease(t *testing.T) {
 
 func TestApplyDispatchGateLeaderReleaseCause(t *testing.T) {
 	const cacheKey = "cause-key"
-	followerOcc := output.DelegationOccurrence{CallID: "call-2", BatchID: "batch-1", AgentID: "child-follower"}
+	followerOcc := evt.DelegationOccurrence{CallID: "call-2", BatchID: "batch-1", AgentID: "child-follower"}
 	tests := []struct {
 		name    string
 		release func(firstResponse, teardown func())
-		want    output.DelegationCacheReleaseReason
+		want    evt.DelegationCacheReleaseReason
 	}{
 		{
 			name:    "first api response via release sink",
 			release: func(firstResponse, _ func()) { firstResponse() },
-			want:    output.DelegationCacheReleaseLeaderFirstResponse,
+			want:    evt.DelegationCacheReleaseLeaderFirstResponse,
 		},
 		{
 			name:    "leader teardown without a response",
 			release: func(_, teardown func()) { teardown() },
-			want:    output.DelegationCacheReleaseLeaderExited,
+			want:    evt.DelegationCacheReleaseLeaderExited,
 		},
 	}
 	for _, tt := range tests {
@@ -142,19 +142,19 @@ func TestApplyDispatchGateLeaderReleaseCause(t *testing.T) {
 			t.Parallel()
 			store := NewCacheKeyStore()
 			leaderEvents := &recordingEventSink{}
-			leaderOcc := output.DelegationOccurrence{CallID: "call-1", BatchID: "batch-1", AgentID: "child-leader"}
+			leaderOcc := evt.DelegationOccurrence{CallID: "call-1", BatchID: "batch-1", AgentID: "child-leader"}
 			leaderSink, leaderTeardown := applyDispatchGate(context.Background(), store, cacheKey, leaderOcc, leaderEvents, &recordingEventSink{})
 			t.Cleanup(leaderTeardown)
 
 			events := newGateWaitSignalSink()
 			go func() {
 				<-events.waiting
-				firstResponse := func() { leaderSink.Emit(output.Event{Type: output.EventTypeAPIResponse}) }
+				firstResponse := func() { leaderSink.Emit(evt.Event{Type: evt.EventTypeAPIResponse}) }
 				tt.release(firstResponse, leaderTeardown)
 			}()
 
 			start := time.Now()
-			_, followerRelease := applyDispatchGate(context.Background(), store, cacheKey, followerOcc, events, output.NoopSink{})
+			_, followerRelease := applyDispatchGate(context.Background(), store, cacheKey, followerOcc, events, evt.NoopSink{})
 			followerRelease()
 			elapsedMs := time.Since(start).Milliseconds()
 
@@ -177,15 +177,15 @@ func TestApplyDispatchGateLeaderEmitsNoRelease(t *testing.T) {
 	store := NewCacheKeyStore()
 	parentEvents := &recordingEventSink{}
 	childEvents := &recordingEventSink{}
-	sink, release := applyDispatchGate(context.Background(), store, "leader-key", output.DelegationOccurrence{CallID: "call-1", AgentID: "child-leader"}, parentEvents, childEvents)
+	sink, release := applyDispatchGate(context.Background(), store, "leader-key", evt.DelegationOccurrence{CallID: "call-1", AgentID: "child-leader"}, parentEvents, childEvents)
 	t.Cleanup(release)
 
-	sink.Emit(output.Event{Type: output.EventTypeAPIResponse})
+	sink.Emit(evt.Event{Type: evt.EventTypeAPIResponse})
 
 	if got := parentEvents.Events(); len(got) != 0 {
 		t.Fatalf("leader emitted %d parent events, want none", len(got))
 	}
-	if got := childEvents.Events(); len(got) != 1 || got[0].Type != output.EventTypeAPIResponse {
+	if got := childEvents.Events(); len(got) != 1 || got[0].Type != evt.EventTypeAPIResponse {
 		t.Fatalf("child events = %v, want the forwarded api response", got)
 	}
 }
@@ -196,8 +196,8 @@ func TestApplyDispatchGateLeaderEmitsNoRelease(t *testing.T) {
 // unwrapped and must not panic.
 func TestApplyDispatchGateSparseSinks(t *testing.T) {
 	const cacheKey = "sparse-key"
-	followerOcc := output.DelegationOccurrence{CallID: "call-2", BatchID: "batch-1", AgentID: "child-follower"}
-	leaderOcc := output.DelegationOccurrence{CallID: "call-1", BatchID: "batch-1", AgentID: "child-leader"}
+	followerOcc := evt.DelegationOccurrence{CallID: "call-2", BatchID: "batch-1", AgentID: "child-follower"}
+	leaderOcc := evt.DelegationOccurrence{CallID: "call-1", BatchID: "batch-1", AgentID: "child-leader"}
 	tests := []struct {
 		name      string
 		store     func(t *testing.T) *CacheKeyStore
@@ -212,7 +212,7 @@ func TestApplyDispatchGateSparseSinks(t *testing.T) {
 			store: func(t *testing.T) *CacheKeyStore {
 				store := NewCacheKeyStore()
 				store.testWaitTimeout = gateTestTimeout
-				_, leaderRelease := applyDispatchGate(context.Background(), store, cacheKey, leaderOcc, output.NoopSink{}, output.NoopSink{})
+				_, leaderRelease := applyDispatchGate(context.Background(), store, cacheKey, leaderOcc, evt.NoopSink{}, evt.NoopSink{})
 				t.Cleanup(leaderRelease)
 				return store
 			},
@@ -223,7 +223,7 @@ func TestApplyDispatchGateSparseSinks(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			childEvents := &recordingEventSink{}
-			var parentEvents output.EventSink
+			var parentEvents evt.EventSink
 			if !tt.nilParent {
 				parentEvents = &recordingEventSink{}
 			}
@@ -231,11 +231,11 @@ func TestApplyDispatchGateSparseSinks(t *testing.T) {
 			sink, release := applyDispatchGate(context.Background(), tt.store(t), cacheKey, followerOcc, parentEvents, childEvents)
 			t.Cleanup(release)
 
-			if sink != output.EventSink(childEvents) {
+			if sink != evt.EventSink(childEvents) {
 				t.Fatal("applyDispatchGate returned a wrapped sink, want the child sink passed through")
 			}
-			sink.Emit(output.Event{Type: output.EventTypeAPIResponse})
-			if got := childEvents.Events(); len(got) != 1 || got[0].Type != output.EventTypeAPIResponse {
+			sink.Emit(evt.Event{Type: evt.EventTypeAPIResponse})
+			if got := childEvents.Events(); len(got) != 1 || got[0].Type != evt.EventTypeAPIResponse {
 				t.Fatalf("child events = %v, want the forwarded api response", got)
 			}
 			if recorder, ok := parentEvents.(*recordingEventSink); ok {

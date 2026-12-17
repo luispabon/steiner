@@ -4,9 +4,9 @@ import (
 	"context"
 
 	"github.com/luispabon/steiner/internal/config"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/interactive"
 	"github.com/luispabon/steiner/internal/modelcatalog"
-	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/tool/builtin"
 )
@@ -27,7 +27,7 @@ type SessionSpec struct {
 	MCPServers      map[string]config.MCPServerConfig
 	ConfigTrust     config.ProjectTrust
 	ToolEnvOptions  []func(*builtin.Env)
-	Events          output.EventSink
+	Events          evt.EventSink
 	ThreadID        string
 	ResumeSessionID string
 }

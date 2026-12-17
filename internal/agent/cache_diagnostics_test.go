@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/luispabon/steiner/internal/diagnostics"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 )
@@ -263,7 +263,7 @@ func TestTurnProgressor_PromotesPendingHashesOnlyWhenModelCallIssued(t *testing.
 			Conversation: []provider.Message{{Role: provider.MessageRoleUser, Content: "hello"}},
 		},
 		Limits: Limits{MaxTurns: 1},
-		Events: output.NoopSink{},
+		Events: evt.NoopSink{},
 	}
 
 	runner := NewRunner()
@@ -419,7 +419,7 @@ func TestBuildCompactionRequestWithModeCarriesCacheRouting(t *testing.T) {
 		PromptCacheKey:         "cache-key",
 		TransportSession:       "session-id",
 		ParentTransportSession: "parent-session-id",
-		Events:                 output.NoopSink{},
+		Events:                 evt.NoopSink{},
 	}
 	candidate := ConversationCandidate{
 		GenerationID: 1,
@@ -459,7 +459,7 @@ func TestCompleteCompactionCallEmitsDiagnosticWithoutPromotingBaseline(t *testin
 		CacheBaseline:  store,
 		PromptCacheKey: "key",
 		ResolvedModel:  provider.ResolvedModel{BackendModelID: "model"},
-		Events:         output.NoopSink{},
+		Events:         evt.NoopSink{},
 	}
 	initial := []provider.Message{{Role: provider.MessageRoleUser, Content: "original"}}
 	initialStats := computeRequestCacheStats(req, initial)
@@ -566,7 +566,7 @@ func TestCompleteModelCall_PromotesPostVisionStripMessages(t *testing.T) {
 			ProviderAlias:  "p",
 			BackendModelID: "m",
 		},
-		Events: output.NoopSink{},
+		Events: evt.NoopSink{},
 	}
 	chatRequest := provider.ChatRequest{
 		Model: "test-model",
@@ -609,7 +609,7 @@ func TestCompleteModelCall_StreamDiagnosticsReachCacheRecord(t *testing.T) {
 		Diagnostics:        w,
 		StreamingPreferred: true,
 		ResolvedModel:      provider.ResolvedModel{ProviderAlias: "p", BackendModelID: "m"},
-		Events:             output.NoopSink{},
+		Events:             evt.NoopSink{},
 	}
 	chatRequest := provider.ChatRequest{
 		Model:    "test-model",
@@ -643,7 +643,7 @@ func TestCompleteModelCall_RejectedBudgetDoesNotPromote(t *testing.T) {
 		CacheBaseline:  store,
 		PromptCacheKey: "key-1",
 		ResolvedModel:  provider.ResolvedModel{ProviderAlias: "p", BackendModelID: "m"},
-		Events:         output.NoopSink{},
+		Events:         evt.NoopSink{},
 	}
 	chatRequest := provider.ChatRequest{
 		Model:    "test-model",
@@ -675,7 +675,7 @@ func TestCompleteModelCall_RejectedAttemptDoesNotBecomeBaseline(t *testing.T) {
 		CacheBaseline:  store,
 		PromptCacheKey: "key-1",
 		ResolvedModel:  provider.ResolvedModel{ProviderAlias: "p", BackendModelID: "m"},
-		Events:         output.NoopSink{},
+		Events:         evt.NoopSink{},
 	}
 	chatRequest := provider.ChatRequest{
 		Model:    "test-model",
@@ -718,7 +718,7 @@ func TestCompleteModelCall_InlineImageStripRetryComparesAgainstPreTurnBaseline(t
 		CacheBaseline:  store,
 		PromptCacheKey: "key-1",
 		ResolvedModel:  provider.ResolvedModel{Alias: "test-model", ProviderAlias: "p", BackendModelID: "m"},
-		Events:         output.NoopSink{},
+		Events:         evt.NoopSink{},
 		Diagnostics:    w,
 	}
 

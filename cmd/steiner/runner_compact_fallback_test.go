@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/luispabon/steiner/internal/agent"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/tool"
 )
@@ -35,7 +35,7 @@ func compactFallbackTestRunner(t *testing.T, ref string, providers *compactFallb
 	r.runtime.workDir = t.TempDir()
 	r.runtime.homeDir = t.TempDir()
 	r.runtime.projectRoot = t.TempDir()
-	r.runtime.events = output.NoopSink{}
+	r.runtime.events = evt.NoopSink{}
 	return r
 }
 
