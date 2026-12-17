@@ -189,8 +189,7 @@ func (o *Orchestrator) startPhaseSession(p runPhaseParams, modelAlias string, ca
 func (o *Orchestrator) completePhase(p runPhaseParams, cancel context.CancelFunc, modelAlias, sessionID string) error {
 	cancel()
 	// Heartbeat again here (in addition to phase start) so the lock stays fresh
-	// across the gap between finishing this phase and starting the next one,
-	// matching resumeFromManifest's original behavior before this loop was unified.
+	// across the gap between finishing this phase and starting the next one.
 	if err := p.Lock.Heartbeat(); err != nil {
 		return o.finalizePhaseFailure(p, nil, err, phaseFailureOptions{
 			IndicatorState:   phaseIndicatorCancelled,

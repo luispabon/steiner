@@ -89,8 +89,6 @@ func closeoutExternalAttempt(cfg config.Config, report FinalReport) (attempts bo
 //
 // That keeps the user's existing git credentials, SSH agent, gh auth state, and
 // Azure CLI login visible to the push/PR command when oneshot.auto_pr is enabled.
-//
-//nolint:gocyclo
 func Closeout(ctx context.Context, cfg config.Config, input CloseoutInput) (CloseoutResult, error) {
 	if attempts, note := closeoutExternalAttempt(cfg, input.Report); !attempts {
 		return CloseoutResult{
