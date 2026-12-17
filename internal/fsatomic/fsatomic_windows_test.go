@@ -244,6 +244,89 @@ func TestWriteFileOverDirectoryFailsFast(t *testing.T) {
 	}
 }
 
+// TestWriteFileReadOnlyTargetFailsFast checks that a rename over an existing
+// read-only file, which Windows reports as the transient ERROR_ACCESS_DENIED,
+// fails at once instead of spending the retry budget.
+func TestWriteFileReadOnlyTargetFailsFast(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "out.json")
+	if err := os.WriteFile(path, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0o444); err != nil {
+		t.Fatal(err)
+	}
+	// TempDir removal fails while the target is read-only; this cleanup runs
+	// before t.TempDir's own.
+	t.Cleanup(func() {
+		if err := os.Chmod(path, 0o600); err != nil {
+			t.Errorf("restore mode: %v", err)
+		}
+	})
+
+	// Replacing a read-only target with the same read-only mode is the case
+	// mutate sends: it passes the target's original mode to WriteFile.
+	start := time.Now()
+	err := WriteFile(path, []byte("new"), 0o444)
+	elapsed := time.Since(start)
+
+	if err == nil {
+		t.Fatal("WriteFile over a read-only target: err = nil, want failure")
+	}
+	if !strings.HasPrefix(err.Error(), "rename temp file") {
+		t.Errorf("err = %q, want prefix %q", err, "rename temp file")
+	}
+	if elapsed > 500*time.Millisecond {
+		t.Errorf("elapsed = %v, want a return well under the %v retry budget", elapsed, renameRetryBudget)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "old" {
+		t.Errorf("content = %q, want unchanged %q", data, "old")
+	}
+	if got := dirEntryNames(t, dir); !slices.Equal(got, []string{"out.json"}) {
+		t.Errorf("dir entries = %v, want [out.json]", got)
+	}
+}
+
+// TestWriteFileNewReadOnlyPath checks that a read-only mode is applied to a new
+// target and survives the rename.
+func TestWriteFileNewReadOnlyPath(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "out.json")
+
+	if err := WriteFile(path, []byte("new"), 0o444); err != nil {
+		t.Fatalf("WriteFile to a new read-only path: %v", err)
+	}
+	// TempDir removal fails while the target is read-only; this cleanup runs
+	// before t.TempDir's own.
+	t.Cleanup(func() {
+		if err := os.Chmod(path, 0o600); err != nil {
+			t.Errorf("restore mode: %v", err)
+		}
+	})
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "new" {
+		t.Errorf("content = %q, want %q", data, "new")
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode()&0o200 != 0 {
+		t.Errorf("mode = %v, want the read-only attribute set", info.Mode())
+	}
+	if got := dirEntryNames(t, dir); !slices.Equal(got, []string{"out.json"}) {
+		t.Errorf("dir entries = %v, want [out.json]", got)
+	}
+}
+
 // heldTarget is an exclusive handle on path that can be released at most once
 // from any goroutine.
 type heldTarget struct {
