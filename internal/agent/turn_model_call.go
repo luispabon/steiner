@@ -70,7 +70,6 @@ func (p *turnProgressor) executeModelCall(ctx context.Context, state RunState, a
 	state.PendingAssistant = PendingAssistant{}
 
 	endTime := time.Now()
-	durationMs := endTime.Sub(startTime).Milliseconds()
 
 	state.LastMainRequest = LastMainRequest{
 		At:             requestAt,
@@ -79,7 +78,7 @@ func (p *turnProgressor) executeModelCall(ctx context.Context, state RunState, a
 		PromptCacheKey: p.request.PromptCacheKey,
 	}
 
-	response = p.normalizeModelResponse(state, turn, response)
+	response = p.normalizeModelResponse(turn, response)
 	p.lastUsage = response.Usage
 	p.observeStatefulUsage(response.Usage)
 	state.ParentUsage = newParentUsage(p.request, response.Usage)
@@ -91,41 +90,78 @@ func (p *turnProgressor) executeModelCall(ctx context.Context, state RunState, a
 	state.Lineage = state.Lineage.WithCurrentMessages(stripDeferredReadImages(state.Lineage.SummaryPrefixStrippedMessages(), p.visionSubAgentAvailable()))
 	state.Conversation = state.Lineage.FullMessages()
 
-	ttftMs := durationMs
-	if !firstChunkTime.IsZero() {
-		ttftMs = firstChunkTime.Sub(startTime).Milliseconds()
-	}
-	var outputTPS float64
-	if durationMs > 0 && turnTokens > 0 {
-		outputTPS = float64(turnTokens) / (float64(durationMs) / 1000.0)
-	}
-
-	// A positive prompt cache TTL enables the cache expiry estimate: the cache
-	// is cold once the TTL has passed since this request. Zero disables it.
-	var cacheColdAt time.Time
-	if p.request.PromptCacheTTL > 0 {
-		cacheColdAt = requestAt.Add(p.request.PromptCacheTTL)
-	}
-
-	emitEvent(p.request.Events, output.NewModelCallFinishedEvent(output.ModelCallFinishedParams{
-		Turn:                     turn,
-		Model:                    p.request.ResolvedModel.BackendModelID,
-		FinishReason:             response.FinishReason,
-		ToolCalls:                len(response.Message.ToolCalls),
-		CompletionTokens:         turnTokens,
-		PromptTokens:             promptUsageTokens(response.Usage),
-		CacheReadTokens:          cacheReadUsageTokens(response.Usage),
-		CacheCreateTokens:        cacheCreateUsageTokens(response.Usage),
-		CacheReportedInputTokens: cacheReportedInputTokens(response.Usage),
-		DurationMs:               durationMs,
-		TTFTMs:                   ttftMs,
-		OutputTPS:                outputTPS,
-		Success:                  true,
-		CacheColdAt:              cacheColdAt,
-	}))
+	timing := modelCallTiming(startTime, endTime, firstChunkTime, requestAt, turnTokens, p.request.PromptCacheTTL)
+	emitEvent(p.request.Events, output.NewModelCallFinishedEvent(p.modelCallFinishedParams(turn, &response, turnTokens, timing, nil)))
 	if content := strings.TrimSpace(response.Message.Content); content != "" || len(response.Message.ToolCalls) > 0 {
 		emitEvent(p.request.Events, output.NewAssistantMessageEvent(turn, string(response.Message.Role), response.Message.Content))
 	}
+	commitAssistantTurn(&state, turn, response)
+
+	if len(response.Message.ToolCalls) == 0 {
+		return p.finishAssistantOnlyTurn(state), nil
+	}
+
+	return turnOutcome{State: state}, &response
+}
+
+// modelCallMetrics holds the timing values reported on a model call's finished
+// event.
+type modelCallMetrics struct {
+	durationMs  int64
+	ttftMs      int64
+	outputTPS   float64
+	cacheColdAt time.Time
+}
+
+// modelCallTiming derives a call's duration, time to first token, output rate
+// and cache expiry from the real-clock samples taken around the provider call.
+func modelCallTiming(startTime, endTime, firstChunkTime, requestAt time.Time, turnTokens int, cacheTTL time.Duration) modelCallMetrics {
+	metrics := modelCallMetrics{durationMs: endTime.Sub(startTime).Milliseconds()}
+	metrics.ttftMs = metrics.durationMs
+	if !firstChunkTime.IsZero() {
+		metrics.ttftMs = firstChunkTime.Sub(startTime).Milliseconds()
+	}
+	if metrics.durationMs > 0 && turnTokens > 0 {
+		metrics.outputTPS = float64(turnTokens) / (float64(metrics.durationMs) / 1000.0)
+	}
+	// A positive prompt cache TTL enables the cache expiry estimate: the cache
+	// is cold once the TTL has passed since this request. Zero disables it.
+	if cacheTTL > 0 {
+		metrics.cacheColdAt = requestAt.Add(cacheTTL)
+	}
+	return metrics
+}
+
+// modelCallFinishedParams builds the payload shared by the success, cancellation
+// and error paths. A nil response leaves the success metrics zero, as the
+// cancellation and error paths report them.
+func (p *turnProgressor) modelCallFinishedParams(turn int, response *provider.ChatResponse, turnTokens int, timing modelCallMetrics, err error) output.ModelCallFinishedParams {
+	params := output.ModelCallFinishedParams{
+		Turn:    turn,
+		Model:   p.request.ResolvedModel.BackendModelID,
+		Err:     err,
+		Success: response != nil && err == nil,
+	}
+	if response == nil {
+		return params
+	}
+	params.FinishReason = response.FinishReason
+	params.ToolCalls = len(response.Message.ToolCalls)
+	params.CompletionTokens = turnTokens
+	params.PromptTokens = promptUsageTokens(response.Usage)
+	params.CacheReadTokens = cacheReadUsageTokens(response.Usage)
+	params.CacheCreateTokens = cacheCreateUsageTokens(response.Usage)
+	params.CacheReportedInputTokens = cacheReportedInputTokens(response.Usage)
+	params.DurationMs = timing.durationMs
+	params.TTFTMs = timing.ttftMs
+	params.OutputTPS = timing.outputTPS
+	params.CacheColdAt = timing.cacheColdAt
+	return params
+}
+
+// commitAssistantTurn appends a non-empty assistant turn to the conversation
+// and lineage.
+func commitAssistantTurn(state *RunState, turn int, response provider.ChatResponse) {
 	assistant := fromProviderMessage(response.Message)
 	assistant.Turn = turn
 	assistant = stampMessageTimestamp(assistant)
@@ -133,20 +169,11 @@ func (p *turnProgressor) executeModelCall(ctx context.Context, state RunState, a
 		state.Conversation = append(state.Conversation, assistant)
 		state.Lineage = state.Lineage.WithAppendedMessages([]Message{assistant})
 	}
-
-	if len(response.Message.ToolCalls) == 0 {
-		return p.finishAssistantOnlyTurn(ctx, state, turn, response), nil
-	}
-
-	return turnOutcome{State: state}, &response
 }
 
 func (p *turnProgressor) handleModelCallError(ctx context.Context, state RunState, turn int, err error) turnOutcome {
 	if cancelled, ok := contextCancellationState(ctx, state); ok {
-		emitEvent(p.request.Events, output.NewModelCallFinishedEvent(output.ModelCallFinishedParams{
-			Turn:  turn,
-			Model: p.request.ResolvedModel.BackendModelID,
-		}))
+		emitEvent(p.request.Events, output.NewModelCallFinishedEvent(p.modelCallFinishedParams(turn, nil, 0, modelCallMetrics{}, nil)))
 		emitStop(p.request.Events, cancelled, nil)
 		return turnOutcome{State: cancelled, Stop: true}
 	}
@@ -154,16 +181,12 @@ func (p *turnProgressor) handleModelCallError(ctx context.Context, state RunStat
 		err = limitTimeoutError(ctx, p.limitTimeout(ctx))
 	}
 	state.StopReason = StopReasonError
-	emitEvent(p.request.Events, output.NewModelCallFinishedEvent(output.ModelCallFinishedParams{
-		Turn:  turn,
-		Model: p.request.ResolvedModel.BackendModelID,
-		Err:   err,
-	}))
+	emitEvent(p.request.Events, output.NewModelCallFinishedEvent(p.modelCallFinishedParams(turn, nil, 0, modelCallMetrics{}, err)))
 
 	return turnOutcome{State: state, Stop: true, Error: err}
 }
 
-func (p *turnProgressor) normalizeModelResponse(_ RunState, turn int, response provider.ChatResponse) provider.ChatResponse {
+func (p *turnProgressor) normalizeModelResponse(turn int, response provider.ChatResponse) provider.ChatResponse {
 	if response.Message.Role == "" {
 		response.Message.Role = provider.MessageRoleAssistant
 	}
@@ -230,7 +253,7 @@ func (p *turnProgressor) finalizeModelCallState(state RunState, turn int, respon
 	return state, turnTokens
 }
 
-func (p *turnProgressor) finishAssistantOnlyTurn(_ context.Context, state RunState, _ int, _ provider.ChatResponse) turnOutcome {
+func (p *turnProgressor) finishAssistantOnlyTurn(state RunState) turnOutcome {
 	state.StopReason = StopReasonComplete
 	state.Conversation = stripImagesFromMessages(state.Conversation, p.visionSubAgentAvailable())
 	state.Lineage = state.Lineage.WithCurrentMessages(stripImagesFromMessages(state.Lineage.SummaryPrefixStrippedMessages(), p.visionSubAgentAvailable()))

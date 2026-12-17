@@ -168,49 +168,38 @@ type compactionDiagnosticsParams struct {
 	stages                   []output.ContextCompactionStage
 }
 
+// compactionDiagnosticsValues holds the values derived once for both the
+// compaction diagnostics event and its session health event.
+type compactionDiagnosticsValues struct {
+	escalation              compactionEscalation
+	retainedUserMessages    int
+	retainedSubAgentResults int
+	retainedUnits           int
+	summaryBody             string
+	cacheReadTokens         int
+	inputTokens             int
+	cacheCreateTokens       int
+	notes                   []string
+}
+
 func emitCompactionDiagnostics(sink output.EventSink, params compactionDiagnosticsParams) {
 	if sink == nil {
 		return
 	}
-	var cacheReadTokens, inputTokens, cacheCreateTokens int
-	if params.usage != nil {
-		cacheReadTokens = params.usage.CacheReadInputTokens
-		inputTokens = params.usage.NonCachedPromptTokens()
-		cacheCreateTokens = params.usage.CacheCreationInputTokens
-	}
-
-	escalation := compactionEscalationForFit(params.compactionCount, params.afterFit)
-	retainedUserMessages, retainedSubAgentResults := countRetainedUserMessages(params.retainedMessages)
-	retainedUnits := len(splitCompactionTurns(params.retainedMessages))
-	// SummaryBytes measures the summary text alone. The verbatim request block
-	// has its own reported size, whether the block was kept or dropped.
-	summaryBody, _, _ := SplitRequestBlock(params.summaryText)
-	notes := []string{
-		fmt.Sprintf("source generation=%d view=%s", params.candidate.GenerationID, params.candidate.View),
-		fmt.Sprintf("mode=%s", params.mode),
-		fmt.Sprintf("before prompt_tokens=%d context_usage_percent=%.0f%%", params.beforeFit.EstimatedPromptTokens, params.beforeFit.PromptUsage*100),
-		fmt.Sprintf("after prompt_tokens=%d context_usage_percent=%.0f%%", params.afterFit.EstimatedPromptTokens, params.afterFit.PromptUsage*100),
-		fmt.Sprintf("retained_units=%d", retainedUnits),
-		fmt.Sprintf("request_block=%s", params.requestBlock),
-		fmt.Sprintf("summary_token_budget=%d", params.summaryTokenBudget),
-		fmt.Sprintf("threshold_achieved=%t", compactionThresholdAchieved(params.afterFit)),
-	}
-	if params.promptText != "" {
-		notes = append(notes, "prompt="+params.promptText)
-	}
+	values := compactionDiagnosticsSummary(params)
 	emitEvent(sink, output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
 		Kind:                      "compaction",
 		Scope:                     "conversation",
 		Turn:                      params.turn,
-		Severity:                  escalation.Severity,
-		SessionState:              escalation.SessionState,
+		Severity:                  values.escalation.Severity,
+		SessionState:              values.escalation.SessionState,
 		CompactionCount:           params.compactionCount,
-		RestartGuidance:           escalation.RestartGuidance,
+		RestartGuidance:           values.escalation.RestartGuidance,
 		SummarizedMessages:        params.summarizedMessages,
 		RetainedMessages:          len(params.retainedMessages),
-		RetainedUnits:             retainedUnits,
-		RetainedUserMessages:      retainedUserMessages,
-		RetainedSubAgentResults:   retainedSubAgentResults,
+		RetainedUnits:             values.retainedUnits,
+		RetainedUserMessages:      values.retainedUserMessages,
+		RetainedSubAgentResults:   values.retainedSubAgentResults,
 		RequestBlock:              params.requestBlock,
 		RequestBlockBytes:         params.requestBlockBytes,
 		SummaryTitle:              "compacted conversation history",
@@ -218,10 +207,10 @@ func emitCompactionDiagnostics(sink output.EventSink, params compactionDiagnosti
 		SummaryText:               params.summaryText,
 		SummaryTruncated:          params.summaryTruncated,
 		SummaryCondensed:          params.summaryCondensed,
-		SummaryBytes:              len(summaryBody),
-		CacheReadTokens:           cacheReadTokens,
-		InputTokens:               inputTokens,
-		CacheCreateTokens:         cacheCreateTokens,
+		SummaryBytes:              len(values.summaryBody),
+		CacheReadTokens:           values.cacheReadTokens,
+		InputTokens:               values.inputTokens,
+		CacheCreateTokens:         values.cacheCreateTokens,
 		CacheReportedInputTokens:  params.cacheReportedInputTokens,
 		Mode:                      string(params.mode),
 		BeforePromptTokens:        params.beforeFit.EstimatedPromptTokens,
@@ -246,16 +235,55 @@ func emitCompactionDiagnostics(sink output.EventSink, params compactionDiagnosti
 		FallbackStatus:            params.fallbackStatus,
 		FallbackReason:            params.fallbackReason,
 		Stages:                    params.stages,
-		Notes:                     notes,
+		Notes:                     values.notes,
 	}))
+	emitSessionHealthForCompaction(sink, params, values)
+}
+
+// compactionDiagnosticsSummary derives the escalation, retained counts, cache
+// tokens and notes shared by the compaction diagnostics and session health
+// events.
+func compactionDiagnosticsSummary(params compactionDiagnosticsParams) compactionDiagnosticsValues {
+	var values compactionDiagnosticsValues
+	if params.usage != nil {
+		values.cacheReadTokens = params.usage.CacheReadInputTokens
+		values.inputTokens = params.usage.NonCachedPromptTokens()
+		values.cacheCreateTokens = params.usage.CacheCreationInputTokens
+	}
+
+	values.escalation = compactionEscalationForFit(params.compactionCount, params.afterFit)
+	values.retainedUserMessages, values.retainedSubAgentResults = countRetainedUserMessages(params.retainedMessages)
+	values.retainedUnits = len(splitCompactionTurns(params.retainedMessages))
+	// SummaryBytes measures the summary text alone. The verbatim request block
+	// has its own reported size, whether the block was kept or dropped.
+	values.summaryBody, _, _ = SplitRequestBlock(params.summaryText)
+	values.notes = []string{
+		fmt.Sprintf("source generation=%d view=%s", params.candidate.GenerationID, params.candidate.View),
+		fmt.Sprintf("mode=%s", params.mode),
+		fmt.Sprintf("before prompt_tokens=%d context_usage_percent=%.0f%%", params.beforeFit.EstimatedPromptTokens, params.beforeFit.PromptUsage*100),
+		fmt.Sprintf("after prompt_tokens=%d context_usage_percent=%.0f%%", params.afterFit.EstimatedPromptTokens, params.afterFit.PromptUsage*100),
+		fmt.Sprintf("retained_units=%d", values.retainedUnits),
+		fmt.Sprintf("request_block=%s", params.requestBlock),
+		fmt.Sprintf("summary_token_budget=%d", params.summaryTokenBudget),
+		fmt.Sprintf("threshold_achieved=%t", compactionThresholdAchieved(params.afterFit)),
+	}
+	if params.promptText != "" {
+		values.notes = append(values.notes, "prompt="+params.promptText)
+	}
+	return values
+}
+
+// emitSessionHealthForCompaction emits the session health event that follows a
+// compaction diagnostics event.
+func emitSessionHealthForCompaction(sink output.EventSink, params compactionDiagnosticsParams, values compactionDiagnosticsValues) {
 	emitEvent(sink, output.NewContextSessionHealthEvent(output.ContextSessionHealthParams{
 		Scope:           "conversation",
 		Turn:            params.turn,
 		CompactionCount: params.compactionCount,
-		Severity:        escalation.Severity,
-		SessionState:    escalation.SessionState,
-		RestartGuidance: escalation.RestartGuidance,
-		Notes:           notes,
+		Severity:        values.escalation.Severity,
+		SessionState:    values.escalation.SessionState,
+		RestartGuidance: values.escalation.RestartGuidance,
+		Notes:           values.notes,
 	}))
 }
 

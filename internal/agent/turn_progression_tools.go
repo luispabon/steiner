@@ -61,7 +61,7 @@ func (p *turnProgressor) executeToolCalls(ctx context.Context, state RunState, r
 			i += n
 		}
 	}
-	outcome := p.finalizeToolTurn(ctx, state, turn, response)
+	outcome := p.finalizeToolTurn(state)
 	p.commitToolResponse()
 	if stopped, ok := p.stopOnRepeatedFailure(outcome.State); ok {
 		return stopped
@@ -316,7 +316,7 @@ func liveConversationSnapshot(state RunState) []provider.Message {
 	return ToReplaySafeProviderMessages(conv)
 }
 
-func (p *turnProgressor) finalizeToolTurn(_ context.Context, state RunState, _ int, _ provider.ChatResponse) turnOutcome {
+func (p *turnProgressor) finalizeToolTurn(state RunState) turnOutcome {
 	messages := state.Lineage.SummaryPrefixStrippedMessages()
 	if p.request.VisionCapabilities != nil {
 		messages = stripImagesFromMessagesExceptDeferredRead(messages, p.visionSubAgentAvailable())

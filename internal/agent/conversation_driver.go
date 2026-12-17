@@ -172,6 +172,12 @@ func (d *ConversationDriver) step(ctx context.Context) bool {
 		parts = d.opts.PrepareTurn(ctx, conv)
 	}
 
+	return d.startRunLocked(ctx, between, parts)
+}
+
+// startRunLocked reacquires d.mu after the PrepareTurn gap and either settles
+// buffered items or starts a run. It reports whether more work may be ready.
+func (d *ConversationDriver) startRunLocked(ctx context.Context, between bool, parts DeliveryParts) bool {
 	d.mu.Lock()
 	if d.closing {
 		d.unlockEmit()
@@ -204,15 +210,7 @@ func (d *ConversationDriver) step(ctx context.Context) bool {
 	d.epoch++
 	runCtx, cancel := context.WithCancel(ctx)
 	d.cancel = cancel
-	in := DriverRunInput{
-		Conversation:     slices.Clone(d.conv),
-		Lineage:          d.lineage.Clone(),
-		DrainInbox:       d.drainForRun,
-		PendingSubAgents: d.pendingFn(),
-		MaxTokens:        d.runMaxTokensLocked(),
-		ParentUsage:      d.carriedParentUsageLocked(),
-		LastMainRequest:  d.lastMainRequest,
-	}
+	in := d.prepareRunInputLocked()
 	snap := d.snapshotLocked()
 	d.unlockEmit()
 	if drain.Message.PendingImageDelivery() != nil {
@@ -234,6 +232,20 @@ func (d *ConversationDriver) step(ctx context.Context) bool {
 	cancel()
 	d.finish(ctx, out, err)
 	return true
+}
+
+// prepareRunInputLocked builds the run input from the current conversation. The
+// caller must hold d.mu; it neither acquires nor releases the lock.
+func (d *ConversationDriver) prepareRunInputLocked() DriverRunInput {
+	return DriverRunInput{
+		Conversation:     slices.Clone(d.conv),
+		Lineage:          d.lineage.Clone(),
+		DrainInbox:       d.drainForRun,
+		PendingSubAgents: d.pendingFn(),
+		MaxTokens:        d.runMaxTokensLocked(),
+		ParentUsage:      d.carriedParentUsageLocked(),
+		LastMainRequest:  d.lastMainRequest,
+	}
 }
 
 // announceConsumedLocked queues the acknowledgements for the items a drain
