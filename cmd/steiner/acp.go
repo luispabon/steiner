@@ -159,7 +159,7 @@ func acpCodexLogin(stderr io.Writer) func(context.Context) error {
 // acpTrustProcessWide honors the CLI project-trust escape hatches for the whole
 // ACP process.
 func acpTrustProcessWide(flags *cliFlags) bool {
-	return flags.trustProjectConfig || envTruthy(os.Getenv(trustProjectConfigEnv))
+	return flags.trustProjectConfig || config.EnvTruthy(os.Getenv(trustProjectConfigEnv))
 }
 
 // acpConfigLoader loads configuration anchored at root with the trust decision

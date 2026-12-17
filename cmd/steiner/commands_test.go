@@ -183,10 +183,12 @@ models:
 // untrusted project without prompting: it shows a "NOT trusted" header but
 // still prints the project's overridden values.
 func TestCommandsConfigUntrustedProject(t *testing.T) {
-	oldTrustDialog := runTrustDialog
-	t.Cleanup(func() { runTrustDialog = oldTrustDialog })
-	runTrustDialog = func(context.Context, tui.DialogIO, config.ProjectInspection) (tui.TrustChoice, error) {
-		t.Fatal("steiner config must never show the trust dialog")
+	oldTrustFlow := runTrustFlow
+	t.Cleanup(func() { runTrustFlow = oldTrustFlow })
+	runTrustFlow = func(_ context.Context, _ tui.DialogIO, _ config.ProjectInspection, opts tui.TrustFlowOptions) (tui.TrustChoice, error) {
+		if opts.Prompt {
+			t.Fatal("steiner config must never show the trust dialog")
+		}
 		return tui.TrustDeny, nil
 	}
 
@@ -479,14 +481,16 @@ func TestCommandsConfigCLISetLeavesTrustUnchanged(t *testing.T) {
 	setUserHome(t, home)
 	t.Setenv(trustProjectConfigEnv, "")
 	oldInteractive := isInteractiveTerminal
-	oldTrustDialog := runTrustDialog
+	oldTrustFlow := runTrustFlow
 	t.Cleanup(func() {
 		isInteractiveTerminal = oldInteractive
-		runTrustDialog = oldTrustDialog
+		runTrustFlow = oldTrustFlow
 	})
 	isInteractiveTerminal = func() bool { return false }
-	runTrustDialog = func(context.Context, tui.DialogIO, config.ProjectInspection) (tui.TrustChoice, error) {
-		t.Fatal("steiner config must never show the trust dialog")
+	runTrustFlow = func(_ context.Context, _ tui.DialogIO, _ config.ProjectInspection, opts tui.TrustFlowOptions) (tui.TrustChoice, error) {
+		if opts.Prompt {
+			t.Fatal("steiner config must never show the trust dialog")
+		}
 		return tui.TrustDeny, nil
 	}
 
@@ -627,14 +631,16 @@ func TestLoadRuntimeConfigCLISetDoesNotBypassTrust(t *testing.T) {
 	setUserHome(t, home)
 	t.Setenv(trustProjectConfigEnv, "")
 	oldInteractive := isInteractiveTerminal
-	oldTrustDialog := runTrustDialog
+	oldTrustFlow := runTrustFlow
 	t.Cleanup(func() {
 		isInteractiveTerminal = oldInteractive
-		runTrustDialog = oldTrustDialog
+		runTrustFlow = oldTrustFlow
 	})
 	isInteractiveTerminal = func() bool { return false }
-	runTrustDialog = func(context.Context, tui.DialogIO, config.ProjectInspection) (tui.TrustChoice, error) {
-		t.Fatal("non-interactive trust resolution must not show the dialog")
+	runTrustFlow = func(_ context.Context, _ tui.DialogIO, _ config.ProjectInspection, opts tui.TrustFlowOptions) (tui.TrustChoice, error) {
+		if opts.Prompt {
+			t.Fatal("non-interactive trust resolution must not show the dialog")
+		}
 		return tui.TrustDeny, nil
 	}
 

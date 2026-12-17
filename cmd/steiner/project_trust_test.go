@@ -27,20 +27,33 @@ func withProjectTrustSeams(t *testing.T) {
 	// prompt; clear it here so these tests exercise the real precedence.
 	t.Setenv(trustProjectConfigEnv, "")
 	oldInteractive := isInteractiveTerminal
-	oldTrustDialog := runTrustDialog
-	oldNoticeDialog := runNoticeDialog
+	oldTrustFlow := runTrustFlow
 	oldInspect := inspectProject
 	oldTrust := trustProject
 	oldNow := nowFunc
 	t.Cleanup(func() {
 		isInteractiveTerminal = oldInteractive
-		runTrustDialog = oldTrustDialog
-		runNoticeDialog = oldNoticeDialog
+		runTrustFlow = oldTrustFlow
 		inspectProject = oldInspect
 		trustProject = oldTrust
 		nowFunc = oldNow
 	})
 }
+
+// stubTrustFlow replaces the trust flow seam with a fixed choice and records
+// the options it received.
+func stubTrustFlow(t *testing.T, choice tui.TrustChoice, got *tui.TrustFlowOptions) {
+	t.Helper()
+	runTrustFlow = func(_ context.Context, _ tui.DialogIO, _ config.ProjectInspection, opts tui.TrustFlowOptions) (tui.TrustChoice, error) {
+		*got = opts
+		return choice, nil
+	}
+}
+
+// errorWriter fails every write so checked write paths can be tested.
+type errorWriter struct{}
+
+func (errorWriter) Write([]byte) (int, error) { return 0, errors.New("write failed") }
 
 func TestEnsureProjectTrust(t *testing.T) {
 	t.Run("stored trusted", func(t *testing.T) {
@@ -49,10 +62,8 @@ func TestEnsureProjectTrust(t *testing.T) {
 		inspectProject = func(config.LoadOptions) (config.ProjectInspection, error) {
 			return config.ProjectInspection{ProjectRoot: "/proj", Trusted: true}, nil
 		}
-		runTrustDialog = func(context.Context, tui.DialogIO, config.ProjectInspection) (tui.TrustChoice, error) {
-			t.Fatal("trust dialog must not be called when already trusted")
-			return tui.TrustDeny, nil
-		}
+		var gotOpts tui.TrustFlowOptions
+		stubTrustFlow(t, tui.TrustDeny, &gotOpts)
 		trustProject = func(config.LoadOptions, string, time.Time) error {
 			t.Fatal("trustProject must not be called for stored trust")
 			return nil
@@ -67,8 +78,11 @@ func TestEnsureProjectTrust(t *testing.T) {
 		if flags.projectTrust != config.ProjectTrustTrusted {
 			t.Fatalf("projectTrust = %v, want trusted", flags.projectTrust)
 		}
-		if flags.trustSource != "stored" {
+		if flags.trustSource != config.TrustSourceStored {
 			t.Fatalf("trustSource = %q, want stored", flags.trustSource)
+		}
+		if gotOpts.Prompt {
+			t.Fatalf("flow options = %+v, want no prompt for stored trust", gotOpts)
 		}
 	})
 
@@ -153,9 +167,8 @@ func TestEnsureProjectTrust(t *testing.T) {
 			trustedRoot = root
 			return nil
 		}
-		runTrustDialog = func(context.Context, tui.DialogIO, config.ProjectInspection) (tui.TrustChoice, error) {
-			return tui.TrustAlways, nil
-		}
+		var gotOpts tui.TrustFlowOptions
+		stubTrustFlow(t, tui.TrustAlways, &gotOpts)
 
 		var stderr bytes.Buffer
 		cmd := newTrustTestCommand(&stderr)
@@ -166,8 +179,11 @@ func TestEnsureProjectTrust(t *testing.T) {
 		if trustedRoot != "/proj" {
 			t.Fatalf("trustProject called with root = %q, want /proj", trustedRoot)
 		}
-		if flags.trustSource != "always" {
+		if flags.trustSource != config.TrustSourceAlways {
 			t.Fatalf("trustSource = %q, want always", flags.trustSource)
+		}
+		if !gotOpts.Interactive || !gotOpts.Prompt {
+			t.Fatalf("flow options = %+v, want interactive prompt", gotOpts)
 		}
 	})
 
@@ -181,9 +197,8 @@ func TestEnsureProjectTrust(t *testing.T) {
 			t.Fatal("trustProject must not be called for a session trust")
 			return nil
 		}
-		runTrustDialog = func(context.Context, tui.DialogIO, config.ProjectInspection) (tui.TrustChoice, error) {
-			return tui.TrustSession, nil
-		}
+		var gotOpts tui.TrustFlowOptions
+		stubTrustFlow(t, tui.TrustSession, &gotOpts)
 
 		var stderr bytes.Buffer
 		cmd := newTrustTestCommand(&stderr)
@@ -191,8 +206,11 @@ func TestEnsureProjectTrust(t *testing.T) {
 		if err := ensureProjectTrust(cmd, flags); err != nil {
 			t.Fatalf("ensureProjectTrust() error = %v", err)
 		}
-		if flags.trustSource != "session" {
+		if flags.trustSource != config.TrustSourceSession {
 			t.Fatalf("trustSource = %q, want session", flags.trustSource)
+		}
+		if !gotOpts.Prompt {
+			t.Fatalf("flow options = %+v, want prompt", gotOpts)
 		}
 	})
 
@@ -202,9 +220,8 @@ func TestEnsureProjectTrust(t *testing.T) {
 		inspectProject = func(config.LoadOptions) (config.ProjectInspection, error) {
 			return config.ProjectInspection{ProjectRoot: "/proj"}, nil
 		}
-		runTrustDialog = func(context.Context, tui.DialogIO, config.ProjectInspection) (tui.TrustChoice, error) {
-			return tui.TrustDeny, nil
-		}
+		var gotOpts tui.TrustFlowOptions
+		stubTrustFlow(t, tui.TrustDeny, &gotOpts)
 
 		var stderr bytes.Buffer
 		cmd := newTrustTestCommand(&stderr)
@@ -212,6 +229,9 @@ func TestEnsureProjectTrust(t *testing.T) {
 		err := ensureProjectTrust(cmd, flags)
 		if err == nil || !strings.Contains(err.Error(), "project not trusted:") {
 			t.Fatalf("error = %v, want project not trusted", err)
+		}
+		if !gotOpts.Prompt {
+			t.Fatalf("flow options = %+v, want prompt", gotOpts)
 		}
 	})
 
@@ -240,10 +260,8 @@ func TestEnsureProjectTrust(t *testing.T) {
 		inspectProject = func(config.LoadOptions) (config.ProjectInspection, error) {
 			return config.ProjectInspection{ProjectRoot: "/proj"}, nil
 		}
-		runTrustDialog = func(context.Context, tui.DialogIO, config.ProjectInspection) (tui.TrustChoice, error) {
-			t.Fatal("trust dialog must not be called with --exec")
-			return tui.TrustDeny, nil
-		}
+		var gotOpts tui.TrustFlowOptions
+		stubTrustFlow(t, tui.TrustDeny, &gotOpts)
 
 		var stderr bytes.Buffer
 		cmd := newTrustTestCommand(&stderr)
@@ -252,21 +270,22 @@ func TestEnsureProjectTrust(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "--trust-project-config") {
 			t.Fatalf("error = %v, want non-interactive error", err)
 		}
+		if gotOpts.Interactive || gotOpts.Prompt {
+			t.Fatalf("flow options = %+v, want non-interactive without prompt", gotOpts)
+		}
 	})
 
-	t.Run("store notice interactive shown via notice dialog before trust dialog", func(t *testing.T) {
+	t.Run("store notice reaches the flow alongside the prompt", func(t *testing.T) {
 		withProjectTrustSeams(t)
 		isInteractiveTerminal = func() bool { return true }
 		inspectProject = func(config.LoadOptions) (config.ProjectInspection, error) {
 			return config.ProjectInspection{ProjectRoot: "/proj", StoreNotice: "trust store was corrupt and reset"}, nil
 		}
-		var noticeCalledFirst, dialogCalled bool
-		runNoticeDialog = func(context.Context, tui.DialogIO, string, string) error {
-			noticeCalledFirst = !dialogCalled
-			return nil
-		}
-		runTrustDialog = func(context.Context, tui.DialogIO, config.ProjectInspection) (tui.TrustChoice, error) {
-			dialogCalled = true
+		var gotInsp config.ProjectInspection
+		var gotOpts tui.TrustFlowOptions
+		runTrustFlow = func(_ context.Context, _ tui.DialogIO, insp config.ProjectInspection, opts tui.TrustFlowOptions) (tui.TrustChoice, error) {
+			gotInsp = insp
+			gotOpts = opts
 			return tui.TrustSession, nil
 		}
 
@@ -276,11 +295,30 @@ func TestEnsureProjectTrust(t *testing.T) {
 		if err := ensureProjectTrust(cmd, flags); err != nil {
 			t.Fatalf("ensureProjectTrust() error = %v", err)
 		}
-		if !dialogCalled {
-			t.Fatal("expected trust dialog to be called")
+		if gotInsp.StoreNotice != "trust store was corrupt and reset" {
+			t.Fatalf("flow inspection StoreNotice = %q, want the store notice", gotInsp.StoreNotice)
 		}
-		if !noticeCalledFirst {
-			t.Fatal("expected notice dialog to run before the trust dialog")
+		if !gotOpts.Interactive || !gotOpts.Prompt {
+			t.Fatalf("flow options = %+v, want interactive prompt", gotOpts)
+		}
+	})
+
+	t.Run("flow error precedes the untrusted-project error", func(t *testing.T) {
+		withProjectTrustSeams(t)
+		isInteractiveTerminal = func() bool { return false }
+		inspectProject = func(config.LoadOptions) (config.ProjectInspection, error) {
+			return config.ProjectInspection{ProjectRoot: "/proj", StoreNotice: "trust store was corrupt and reset"}, nil
+		}
+		wantErr := errors.New("notice boom")
+		runTrustFlow = func(context.Context, tui.DialogIO, config.ProjectInspection, tui.TrustFlowOptions) (tui.TrustChoice, error) {
+			return tui.TrustDeny, wantErr
+		}
+
+		var stderr bytes.Buffer
+		cmd := newTrustTestCommand(&stderr)
+		flags := &cliFlags{}
+		if err := ensureProjectTrust(cmd, flags); !errors.Is(err, wantErr) {
+			t.Fatalf("error = %v, want the flow error %v", err, wantErr)
 		}
 	})
 
@@ -289,10 +327,6 @@ func TestEnsureProjectTrust(t *testing.T) {
 		isInteractiveTerminal = func() bool { return false }
 		inspectProject = func(config.LoadOptions) (config.ProjectInspection, error) {
 			return config.ProjectInspection{ProjectRoot: "/proj", Trusted: true, StoreNotice: "trust store was corrupt and reset"}, nil
-		}
-		runNoticeDialog = func(context.Context, tui.DialogIO, string, string) error {
-			t.Fatal("notice dialog must not be called when non-interactive")
-			return nil
 		}
 
 		var stderr bytes.Buffer
@@ -303,6 +337,49 @@ func TestEnsureProjectTrust(t *testing.T) {
 		}
 		if !strings.Contains(stderr.String(), "trust store was corrupt and reset") {
 			t.Fatalf("stderr = %q, want the store notice", stderr.String())
+		}
+	})
+
+	t.Run("store notice non-interactive precedes the untrusted error", func(t *testing.T) {
+		withProjectTrustSeams(t)
+		isInteractiveTerminal = func() bool { return false }
+		inspectProject = func(config.LoadOptions) (config.ProjectInspection, error) {
+			return config.ProjectInspection{ProjectRoot: "/proj", StoreNotice: "trust store was corrupt and reset"}, nil
+		}
+
+		var stderr bytes.Buffer
+		cmd := newTrustTestCommand(&stderr)
+		flags := &cliFlags{}
+		err := ensureProjectTrust(cmd, flags)
+		if err == nil || !strings.Contains(err.Error(), "--trust-project-config") {
+			t.Fatalf("error = %v, want the untrusted-project error", err)
+		}
+		if !strings.Contains(stderr.String(), "trust store was corrupt and reset") {
+			t.Fatalf("stderr = %q, want the store notice before the error", stderr.String())
+		}
+	})
+
+	t.Run("flag notice write failure is reported", func(t *testing.T) {
+		withProjectTrustSeams(t)
+		isInteractiveTerminal = func() bool { return false }
+		inspectProject = func(config.LoadOptions) (config.ProjectInspection, error) {
+			return config.ProjectInspection{ProjectRoot: "/proj"}, nil
+		}
+		trustProject = func(config.LoadOptions, string, time.Time) error {
+			t.Fatal("trustProject must not be called for the flag path")
+			return nil
+		}
+
+		cmd := &cobra.Command{}
+		cmd.SetContext(context.Background())
+		cmd.SetErr(errorWriter{})
+		flags := &cliFlags{trustProjectConfig: true}
+		err := ensureProjectTrust(cmd, flags)
+		if err == nil || !strings.Contains(err.Error(), "write trust notice") {
+			t.Fatalf("error = %v, want a trust notice write error", err)
+		}
+		if flags.trustResolved {
+			t.Fatal("trustResolved = true after a notice write failure")
 		}
 	})
 
