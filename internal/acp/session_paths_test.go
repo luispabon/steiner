@@ -1,6 +1,7 @@
 package acp
 
 import (
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -32,7 +33,7 @@ func TestCanonicalExistingAbsDirs(t *testing.T) {
 	}{
 		{name: "empty message", raw: []string{" "}, opts: canonicalPathOptions{label: "extra root", emptyMessage: "extra root path is empty"}, wantErr: "extra root path is empty"},
 		{name: "relative", raw: []string{"rel"}, opts: canonicalPathOptions{prefix: "editor file io: ", label: "root"}, wantErr: "editor file io: root \"rel\" must be an absolute path"},
-		{name: "missing", raw: []string{filepath.Join(base, "missing")}, opts: canonicalPathOptions{label: "cwd"}, wantErr: "resolve cwd \"" + filepath.Join(base, "missing") + "\""},
+		{name: "missing", raw: []string{filepath.Join(base, "missing")}, opts: canonicalPathOptions{label: "cwd"}, wantErr: fmt.Sprintf("resolve cwd %q", filepath.Join(base, "missing"))},
 		{name: "not a directory", raw: []string{file}, opts: canonicalPathOptions{label: "extra root"}, wantErr: "is not a directory"},
 	}
 	for _, tt := range tests {
