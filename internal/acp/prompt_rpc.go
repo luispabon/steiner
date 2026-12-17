@@ -243,11 +243,8 @@ func finishPromptResponse(ctx context.Context, proto *sessionProtocol, res promp
 }
 
 func promptStopReason(outcome promptOutcome) sdk.StopReason {
-	reason := sdk.StopReason(outcome)
-	switch reason {
-	case sdk.StopReasonEndTurn, sdk.StopReasonMaxTokens, sdk.StopReasonMaxTurnRequests, sdk.StopReasonCancelled:
+	if reason, ok := promptOutcomeStopReasons[outcome]; ok {
 		return reason
-	default:
-		return sdk.StopReasonEndTurn
 	}
+	return sdk.StopReasonEndTurn
 }

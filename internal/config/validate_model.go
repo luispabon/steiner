@@ -119,16 +119,8 @@ func validateProvidersConfig(problems *validationProblems, providers map[string]
 func appendProviderProblems(problems *validationProblems, name string, p ProviderConfig) {
 	if p.Type == "" {
 		problems.addUnsafe(fmt.Sprintf("providers[%q].type is required", name))
-	} else {
-		switch p.Type {
-		case ProviderTypeOpenAICompat, ProviderTypeOllama, ProviderTypeLMStudio,
-			ProviderTypeOpenRouter, ProviderTypeOpenAI, ProviderTypeAnthropic,
-			ProviderTypeGemini, ProviderTypeLiteLLM, ProviderTypeCodex, ProviderTypeOpencodeGo, ProviderTypeOpencodeZen,
-			ProviderTypeMistral, ProviderTypeClaudeSubscription:
-			// valid
-		default:
-			problems.addUnsafe(fmt.Sprintf("providers[%q].type %q is not supported", name, p.Type))
-		}
+	} else if !p.Type.Valid() {
+		problems.addUnsafe(fmt.Sprintf("providers[%q].type %q is not supported", name, p.Type))
 	}
 	if providerNeedsBaseURL(p.Type) && strings.TrimSpace(p.BaseURL) == "" {
 		problems.addUnsafe(fmt.Sprintf("providers[%q].base_url is required", name))

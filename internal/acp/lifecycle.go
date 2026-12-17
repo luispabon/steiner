@@ -18,8 +18,10 @@ const (
 	// sessionCloseTimeout bounds host teardown for one RPC close and for the
 	// detached cleanup pass that runs after the connection ends.
 	sessionCloseTimeout = 5 * time.Second
-	// sessionNotFoundCode is the ACP Resource not found error code.
-	sessionNotFoundCode = -32002
+	// resourceNotFoundCode is the ACP Resource not found error code
+	// (sdk.ErrorCodeResourceNotFound), shared by unknown sessions and missing
+	// editor files.
+	resourceNotFoundCode = -32002
 	// sessionCreateAttempts bounds session ID collision retries on insert.
 	sessionCreateAttempts = 5
 )
@@ -43,7 +45,7 @@ func dependencyError(message string) *sdk.RequestError {
 // the error data, matching the ACP session not found shape.
 func sessionNotFoundError(id string) *sdk.RequestError {
 	return &sdk.RequestError{
-		Code:    sessionNotFoundCode,
+		Code:    resourceNotFoundCode,
 		Message: "Resource not found",
 		Data:    map[string]any{"sessionId": id},
 	}

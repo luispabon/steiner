@@ -63,7 +63,7 @@ func (c *fileHookClient) ReadTextFile(_ context.Context, req sdk.ReadTextFileReq
 	content, ok := c.buffers[req.Path]
 	c.mu.Unlock()
 	if !ok {
-		return sdk.ReadTextFileResponse{}, &sdk.RequestError{Code: editorResourceNotFoundCode, Message: "file not found"}
+		return sdk.ReadTextFileResponse{}, &sdk.RequestError{Code: resourceNotFoundCode, Message: "file not found"}
 	}
 	return sdk.ReadTextFileResponse{Content: content}, nil
 }

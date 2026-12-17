@@ -17,8 +17,8 @@ import (
 const trustToolCallID = "steiner-trust"
 
 var (
-	trustAllowOnceOption   = sdk.PermissionOptionId("allow_once")
-	trustAllowAlwaysOption = sdk.PermissionOptionId("allow_always")
+	trustAllowOnceOption   = sdk.PermissionOptionId(permissionOptionAllowOnceID)
+	trustAllowAlwaysOption = sdk.PermissionOptionId(permissionOptionAlwaysAllowID)
 	trustRejectOption      = sdk.PermissionOptionId("reject_once")
 
 	urlUserinfoPattern = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://)([^/\s@]+)@`)

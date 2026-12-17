@@ -73,6 +73,34 @@ const (
 	ProviderTypeClaudeSubscription ProviderType = "claude_subscription"
 )
 
+// allProviderTypes is the set of supported provider type constants used by
+// ProviderType.Valid.
+var allProviderTypes = []ProviderType{
+	ProviderTypeOpenAICompat,
+	ProviderTypeOllama,
+	ProviderTypeLMStudio,
+	ProviderTypeOpenRouter,
+	ProviderTypeOpenAI,
+	ProviderTypeAnthropic,
+	ProviderTypeGemini,
+	ProviderTypeLiteLLM,
+	ProviderTypeCodex,
+	ProviderTypeOpencodeGo,
+	ProviderTypeOpencodeZen,
+	ProviderTypeMistral,
+	ProviderTypeClaudeSubscription,
+}
+
+// Valid reports whether t is a supported provider type.
+func (t ProviderType) Valid() bool {
+	for _, candidate := range allProviderTypes {
+		if t == candidate {
+			return true
+		}
+	}
+	return false
+}
+
 // CodexConfig configures Codex OAuth provider-specific behavior.
 type CodexConfig struct {
 	MinRequestInterval Duration `yaml:"min_request_interval"`

@@ -14,7 +14,10 @@ import (
 )
 
 const (
-	permissionDecisionAllowOnce   = "allow_once"
+	permissionOptionAllowOnceID   = "allow_once"
+	permissionOptionAlwaysAllowID = "allow_always"
+
+	permissionDecisionAllowOnce   = permissionOptionAllowOnceID
 	permissionDecisionAlwaysAllow = "always_allow"
 	permissionDecisionDeny        = "deny"
 	permissionSubmitTimeout       = 5 * time.Second

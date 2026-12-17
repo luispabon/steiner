@@ -16,7 +16,7 @@ import (
 const editorTestSessionID = "sess-editor-test"
 
 func editorFileNotFoundError() error {
-	return &sdk.RequestError{Code: editorResourceNotFoundCode, Message: "file not found"}
+	return &sdk.RequestError{Code: resourceNotFoundCode, Message: "file not found"}
 }
 
 // editorTestClient is an in-memory ACP client whose buffers can differ from

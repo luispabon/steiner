@@ -17,13 +17,6 @@ import (
 	"github.com/luispabon/steiner/internal/tool/builtin"
 )
 
-// editorResourceNotFoundCode is the JSON-RPC error code ACP defines for a
-// missing resource such as a file (sdk.ErrorCodeResourceNotFound). Clients that
-// report a missing file with another code, or only in the message text, are
-// not recognized: an expected-absent file then fails the commit revalidation
-// instead of being created. Manual checklist item for each new client.
-const editorResourceNotFoundCode = -32002
-
 // editorReadBackTimeout bounds the read-back that proves a rejected create left
 // no file, so a hung client cannot stall the commit.
 const editorReadBackTimeout = 10 * time.Second
@@ -298,10 +291,13 @@ func verifyEditorExpected(w builtin.FileWrite, current editorFileState) error {
 }
 
 // isEditorResourceNotFound reports whether err is the client's JSON-RPC
-// resource-not-found response for a missing file.
+// resource-not-found response for a missing file. Clients that report a missing
+// file with another code, or only in the message text, are not recognized: an
+// expected-absent file then fails the commit revalidation instead of being
+// created. Manual checklist item for each new client.
 func isEditorResourceNotFound(err error) bool {
 	var reqErr *sdk.RequestError
-	return errors.As(err, &reqErr) && reqErr.Code == editorResourceNotFoundCode
+	return errors.As(err, &reqErr) && reqErr.Code == resourceNotFoundCode
 }
 
 // isEditorRequestRejected reports whether err is a JSON-RPC error response
