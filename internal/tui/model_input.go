@@ -10,7 +10,6 @@ import (
 	"github.com/luispabon/steiner/internal/interactive"
 )
 
-//nolint:gocyclo // command parsing branches intentionally stay explicit
 func (m *Model) handleEnter() (tea.Model, tea.Cmd) {
 	value := strings.TrimSpace(m.input.Value())
 	if m.approval.active {
@@ -38,123 +37,7 @@ func (m *Model) handleEnter() (tea.Model, tea.Cmd) {
 		m.releaseNotesSuppressed = true
 	}
 
-	if action.quit {
-		return m.beginExitFlow()
-	}
-	if action.clear {
-		return m.executeClearAction()
-	}
-	if action.compaction {
-		return m.executeCompactAction(action)
-	}
-	if action.inspectConfig {
-		return m.executeInspectConfigAction()
-	}
-	if action.openTokenStats {
-		return m.executeOpenTokenStatsAction()
-	}
-	if action.listSkills {
-		return m.executeListSkillsAction()
-	}
-	if action.toggleSkill != "" {
-		return m.executeToggleSkillAction(action.toggleSkill, action.toggleEnable)
-	}
-	if action.openModelPicker {
-		return m.executeOpenModelPickerAction()
-	}
-	if action.openAccentPicker {
-		return m.executeOpenAccentPickerAction()
-	}
-	if action.toggleThinking {
-		return m.executeToggleThinkingAction()
-	}
-	if action.setAccent != "" {
-		return m.executeSetAccentAction(action.setAccent)
-	}
-	if action.switchModel != "" {
-		m.input.Reset()
-		return m.executeModelAction(action.switchModel, nil)
-	}
-	if action.openProfilePicker {
-		return m.executeOpenProfilePickerAction()
-	}
-	if action.switchProfile != "" {
-		m.input.Reset()
-		return m.executeSwitchProfileAction(action.switchProfile)
-	}
-	if action.toggleMode {
-		return m.executeSetModeAction(m.toggledMode())
-	}
-	if action.setMode != "" {
-		return m.executeSetModeAction(action.setMode)
-	}
-	if action.invalidMode != "" {
-		return m.executeInvalidModeAction(action.invalidMode)
-	}
-	if action.showReleaseNotes {
-		return m.executeShowReleaseNotesAction()
-	}
-	if action.setReleaseNotesAuto != "" {
-		return m.executeSetReleaseNotesAutoAction(action.setReleaseNotesAuto)
-	}
-	if action.invalidReleaseNotesArg != "" {
-		return m.executeInvalidReleaseNotesArgAction(action.invalidReleaseNotesArg)
-	}
-	if action.openOrchestrationPicker {
-		return m.executeOpenOrchestrationPickerAction()
-	}
-	if action.setOrchestrationLevel != "" {
-		return m.executeSetOrchestrationLevelAction(action.setOrchestrationLevel)
-	}
-	if action.invalidOrchestrationLevel != "" {
-		return m.executeInvalidOrchestrationLevelAction(action.invalidOrchestrationLevel)
-	}
-	if action.listFiles {
-		return m.executeListFilesAction(action.listFilesPath)
-	}
-	if action.showMCP {
-		return m.executeShowMCPAction()
-	}
-	if action.showUsage {
-		return m.executeShowUsageAction()
-	}
-	if action.showLSP {
-		return m.executeShowLSPAction()
-	}
-	if action.showErrors {
-		return m.executeShowErrorsAction()
-	}
-	if action.requestSubAgentPicker {
-		return m.executeRequestSubAgentPickerAction()
-	}
-	if action.requestSessionPicker {
-		return m.executeRequestSessionPickerAction()
-	}
-	if action.requestOneshotResumePicker {
-		return m.executeOneshotResumePickerAction()
-	}
-	if action.forkSession {
-		return m.executeForkSessionAction()
-	}
-	if action.recall {
-		return m.executeRecallAction()
-	}
-	if action.invokeSkill != "" {
-		return m.executeInvokeSkillAction(action.invokeSkill, action.invokeSkillArgs)
-	}
-	if action.launchOneshotTask != "" {
-		return m.executeLaunchOneshotAction(action.launchOneshotTask)
-	}
-	if action.resumeOneshotID != "" {
-		return m.executeResumeOneshotAction(action.resumeOneshotID)
-	}
-	if action.imageRetry {
-		return m.executeImageRetryAction(action.imageRetryArg)
-	}
-	if action.submit != "" {
-		return m.executeSubmitAction(action.submit, value)
-	}
-	return m, nil
+	return m.dispatchInputAction(action)
 }
 
 func (m *Model) updateSkillState(skill string, enable bool) *Model {
