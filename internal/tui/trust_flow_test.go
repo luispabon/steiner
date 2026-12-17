@@ -67,6 +67,41 @@ func TestRunTrustFlowNonInteractiveNotice(t *testing.T) {
 	}
 }
 
+func TestRunTrustFlowNoticeOutOverridesDialogOut(t *testing.T) {
+	calls := stubTrustFlowSeams(t, nil, nil)
+	insp := config.ProjectInspection{ProjectRoot: "/proj", StoreNotice: "trust store was corrupt and reset"}
+	var dialogOut, noticeOut bytes.Buffer
+
+	if _, err := RunTrustFlow(context.Background(), DialogIO{In: strings.NewReader(""), Out: &dialogOut}, insp, TrustFlowOptions{NoticeOut: &noticeOut}); err != nil {
+		t.Fatalf("RunTrustFlow() error = %v", err)
+	}
+	if got, want := noticeOut.String(), "trust store was corrupt and reset\n"; got != want {
+		t.Fatalf("notice output = %q, want %q", got, want)
+	}
+	if dialogOut.Len() != 0 {
+		t.Fatalf("dialog output = %q, want empty", dialogOut.String())
+	}
+	if len(*calls) != 0 {
+		t.Fatalf("dialog calls = %v, want none", *calls)
+	}
+}
+
+func TestRunTrustFlowInteractiveNoticeIgnoresNoticeOut(t *testing.T) {
+	calls := stubTrustFlowSeams(t, nil, nil)
+	insp := config.ProjectInspection{ProjectRoot: "/proj", StoreNotice: "trust store was corrupt and reset"}
+	var dialogOut, noticeOut bytes.Buffer
+
+	if _, err := RunTrustFlow(context.Background(), DialogIO{In: strings.NewReader(""), Out: &dialogOut}, insp, TrustFlowOptions{Interactive: true, NoticeOut: &noticeOut}); err != nil {
+		t.Fatalf("RunTrustFlow() error = %v", err)
+	}
+	if noticeOut.Len() != 0 || dialogOut.Len() != 0 {
+		t.Fatalf("plain-text output = %q/%q, want empty for an interactive notice", noticeOut.String(), dialogOut.String())
+	}
+	if got := strings.Join(*calls, ","); got != "notice" {
+		t.Fatalf("presentation calls = %q, want the notice dialog", got)
+	}
+}
+
 func TestRunTrustFlowWithoutNoticeOrPrompt(t *testing.T) {
 	calls := stubTrustFlowSeams(t, nil, nil)
 	var out bytes.Buffer

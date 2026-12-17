@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -214,6 +215,37 @@ func TestEnsureProjectTrust(t *testing.T) {
 		}
 	})
 
+	t.Run("unknown trust choice fails closed without persisting", func(t *testing.T) {
+		withProjectTrustSeams(t)
+		isInteractiveTerminal = func() bool { return true }
+		inspectProject = func(config.LoadOptions) (config.ProjectInspection, error) {
+			return config.ProjectInspection{ProjectRoot: "/proj"}, nil
+		}
+		trustProject = func(config.LoadOptions, string, time.Time) error {
+			t.Fatal("trustProject must not be called for an unrecognised trust choice")
+			return nil
+		}
+		var gotOpts tui.TrustFlowOptions
+		stubTrustFlow(t, tui.TrustChoice(-1), &gotOpts)
+
+		var stderr bytes.Buffer
+		cmd := newTrustTestCommand(&stderr)
+		flags := &cliFlags{}
+		err := ensureProjectTrust(cmd, flags)
+		if err == nil || !strings.Contains(err.Error(), "project not trusted:") {
+			t.Fatalf("error = %v, want project not trusted", err)
+		}
+		if flags.trustResolved {
+			t.Fatal("trustResolved = true after an unrecognised trust choice")
+		}
+		if flags.trustSource != "" {
+			t.Fatalf("trustSource = %q, want empty after an unrecognised trust choice", flags.trustSource)
+		}
+		if !gotOpts.Prompt {
+			t.Fatalf("flow options = %+v, want prompt", gotOpts)
+		}
+	})
+
 	t.Run("interactive trust deny errors", func(t *testing.T) {
 		withProjectTrustSeams(t)
 		isInteractiveTerminal = func() bool { return true }
@@ -272,6 +304,37 @@ func TestEnsureProjectTrust(t *testing.T) {
 		}
 		if gotOpts.Interactive || gotOpts.Prompt {
 			t.Fatalf("flow options = %+v, want non-interactive without prompt", gotOpts)
+		}
+	})
+
+	t.Run("dialog uses terminal streams while the notice keeps the command stderr", func(t *testing.T) {
+		withProjectTrustSeams(t)
+		isInteractiveTerminal = func() bool { return true }
+		inspectProject = func(config.LoadOptions) (config.ProjectInspection, error) {
+			return config.ProjectInspection{ProjectRoot: "/proj"}, nil
+		}
+		var gotDIO tui.DialogIO
+		var gotOpts tui.TrustFlowOptions
+		runTrustFlow = func(_ context.Context, dio tui.DialogIO, _ config.ProjectInspection, opts tui.TrustFlowOptions) (tui.TrustChoice, error) {
+			gotDIO = dio
+			gotOpts = opts
+			return tui.TrustSession, nil
+		}
+
+		var stderr bytes.Buffer
+		cmd := newTrustTestCommand(&stderr)
+		flags := &cliFlags{}
+		if err := ensureProjectTrust(cmd, flags); err != nil {
+			t.Fatalf("ensureProjectTrust() error = %v", err)
+		}
+		if gotDIO.In != os.Stdin {
+			t.Fatalf("dialog input = %T, want os.Stdin", gotDIO.In)
+		}
+		if gotDIO.Out != os.Stderr {
+			t.Fatalf("dialog output = %T, want os.Stderr", gotDIO.Out)
+		}
+		if gotOpts.NoticeOut != cmd.ErrOrStderr() {
+			t.Fatalf("notice writer = %T, want the command stderr writer", gotOpts.NoticeOut)
 		}
 	})
 

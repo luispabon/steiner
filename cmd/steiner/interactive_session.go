@@ -405,7 +405,7 @@ func buildInteractiveApp(cmd *cobra.Command, flags *cliFlags, rt cliRuntime, ses
 		SteerQueue:          sess.ActiveRunController().SteerQueue(),
 		SandboxStatus:       rt.sandboxStatus,
 		SandboxDetail:       rt.sandboxDetail,
-		SandboxActiveNotice: sandbox.ActiveNotice(runtime.GOOS, rt.cfg.Permissions.Docker),
+		SandboxActiveNotice: activeSandboxNotice(runtime.GOOS, rt.cfg.Permissions.Docker, rt.sandboxStatus),
 		SandboxDisabledBy:   rt.cfg.Sandbox.DisabledBy,
 		ConfigWarnings:      rt.configWarnings,
 		DevLogWarnings:      excludePatternDevLogWarnings(rt.cfg.Paths.ExcludePatterns),

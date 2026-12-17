@@ -101,3 +101,28 @@ func TestRunSandboxCacheCleanupsEmitsPendingThenStep(t *testing.T) {
 		})
 	}
 }
+
+func TestActiveSandboxNoticeOnlyForActiveStatus(t *testing.T) {
+	const windowsNotice = "sandbox active (Microsoft MXC). MXC documents required diagnostic events that exclude commands, paths and output; see docs/user/sandboxing.md#windows Docker access is not restricted on Windows."
+	tests := []struct {
+		name       string
+		goos       string
+		docker     bool
+		status     string
+		wantNotice string
+	}{
+		{name: "active Windows notice", goos: "windows", status: "active", wantNotice: windowsNotice},
+		{name: "active Windows notice with docker restricted", goos: "windows", docker: true, status: "active", wantNotice: "sandbox active (Microsoft MXC). MXC documents required diagnostic events that exclude commands, paths and output; see docs/user/sandboxing.md#windows"},
+		{name: "bypassed Windows status is empty", goos: "windows", status: "bypassed"},
+		{name: "unavailable Windows status is empty", goos: "windows", status: "unavailable"},
+		{name: "empty Windows status is empty", goos: "windows"},
+		{name: "active Linux sandbox is empty", goos: "linux", status: "active"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := activeSandboxNotice(tt.goos, tt.docker, tt.status); got != tt.wantNotice {
+				t.Errorf("activeSandboxNotice(%q, %v, %q) = %q, want %q", tt.goos, tt.docker, tt.status, got, tt.wantNotice)
+			}
+		})
+	}
+}

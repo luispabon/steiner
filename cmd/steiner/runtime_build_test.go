@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"os"
@@ -1442,63 +1443,73 @@ func assertConfiguredLogFilesClosed(t *testing.T, logFile string) {
 	assertSlogWriterClosed(t, logFile)
 }
 
+// assertDescriptorsClosed runs a descriptor-leak assertion as its own subtest
+// so the caller's other assertions still run and pass on platforms without
+// procfs. /proc/self/fd exists only on Linux.
+func assertDescriptorsClosed(t *testing.T, name string, fn func(*testing.T)) {
+	t.Helper()
+	t.Run(name, func(t *testing.T) {
+		if runtime.GOOS != "linux" {
+			t.Skip("procfs descriptor check requires Linux /proc/self/fd")
+		}
+		fn(t)
+	})
+}
+
 func openDescriptorTargets(t *testing.T) []string {
 	t.Helper()
 	entries, err := os.ReadDir("/proc/self/fd")
 	if err != nil {
-		t.Logf("procfs descriptor check unavailable: %v", err)
-		return nil
+		t.Fatalf("read procfs descriptors: %v", err)
 	}
 	targets := make([]string, 0, len(entries))
-	complete := true
 	for _, entry := range entries {
 		target, err := os.Readlink(filepath.Join("/proc/self/fd", entry.Name()))
 		if err != nil {
 			// A descriptor can close between ReadDir and Readlink; only that race is tolerated.
-			if errors.Is(err, os.ErrNotExist) {
+			if errors.Is(err, fs.ErrNotExist) {
 				continue
 			}
-			complete = false
-			t.Logf("procfs descriptor check incomplete: readlink %s: %v", entry.Name(), err)
-			continue
+			t.Fatalf("read descriptor link %s: %v", entry.Name(), err)
 		}
 		targets = append(targets, strings.TrimSuffix(target, " (deleted)"))
-	}
-	if !complete {
-		t.Logf("procfs descriptor check continues with %d observed targets", len(targets))
 	}
 	return targets
 }
 
 func assertFileClosed(t *testing.T, path string) {
 	t.Helper()
-	targets := openDescriptorTargets(t)
-	abs, err := filepath.Abs(path)
-	if err != nil {
-		t.Fatalf("absolute path for %s: %v", path, err)
-	}
-	for _, target := range targets {
-		if target == abs {
-			t.Errorf("file %s is still open after failure cleanup", path)
-			return
+	assertDescriptorsClosed(t, "descriptor closed: "+path, func(t *testing.T) {
+		targets := openDescriptorTargets(t)
+		abs, err := filepath.Abs(path)
+		if err != nil {
+			t.Fatalf("absolute path for %s: %v", path, err)
 		}
-	}
+		for _, target := range targets {
+			if target == abs {
+				t.Errorf("file %s is still open after failure cleanup", path)
+				return
+			}
+		}
+	})
 }
 
 func assertDirClosed(t *testing.T, dir string) {
 	t.Helper()
-	targets := openDescriptorTargets(t)
-	abs, err := filepath.Abs(dir)
-	if err != nil {
-		t.Fatalf("absolute path for %s: %v", dir, err)
-	}
-	prefix := abs + string(os.PathSeparator)
-	for _, target := range targets {
-		if target == abs || strings.HasPrefix(target, prefix) {
-			t.Errorf("directory %s still has an open descriptor after failure cleanup: %s", dir, target)
-			return
+	assertDescriptorsClosed(t, "descriptor closed: "+dir, func(t *testing.T) {
+		targets := openDescriptorTargets(t)
+		abs, err := filepath.Abs(dir)
+		if err != nil {
+			t.Fatalf("absolute path for %s: %v", dir, err)
 		}
-	}
+		prefix := abs + string(os.PathSeparator)
+		for _, target := range targets {
+			if target == abs || strings.HasPrefix(target, prefix) {
+				t.Errorf("directory %s still has an open descriptor after failure cleanup: %s", dir, target)
+				return
+			}
+		}
+	})
 }
 
 func captureClaudeSubscriptionPool(t *testing.T) func() *provider.ClaudeSubscriptionPool {

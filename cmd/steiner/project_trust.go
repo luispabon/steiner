@@ -52,11 +52,14 @@ func ensureProjectTrust(cmd *cobra.Command, flags *cliFlags) error {
 	})
 
 	// The flow runs before the resolution error is returned so a trust store
-	// notice still reaches the user ahead of the untrusted-project error.
-	dio := tui.DialogIO{In: os.Stdin, Out: cmd.ErrOrStderr()}
+	// notice still reaches the user ahead of the untrusted-project error. The
+	// dialog owns the real terminal streams even on commands whose stderr writer
+	// is io.Discard, so the plain notice is routed to cmd.ErrOrStderr separately.
+	dio := tui.DialogIO{In: os.Stdin, Out: os.Stderr}
 	choice, err := runTrustFlow(cmd.Context(), dio, insp, tui.TrustFlowOptions{
 		Interactive: interactive,
 		Prompt:      decision.NeedsDialog,
+		NoticeOut:   cmd.ErrOrStderr(),
 	})
 	if err != nil {
 		return err

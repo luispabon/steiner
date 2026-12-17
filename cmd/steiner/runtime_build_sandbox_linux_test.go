@@ -28,7 +28,9 @@ func lockDir(t *testing.T, dir string) *os.File {
 	return file
 }
 
-func TestCleanupSandboxTmpOrphansKeepsLockedDir(t *testing.T) {
+// TestCleanupOrphansKeepsLockedDir pins sandbox.CleanupOrphans against an
+// externally flocked old tmp dir, matching a live runtime holding the lock.
+func TestCleanupOrphansKeepsLockedDir(t *testing.T) {
 	parent := t.TempDir()
 	locked := filepath.Join(parent, "locked")
 	unlocked := filepath.Join(parent, "unlocked")
