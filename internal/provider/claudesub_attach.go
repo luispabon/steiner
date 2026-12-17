@@ -45,6 +45,10 @@ type claudeSubAttach struct {
 	// no restorable stored state; only claudeSubReseedNoState is a routine
 	// replay after a compaction.
 	restoreReason string
+	// reseedPending is set by claudeSubAttachPrepare when the pool held a
+	// reseed requirement for key; the attach clears the marker once it leased
+	// the process that requirement forced it to start fresh.
+	reseedPending bool
 }
 
 // claudeSubAttachResult is how claudeSubAttachSession settled a request: the
@@ -84,34 +88,9 @@ type claudeSubAttachResult struct {
 //   - A process that exited is evicted, and its successor resumes the stored
 //     state when that state is restorable (D3).
 func claudeSubAttachSession(ctx context.Context, pool *ClaudeSubscriptionPool, req ChatRequest, a claudeSubAttach, forceReseed, forkOnly bool) (claudeSubAttachResult, error) {
-	reseedPending := pool.reseedPending(a.key)
-	if reseedPending {
-		if forkOnly {
-			// A retry never reseeds, so the requirement recorded by another call
-			// ends this attempt instead of being satisfied silently.
-			return claudeSubAttachResult{}, errClaudeSubRetryNeedsReseed
-		}
-		// An earlier call could not prove its process gone. Retire whatever is
-		// still pooled (usually nothing, because that call already evicted it),
-		// then reseed on a new session instead of resuming the stored one.
-		claudeSubMetricsFrom(ctx).noteReseed(claudeSubReseedUnconfirmed)
-		a.compaction = false
-		forceReseed = true
-		pool.retirePooled(a.key)
-	}
-	if evicted, confirmed := pool.evictDead(a.key); evicted {
-		claudeSubMetricsFrom(ctx).noteReseed(claudeSubReseedExited)
-		// An exit is not a compaction's doing, so its reseed keeps the warning.
-		a.compaction = false
-		// The stored session resumes on a new process, which is safe only once
-		// the dead one was provably taken down.
-		if !confirmed {
-			if forkOnly {
-				return claudeSubAttachResult{}, errClaudeSubRetryNeedsReseed
-			}
-			claudeSubMetricsFrom(ctx).noteReseed(claudeSubReseedUnconfirmed)
-			forceReseed = true
-		}
+	a, forceReseed, err := claudeSubAttachPrepare(ctx, pool, a, forceReseed, forkOnly)
+	if err != nil {
+		return claudeSubAttachResult{}, err
 	}
 	spawn := a.spec
 	if a.restorable && !forceReseed {
@@ -138,113 +117,185 @@ func claudeSubAttachSession(ctx context.Context, pool *ClaudeSubscriptionPool, r
 		pool.release(s)
 		return claudeSubAttachResult{}, errClaudeSubRetryNeedsReseed
 	}
-	if reseedPending {
+	if a.reseedPending {
 		pool.clearReseedKey(a.key)
 	}
-	if s.unsafeForReuse() {
-		// A cancelled delivery may still be producing events on this process, so
-		// nothing is planned on it. Its stored checkpoint stays resumable, but only
-		// when teardown confirms the process is gone: a deadline that expires first
-		// reseeds with a new session instead.
-		a.compaction = false
-		resume := a.restorable && !forceReseed
-		confirmed := pool.retireConfirmed(a.key, s)
-		pool.release(s)
-		if !resume {
-			return claudeSubAttachSession(ctx, pool, req, a, forceReseed, forkOnly)
-		}
-		if !confirmed {
-			claudeSubMetricsFrom(ctx).noteReseed(claudeSubReseedUnconfirmed)
-			pool.noteReseedKey(a.key)
-			if forkOnly {
-				return claudeSubAttachResult{}, errClaudeSubRetryNeedsReseed
-			}
-			return claudeSubAttachSession(ctx, pool, req, a, true, forkOnly)
-		}
-		next := a
-		next.retired = true
-		next.stopped = true
-		return claudeSubAttachSession(ctx, pool, req, next, forceReseed, forkOnly)
+	if res, handled, err := claudeSubAttachUnsafeSession(ctx, pool, req, a, s, forceReseed, forkOnly); handled {
+		return res, err
 	}
-	if forkOnly && s.primed {
+	if res, handled, err := claudeSubAttachLiveSession(ctx, pool, req, a, s, forkOnly); handled {
+		return res, err
+	}
+	return claudeSubAttachSettleSession(ctx, pool, req, a, s, spawn, forkOnly)
+}
+
+// claudeSubAttachPrepare applies the reseed requirements the pool recorded for
+// a.key before a process is planned. It returns the updated attach input and
+// forceReseed, and refuses a fork-only retry that would have to reseed.
+func claudeSubAttachPrepare(ctx context.Context, pool *ClaudeSubscriptionPool, a claudeSubAttach, forceReseed, forkOnly bool) (claudeSubAttach, bool, error) {
+	reseedPending := pool.reseedPending(a.key)
+	a.reseedPending = reseedPending
+	if reseedPending {
+		if forkOnly {
+			// A retry never reseeds, so the requirement recorded by another call
+			// ends this attempt instead of being satisfied silently.
+			return a, forceReseed, errClaudeSubRetryNeedsReseed
+		}
+		// An earlier call could not prove its process gone. Retire whatever is
+		// still pooled (usually nothing, because that call already evicted it),
+		// then reseed on a new session instead of resuming the stored one.
+		claudeSubMetricsFrom(ctx).noteReseed(claudeSubReseedUnconfirmed)
+		a.compaction = false
+		forceReseed = true
+		pool.retirePooled(a.key)
+	}
+	if evicted, confirmed := pool.evictDead(a.key); evicted {
+		claudeSubMetricsFrom(ctx).noteReseed(claudeSubReseedExited)
+		// An exit is not a compaction's doing, so its reseed keeps the warning.
+		a.compaction = false
+		// The stored session resumes on a new process, which is safe only once
+		// the dead one was provably taken down.
+		if !confirmed {
+			if forkOnly {
+				return a, forceReseed, errClaudeSubRetryNeedsReseed
+			}
+			claudeSubMetricsFrom(ctx).noteReseed(claudeSubReseedUnconfirmed)
+			forceReseed = true
+		}
+	}
+	return a, forceReseed, nil
+}
+
+// claudeSubAttachUnsafeSession replaces s when a cancelled delivery left it
+// unsafe to reuse. It reports whether s was unsafe, so the caller returns the
+// settled attach instead of planning on the process.
+func claudeSubAttachUnsafeSession(ctx context.Context, pool *ClaudeSubscriptionPool, req ChatRequest, a claudeSubAttach, s *claudeSubSession, forceReseed, forkOnly bool) (claudeSubAttachResult, bool, error) {
+	if !s.unsafeForReuse() {
+		return claudeSubAttachResult{}, false, nil
+	}
+	// A cancelled delivery may still be producing events on this process, so
+	// nothing is planned on it. Its stored checkpoint stays resumable, but only
+	// when teardown confirms the process is gone: a deadline that expires first
+	// reseeds with a new session instead.
+	a.compaction = false
+	resume := a.restorable && !forceReseed
+	confirmed := pool.retireConfirmed(a.key, s)
+	pool.release(s)
+	if !resume {
+		res, err := claudeSubAttachSession(ctx, pool, req, a, forceReseed, forkOnly)
+		return res, true, err
+	}
+	if !confirmed {
+		claudeSubMetricsFrom(ctx).noteReseed(claudeSubReseedUnconfirmed)
+		pool.noteReseedKey(a.key)
+		if forkOnly {
+			return claudeSubAttachResult{}, true, errClaudeSubRetryNeedsReseed
+		}
+		res, err := claudeSubAttachSession(ctx, pool, req, a, true, forkOnly)
+		return res, true, err
+	}
+	next := a
+	next.retired = true
+	next.stopped = true
+	res, err := claudeSubAttachSession(ctx, pool, req, next, forceReseed, forkOnly)
+	return res, true, err
+}
+
+// claudeSubAttachLiveSession plans a primed live process s for req. It reports
+// whether the primed process settled the attach; an unprimed process is left to
+// claudeSubAttachSettleSession.
+func claudeSubAttachLiveSession(ctx context.Context, pool *ClaudeSubscriptionPool, req ChatRequest, a claudeSubAttach, s *claudeSubSession, forkOnly bool) (claudeSubAttachResult, bool, error) {
+	if !s.primed {
+		return claudeSubAttachResult{}, false, nil
+	}
+	if forkOnly {
 		// A primed process already served a turn, so reusing it is not the fork
 		// resume a retry must perform. It is left pooled for the request it
 		// belongs to and the call ends with its original failure.
 		pool.release(s)
-		return claudeSubAttachResult{}, errClaudeSubRetryNeedsReseed
+		return claudeSubAttachResult{}, true, errClaudeSubRetryNeedsReseed
 	}
-	if s.primed {
-		if _, err := claudeSubFinishPending(ctx, s, req); err != nil {
-			if s.unsafeForReuse() {
-				// A stale-pending interrupt that could not be drained leaves the CLI
-				// possibly still producing that turn's events, so the process is
-				// retired here and the request re-attaches on a fresh one. The retry
-				// always reseeds: the stored checkpoint may end on an assistant
-				// message whose tool calls the request abandoned, and a new user line
-				// straight after a dangling tool_use is not a transcript steiner has
-				// proven. The replacement notice reports it to the user.
-				pool.retireAndRelease(a.key, s)
-				if forkOnly {
-					return claudeSubAttachResult{}, errClaudeSubRetryNeedsReseed
-				}
-				a.compaction = false
-				return claudeSubAttachSession(ctx, pool, req, a, true, forkOnly)
+	if _, err := claudeSubFinishPending(ctx, s, req); err != nil {
+		if s.unsafeForReuse() {
+			// A stale-pending interrupt that could not be drained leaves the CLI
+			// possibly still producing that turn's events, so the process is
+			// retired here and the request re-attaches on a fresh one. The retry
+			// always reseeds: the stored checkpoint may end on an assistant
+			// message whose tool calls the request abandoned, and a new user line
+			// straight after a dangling tool_use is not a transcript steiner has
+			// proven. The replacement notice reports it to the user.
+			pool.retireAndRelease(a.key, s)
+			if forkOnly {
+				return claudeSubAttachResult{}, true, errClaudeSubRetryNeedsReseed
 			}
-			pool.release(s)
-			return claudeSubAttachResult{}, err
+			a.compaction = false
+			res, err := claudeSubAttachSession(ctx, pool, req, a, true, forkOnly)
+			return res, true, err
 		}
-		accepted, rejectReason, err := claudeSubLiveAccepts(ctx, s, req, a)
-		if err != nil {
-			pool.release(s)
-			return claudeSubAttachResult{}, err
-		}
-		if accepted {
-			claudeSubMetricsFrom(ctx).setProcess(claudeSubProcessReuse)
-			return claudeSubAttachResult{session: s}, nil
-		}
-		owner := a.hasState && a.stored.TransportSession != a.key
-		claudeSubMetricsFrom(ctx).noteReseed(rejectReason)
-		// The live process refused the request, so this reseed is not the
-		// compaction's doing.
-		a.compaction = false
-		if owner {
-			// The stored state belongs to another transport session, so its restore
-			// forks instead of reseeding. The fork never writes the live process's
-			// file, but its teardown is still confirmed first: an unconfirmed
-			// process records that the next attach must reseed.
-			if !pool.retireConfirmed(a.key, s) {
-				claudeSubMetricsFrom(ctx).noteReseed(claudeSubReseedUnconfirmed)
-				pool.noteReseedKey(a.key)
-			}
-			pool.release(s)
-			return claudeSubAttachSession(ctx, pool, req, a, false, forkOnly)
-		}
-		if a.restorable {
-			// The request can restore the stored checkpoint, so the process is
-			// retired and the request resumes at the stored uuid in a fork, which
-			// hides the turn that stopped. The live process was discarded
-			// unexpectedly, so the recovery reports the replacement.
-			pool.noteReplacement(a.key)
-			if !pool.retireConfirmed(a.key, s) {
-				claudeSubMetricsFrom(ctx).noteReseed(claudeSubReseedUnconfirmed)
-				pool.noteReseedKey(a.key)
-				pool.release(s)
-				if forkOnly {
-					return claudeSubAttachResult{}, errClaudeSubRetryNeedsReseed
-				}
-				return claudeSubAttachSession(ctx, pool, req, a, true, forkOnly)
-			}
-			pool.release(s)
-			next := a
-			next.retired = true
-			return claudeSubAttachSession(ctx, pool, req, next, false, forkOnly)
-		}
-		pool.retireAndRelease(a.key, s)
-		if forkOnly {
-			return claudeSubAttachResult{}, errClaudeSubRetryNeedsReseed
-		}
-		return claudeSubAttachSession(ctx, pool, req, a, true, forkOnly)
+		pool.release(s)
+		return claudeSubAttachResult{}, true, err
 	}
+	accepted, rejectReason, err := claudeSubLiveAccepts(ctx, s, req, a)
+	if err != nil {
+		pool.release(s)
+		return claudeSubAttachResult{}, true, err
+	}
+	if accepted {
+		claudeSubMetricsFrom(ctx).setProcess(claudeSubProcessReuse)
+		return claudeSubAttachResult{session: s}, true, nil
+	}
+	owner := a.hasState && a.stored.TransportSession != a.key
+	claudeSubMetricsFrom(ctx).noteReseed(rejectReason)
+	// The live process refused the request, so this reseed is not the
+	// compaction's doing.
+	a.compaction = false
+	if owner {
+		// The stored state belongs to another transport session, so its restore
+		// forks instead of reseeding. The fork never writes the live process's
+		// file, but its teardown is still confirmed first: an unconfirmed
+		// process records that the next attach must reseed.
+		if !pool.retireConfirmed(a.key, s) {
+			claudeSubMetricsFrom(ctx).noteReseed(claudeSubReseedUnconfirmed)
+			pool.noteReseedKey(a.key)
+		}
+		pool.release(s)
+		res, err := claudeSubAttachSession(ctx, pool, req, a, false, forkOnly)
+		return res, true, err
+	}
+	if a.restorable {
+		// The request can restore the stored checkpoint, so the process is
+		// retired and the request resumes at the stored uuid in a fork, which
+		// hides the turn that stopped. The live process was discarded
+		// unexpectedly, so the recovery reports the replacement.
+		pool.noteReplacement(a.key)
+		if !pool.retireConfirmed(a.key, s) {
+			claudeSubMetricsFrom(ctx).noteReseed(claudeSubReseedUnconfirmed)
+			pool.noteReseedKey(a.key)
+			pool.release(s)
+			if forkOnly {
+				return claudeSubAttachResult{}, true, errClaudeSubRetryNeedsReseed
+			}
+			res, err := claudeSubAttachSession(ctx, pool, req, a, true, forkOnly)
+			return res, true, err
+		}
+		pool.release(s)
+		next := a
+		next.retired = true
+		res, err := claudeSubAttachSession(ctx, pool, req, next, false, forkOnly)
+		return res, true, err
+	}
+	pool.retireAndRelease(a.key, s)
+	if forkOnly {
+		return claudeSubAttachResult{}, true, errClaudeSubRetryNeedsReseed
+	}
+	res, err := claudeSubAttachSession(ctx, pool, req, a, true, forkOnly)
+	return res, true, err
+}
+
+// claudeSubAttachSettleSession settles an unprimed process that matched this
+// attach: a plain spawn starts on it, and a resume target adopts the stored
+// record and folds a kept partial.
+func claudeSubAttachSettleSession(ctx context.Context, pool *ClaudeSubscriptionPool, req ChatRequest, a claudeSubAttach, s *claudeSubSession, spawn claudeSubStartSpec, forkOnly bool) (claudeSubAttachResult, error) {
 	if s.resume != spawn.Resume || (s.sync.fingerprint != "" && s.sync.fingerprint != a.fingerprint) {
 		// An unprimed process left by an earlier attempt was started with a
 		// different resume target or prompt, so it cannot serve this request.

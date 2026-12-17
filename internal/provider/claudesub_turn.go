@@ -316,50 +316,111 @@ func claudeSubDeliver(ctx context.Context, s *claudeSubSession, req ChatRequest,
 		return errClaudeSubEmptyDelivery
 	}
 	if len(delta.User) > 0 {
-		getUsage := claudeSubQuotaObservedGetUsage(s.pool, s.control.getUsage)
-		polls := 0
-		countedGetUsage := func(ctx context.Context) (json.RawMessage, error) {
-			polls++
-			return getUsage(ctx)
-		}
-		gateStart := time.Now()
-		liveErr := claudeSubAwaitUsageGate(ctx, countedGetUsage)
-		metrics.noteUsageGate(time.Since(gateStart), polls)
-		if errors.Is(liveErr, errClaudeSubUsageNotReady) {
-			// The live process may be answering from the CLI's in-process usage
-			// cache, so one fresh process confirms the state before refusing.
-			probeErr := s.pool.confirmUsageFresh(ctx)
-			liveErr = claudeSubUsageProbeOutcome(liveErr, probeErr)
-			if liveErr != nil {
-				// An advisor can otherwise hide a signed-out account behind the
-				// usage refusal. Only a fresh, definite not-ready result may trigger
-				// the independent auth check; cancellation, shutdown, and credits
-				// enabled retain precedence.
-				if req.AdvisorCacheProfile && errors.Is(probeErr, errClaudeSubUsageNotReady) && errors.Is(liveErr, errClaudeSubUsageNotReady) &&
-					!errors.Is(liveErr, context.Canceled) && !errors.Is(liveErr, context.DeadlineExceeded) &&
-					!errors.Is(liveErr, errClaudeSubPoolClosed) && !errors.Is(liveErr, errClaudeSubUsageCreditsEnabled) {
-					if authErr := s.pool.confirmAuthFresh(ctx); errors.Is(authErr, errClaudeSubSignedOut) {
-						// The current process was authenticated before the external
-						// logout. Retire it under the active lease; the caller must issue
-						// an explicit retry after logging in, never an automatic replay.
-						s.pool.retryCLILookup()
-						if !s.pool.retireConfirmed(s.key, s) {
-							s.pool.noteReseedKey(s.key)
-						}
-						return &claudeSubUsageGateError{err: authErr}
-					} else if errors.Is(authErr, context.Canceled) || errors.Is(authErr, context.DeadlineExceeded) || errors.Is(authErr, errClaudeSubPoolClosed) {
-						return authErr
-					}
-				}
-				// The poll budget, and possibly the fresh confirmation, is already
-				// spent, so the generic pre-output retry must not repeat it.
-				return &claudeSubUsageGateError{err: liveErr}
-			}
-		}
-		if liveErr != nil {
-			return liveErr
+		if err := claudeSubAwaitUsageGateBeforeDelivery(ctx, s, req); err != nil {
+			return err
 		}
 	}
+	if err := claudeSubApplyDeliverySettings(ctx, s, req); err != nil {
+		return err
+	}
+	if err := claudeSubResolveToolResults(s, req, delta); err != nil {
+		return err
+	}
+	if err := claudeSubWriteUserLine(s, delta); err != nil {
+		return err
+	}
+	if len(delta.ToolResults) > 0 || len(delta.User) > 0 {
+		s.sync.commitSent(delta)
+	}
+	if req.AdvisorCacheProfile {
+		messages := claudeSubMessages(req.Messages)
+		s.sync.commitAdvisor(messages[:len(messages)-1])
+	} else {
+		s.primed = true
+	}
+	s.parentCall = claudeSubPersists(req)
+	if err := claudeSubConsume(ctx, s, emit); err != nil {
+		if ctx.Err() != nil {
+			// The caller stopped reading a turn the CLI keeps producing. When the
+			// CLI can be interrupted and driven to its own aborted result the
+			// process stays reusable, which keeps its prompt cache warm; every
+			// other outcome abandons it, so the next request for this key replaces
+			// it and reports the replacement.
+			claudeSubRecoverInterrupted(ctx, s)
+		}
+		return err
+	}
+	return nil
+}
+
+// claudeSubAwaitUsageGateBeforeDelivery awaits the usage gate that guards a
+// delivery carrying a user line. A not-ready live result is confirmed on a
+// fresh process before it refuses, and an advisor's definite refusal may run
+// the independent auth check.
+func claudeSubAwaitUsageGateBeforeDelivery(ctx context.Context, s *claudeSubSession, req ChatRequest) error {
+	metrics := claudeSubMetricsFrom(ctx)
+	getUsage := claudeSubQuotaObservedGetUsage(s.pool, s.control.getUsage)
+	polls := 0
+	countedGetUsage := func(ctx context.Context) (json.RawMessage, error) {
+		polls++
+		return getUsage(ctx)
+	}
+	gateStart := time.Now()
+	liveErr := claudeSubAwaitUsageGate(ctx, countedGetUsage)
+	metrics.noteUsageGate(time.Since(gateStart), polls)
+	if errors.Is(liveErr, errClaudeSubUsageNotReady) {
+		// The live process may be answering from the CLI's in-process usage
+		// cache, so one fresh process confirms the state before refusing.
+		probeErr := s.pool.confirmUsageFresh(ctx)
+		liveErr = claudeSubUsageProbeOutcome(liveErr, probeErr)
+		if liveErr != nil {
+			// An advisor can otherwise hide a signed-out account behind the
+			// usage refusal. Only a fresh, definite not-ready result may trigger
+			// the independent auth check; cancellation, shutdown, and credits
+			// enabled retain precedence.
+			if err := claudeSubUsageGateAuthError(ctx, s, req, liveErr, probeErr); err != nil {
+				return err
+			}
+			// The poll budget, and possibly the fresh confirmation, is already
+			// spent, so the generic pre-output retry must not repeat it.
+			return &claudeSubUsageGateError{err: liveErr}
+		}
+	}
+	if liveErr != nil {
+		return liveErr
+	}
+	return nil
+}
+
+// claudeSubUsageGateAuthError runs the independent auth check an advisor's
+// fresh, definite not-ready refusal allows. It returns the error that ends the
+// delivery, or nil when the check does not apply or the account is signed in.
+func claudeSubUsageGateAuthError(ctx context.Context, s *claudeSubSession, req ChatRequest, liveErr, probeErr error) error {
+	if !req.AdvisorCacheProfile || !errors.Is(probeErr, errClaudeSubUsageNotReady) || !errors.Is(liveErr, errClaudeSubUsageNotReady) ||
+		errors.Is(liveErr, context.Canceled) || errors.Is(liveErr, context.DeadlineExceeded) ||
+		errors.Is(liveErr, errClaudeSubPoolClosed) || errors.Is(liveErr, errClaudeSubUsageCreditsEnabled) {
+		return nil
+	}
+	authErr := s.pool.confirmAuthFresh(ctx)
+	if errors.Is(authErr, errClaudeSubSignedOut) {
+		// The current process was authenticated before the external
+		// logout. Retire it under the active lease; the caller must issue
+		// an explicit retry after logging in, never an automatic replay.
+		s.pool.retryCLILookup()
+		if !s.pool.retireConfirmed(s.key, s) {
+			s.pool.noteReseedKey(s.key)
+		}
+		return &claudeSubUsageGateError{err: authErr}
+	}
+	if errors.Is(authErr, context.Canceled) || errors.Is(authErr, context.DeadlineExceeded) || errors.Is(authErr, errClaudeSubPoolClosed) {
+		return authErr
+	}
+	return nil
+}
+
+// claudeSubApplyDeliverySettings applies the model, effort and tools req asks
+// the live process to use, recording each change on the session as it lands.
+func claudeSubApplyDeliverySettings(ctx context.Context, s *claudeSubSession, req ChatRequest) error {
 	if s.model != req.Model {
 		if _, err := s.control.setModel(ctx, req.Model); err != nil {
 			return err
@@ -377,6 +438,13 @@ func claudeSubDeliver(ctx context.Context, s *claudeSubSession, req ChatRequest,
 			return err
 		}
 	}
+	return nil
+}
+
+// claudeSubResolveToolResults checks every tool result before resolving any,
+// adopts the planned record, and resolves each result on the session's MCP
+// host. An unknown result changes nothing.
+func claudeSubResolveToolResults(s *claudeSubSession, req ChatRequest, delta claudeSubDelta) error {
 	// Check every tool result before resolving any, so an unknown result
 	// changes nothing.
 	for _, result := range delta.ToolResults {
@@ -400,37 +468,20 @@ func claudeSubDeliver(ctx context.Context, s *claudeSubSession, req ChatRequest,
 		claudeSubRemovePending(s, result.ToolCallID)
 		s.sync.commitToolResult(result)
 	}
-	if len(delta.User) > 0 {
-		if err := writeClaudeSubUser(s.conn, claudeSubUserBlocks(delta.User)); err != nil {
-			if len(delta.ToolResults) > 0 {
-				// The CLI already received this delivery's tool results, so it may
-				// have started the turn the failed write was meant to continue.
-				// Nothing may be replayed on it: the process is abandoned, which
-				// makes the next request retire it and follow the mismatch rules.
-				s.abandon()
-				return fmt.Errorf("%w: %w", errClaudeSubUnconsumedTurn, err)
-			}
-			return err
-		}
+	return nil
+}
+
+// claudeSubWriteUserLine writes the delivery's user line. A failed write after
+// the delivery already handed the CLI its tool results abandons the process:
+// the CLI may already be running the turn that write was meant to start.
+func claudeSubWriteUserLine(s *claudeSubSession, delta claudeSubDelta) error {
+	if len(delta.User) == 0 {
+		return nil
 	}
-	if len(delta.ToolResults) > 0 || len(delta.User) > 0 {
-		s.sync.commitSent(delta)
-	}
-	if req.AdvisorCacheProfile {
-		messages := claudeSubMessages(req.Messages)
-		s.sync.commitAdvisor(messages[:len(messages)-1])
-	} else {
-		s.primed = true
-	}
-	s.parentCall = claudeSubPersists(req)
-	if err := claudeSubConsume(ctx, s, emit); err != nil {
-		if ctx.Err() != nil {
-			// The caller stopped reading a turn the CLI keeps producing. When the
-			// CLI can be interrupted and driven to its own aborted result the
-			// process stays reusable, which keeps its prompt cache warm; every
-			// other outcome abandons it, so the next request for this key replaces
-			// it and reports the replacement.
-			claudeSubRecoverInterrupted(ctx, s)
+	if err := writeClaudeSubUser(s.conn, claudeSubUserBlocks(delta.User)); err != nil {
+		if len(delta.ToolResults) > 0 {
+			s.abandon()
+			return fmt.Errorf("%w: %w", errClaudeSubUnconsumedTurn, err)
 		}
 		return err
 	}
