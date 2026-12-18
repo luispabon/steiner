@@ -177,8 +177,8 @@ func claudeSubProbeE7TrialCount(raw string, selected []claudeSubProbeExperiment)
 // the failure for an unknown prefix and for an empty entry.
 func TestClaudeSubProbeSelection(t *testing.T) {
 	all := claudeSubProbeExperimentTable(claudeSubProbeConfig{Model: claudeSubProbeDefaultModel})
-	if len(all) != 7 {
-		t.Fatalf("the experiment table has %d experiments, want 7", len(all))
+	if len(all) != 10 {
+		t.Fatalf("the experiment table has %d experiments, want 10", len(all))
 	}
 	cases := []struct {
 		name    string
@@ -245,8 +245,8 @@ func TestClaudeSubProbeSelectedExperiments(t *testing.T) {
 	if err != nil {
 		t.Fatalf("full selection error = %v", err)
 	}
-	if len(full) != 7 {
-		t.Fatalf("full selection = %d experiments, want 7", len(full))
+	if len(full) != 10 {
+		t.Fatalf("full selection = %d experiments, want 10", len(full))
 	}
 	for _, experiment := range full {
 		if experiment.name == claudeSubProbeE7Name && experiment.steps.trials != claudeSubProbeCrashTrials {
