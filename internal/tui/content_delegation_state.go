@@ -170,6 +170,7 @@ func (dd *delegationDisplayState) applyStructuredBrief(b delegation.StructuredDe
 	dd.briefSuccessCriteria = b.SuccessCriteria
 	dd.briefChecks = b.Checks
 	dd.briefContextFrom = b.ContextFrom
+	dd.briefWorktreeFrom = b.WorktreeFrom
 }
 
 // applyFollowUpDisplay applies a follow_up call's display fields, clearing any
@@ -187,6 +188,7 @@ func (dd *delegationDisplayState) applyFollowUpDisplay(display delegation.Follow
 	dd.briefSuccessCriteria = nil
 	dd.briefChecks = nil
 	dd.briefContextFrom = nil
+	dd.briefWorktreeFrom = ""
 }
 
 // promptPreviewText returns previewDelegationText(dd.promptText), cached by the

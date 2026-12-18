@@ -208,6 +208,77 @@ func TestSessionStoreInvalidateTombstone(t *testing.T) {
 	}
 }
 
+func TestSessionStoreWorktreeFromEnd(t *testing.T) {
+	t.Parallel()
+
+	t.Run("set preserve across update and clear", func(t *testing.T) {
+		t.Parallel()
+		store := NewSessionStore()
+		store.Save(&ChildSession{Spec: Spec{AgentID: "child-1"}})
+
+		fp := &worktreeFingerprint{Head: "abc123", Files: map[string]string{"a.txt": "deadbeef"}}
+		store.SetWorktreeFromEnd("child-1", fp)
+		got, ok := store.Get("child-1")
+		if !ok {
+			t.Fatal("Get() returned false, want true")
+		}
+		if got.WorktreeFromEnd != fp {
+			t.Fatalf("WorktreeFromEnd = %#v, want the stored fingerprint %#v", got.WorktreeFromEnd, fp)
+		}
+
+		store.Update("child-1", SessionUpdateParams{TurnCount: 1})
+		got, ok = store.Get("child-1")
+		if !ok {
+			t.Fatal("Get() after Update() returned false, want true")
+		}
+		if got.WorktreeFromEnd != fp {
+			t.Fatalf("WorktreeFromEnd after Update = %#v, want preserved %#v", got.WorktreeFromEnd, fp)
+		}
+
+		store.SetWorktreeFromEnd("child-1", nil)
+		got, ok = store.Get("child-1")
+		if !ok {
+			t.Fatal("Get() after clear returned false, want true")
+		}
+		if got.WorktreeFromEnd != nil {
+			t.Fatalf("WorktreeFromEnd after nil clear = %#v, want nil", got.WorktreeFromEnd)
+		}
+	})
+
+	t.Run("missing session keeps no state", func(t *testing.T) {
+		t.Parallel()
+		store := NewSessionStore()
+
+		store.SetWorktreeFromEnd("missing", &worktreeFingerprint{Head: "abc123"})
+		store.Save(&ChildSession{Spec: Spec{AgentID: "missing"}})
+		got, ok := store.Get("missing")
+		if !ok {
+			t.Fatal("Get(missing) after Save returned false, want true")
+		}
+		if got.WorktreeFromEnd != nil {
+			t.Fatalf("WorktreeFromEnd for previously missing session = %#v, want nil", got.WorktreeFromEnd)
+		}
+	})
+
+	t.Run("tombstoned session keeps no state", func(t *testing.T) {
+		t.Parallel()
+		store := NewSessionStore()
+		store.Save(&ChildSession{Spec: Spec{AgentID: "child-1"}})
+		store.Invalidate("child-1")
+
+		store.SetWorktreeFromEnd("child-1", &worktreeFingerprint{Head: "abc123"})
+		if got, ok := store.Get("child-1"); ok || got != nil {
+			t.Fatalf("Get(child-1) after tombstoned SetWorktreeFromEnd = %#v, %t, want nil, false", got, ok)
+		}
+		if store.Save(&ChildSession{Spec: Spec{AgentID: "child-1"}}) {
+			t.Fatal("Save(child-1) after Invalidate returned true, want false")
+		}
+		if got, ok := store.Get("child-1"); ok || got != nil {
+			t.Fatalf("Get(child-1) after resurrected Save = %#v, %t, want nil, false", got, ok)
+		}
+	})
+}
+
 func TestSessionStoreInvalidateUnknown(t *testing.T) {
 	t.Parallel()
 	store := NewSessionStore()

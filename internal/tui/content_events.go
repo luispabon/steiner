@@ -125,6 +125,7 @@ type delegationDisplayState struct {
 	briefSuccessCriteria  []string
 	briefChecks           []string
 	briefContextFrom      []string
+	briefWorktreeFrom     string
 }
 
 type imagesAttachedRowData struct {

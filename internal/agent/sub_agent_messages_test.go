@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -169,6 +170,28 @@ func TestRenderPendingSubAgentsLine(t *testing.T) {
 	}
 }
 
+func TestLedgerEntryWorktreeFromJSONOmittedWhenEmpty(t *testing.T) {
+	t.Parallel()
+
+	entry := SubAgentLedgerEntry{AgentID: "code-1", AgentType: "code", ParentCallID: "call-1"}
+	data, err := json.Marshal(entry)
+	if err != nil {
+		t.Fatalf("marshal error: %v", err)
+	}
+	if strings.Contains(string(data), "worktree_from") {
+		t.Fatalf("expected worktree_from omitted, got %s", data)
+	}
+
+	entry.WorktreeFrom = "parent-1"
+	data, err = json.Marshal(entry)
+	if err != nil {
+		t.Fatalf("marshal error: %v", err)
+	}
+	if !strings.Contains(string(data), `"worktree_from":"parent-1"`) {
+		t.Fatalf("expected worktree_from serialized, got %s", data)
+	}
+}
+
 func TestLostSubAgentCompletion(t *testing.T) {
 	t.Parallel()
 
@@ -216,6 +239,47 @@ func TestLostSubAgentCompletion(t *testing.T) {
 				}
 				if !strings.Contains(c.Body, "/path/to/worktree") {
 					t.Errorf("Body missing worktree path: %q", c.Body)
+				}
+				if strings.Contains(c.Body, "Rooted in") {
+					t.Errorf("Body should not name a borrowed root: %q", c.Body)
+				}
+			},
+		},
+		{
+			label: "borrowed root worktree",
+			entry: SubAgentLedgerEntry{
+				AgentID:      "code-3",
+				AgentType:    "code",
+				ParentCallID: "call-def",
+				WorktreePath: "/path/to/borrowed/worktree",
+				WorktreeFrom: "parent-1",
+			},
+			check: func(t *testing.T, c SubAgentCompletion) {
+				if !strings.Contains(c.Body, " Rooted in parent-1's worktree.") {
+					t.Errorf("Body missing borrowed root note: %q", c.Body)
+				}
+				if !strings.Contains(c.Body, "Worktree: /path/to/borrowed/worktree") {
+					t.Errorf("Body missing worktree path: %q", c.Body)
+				}
+				if strings.Index(c.Body, "Worktree: ") > strings.Index(c.Body, "Rooted in ") {
+					t.Errorf("borrowed root note should follow the worktree path: %q", c.Body)
+				}
+			},
+		},
+		{
+			label: "borrowed root without worktree path",
+			entry: SubAgentLedgerEntry{
+				AgentID:      "code-4",
+				AgentType:    "code",
+				ParentCallID: "call-ghi",
+				WorktreeFrom: "parent-2",
+			},
+			check: func(t *testing.T, c SubAgentCompletion) {
+				if !strings.Contains(c.Body, " Rooted in parent-2's worktree.") {
+					t.Errorf("Body missing borrowed root note: %q", c.Body)
+				}
+				if strings.Contains(c.Body, "Worktree: ") {
+					t.Errorf("Body should not contain a worktree path: %q", c.Body)
 				}
 			},
 		},

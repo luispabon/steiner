@@ -628,6 +628,75 @@ func TestRenderDelegationBriefBodyOmitsEmptyContextFrom(t *testing.T) {
 	}
 }
 
+func TestRenderDelegationBriefBodyWorktreeFromAfterContextFrom(t *testing.T) {
+	t.Parallel()
+	buffer := newTestBuffer(t)
+	dd := &delegationDisplayState{
+		briefObjective:    "implement feature",
+		briefContextFrom:  []string{"child-1"},
+		briefWorktreeFrom: "child-2",
+		briefContext:      "background info",
+	}
+
+	lines := buffer.renderDelegationBriefBody(dd, 80)
+	labels := make(map[string]int, len(lines))
+	for i, line := range lines {
+		labels[strings.TrimSpace(stripANSI(line))] = i
+	}
+
+	contextFrom, okFrom := labels["Context From"]
+	worktreeFrom, okWorktree := labels["Worktree From"]
+	context, okCtx := labels["Context"]
+	if !okFrom || !okWorktree || !okCtx {
+		t.Fatalf("brief body labels = %v, want Context From, Worktree From, and Context", labels)
+	}
+	if contextFrom >= worktreeFrom || worktreeFrom >= context {
+		t.Fatalf("label order = context from %d, worktree from %d, context %d; want Context From before Worktree From before Context", contextFrom, worktreeFrom, context)
+	}
+}
+
+func TestRenderDelegationBriefBodyWorktreeFromRendersID(t *testing.T) {
+	t.Parallel()
+	buffer := newTestBuffer(t)
+	dd := &delegationDisplayState{
+		briefObjective:    "implement feature",
+		briefWorktreeFrom: "child-2",
+	}
+
+	plain := stripANSI(strings.Join(buffer.renderDelegationBriefBody(dd, 80), "\n"))
+	if !strings.Contains(plain, "child-2") {
+		t.Fatalf("brief body = %q, want the worktree_from ID", plain)
+	}
+}
+
+func TestRenderDelegationBriefBodyOmitsEmptyWorktreeFrom(t *testing.T) {
+	t.Parallel()
+	buffer := newTestBuffer(t)
+	dd := &delegationDisplayState{
+		briefObjective:   "task",
+		briefContextFrom: []string{"child-1"},
+	}
+
+	plain := stripANSI(strings.Join(buffer.renderDelegationBriefBody(dd, 80), "\n"))
+	if strings.Contains(plain, "Worktree From") {
+		t.Fatalf("brief body = %q, want no Worktree From section", plain)
+	}
+}
+
+func TestApplyStructuredBriefPopulatesWorktreeFrom(t *testing.T) {
+	t.Parallel()
+
+	dd := &delegationDisplayState{}
+	dd.applyStructuredBrief(delegation.StructuredDelegateBrief{
+		Objective:    "task",
+		WorktreeFrom: "child-2",
+	})
+
+	if dd.briefWorktreeFrom != "child-2" {
+		t.Fatalf("briefWorktreeFrom = %q, want child-2", dd.briefWorktreeFrom)
+	}
+}
+
 func TestCollapsedDelegationPreviewIgnoresContextFrom(t *testing.T) {
 	t.Parallel()
 	buffer := newTestBuffer(t)
@@ -862,6 +931,135 @@ func TestDelegationCardContextFromMalformedArgumentsOmitRow(t *testing.T) {
 	}
 }
 
+// assertWorktreeFromRow asserts the expanded body places Worktree From between
+// Objective and Context and renders the source ID exactly once.
+func assertWorktreeFromRow(t *testing.T, body []string, wantID string) {
+	t.Helper()
+	index := func(label string) int {
+		for i, line := range body {
+			if line == label {
+				return i
+			}
+		}
+		return -1
+	}
+	objective, worktreeFrom, context := index("Objective"), index("Worktree From"), index("Context")
+	if objective < 0 || worktreeFrom < 0 || context < 0 {
+		t.Fatalf("expanded prompt body = %v, want Objective, Worktree From, and Context", body)
+	}
+	if objective >= worktreeFrom || worktreeFrom >= context {
+		t.Fatalf("label order = objective %d, worktree from %d, context %d; want Objective before Worktree From before Context", objective, worktreeFrom, context)
+	}
+	if plain := strings.Join(body, "\n"); strings.Count(plain, wantID) != 1 {
+		t.Fatalf("expanded prompt body = %v, want %q exactly once", body, wantID)
+	}
+}
+
+func TestDelegationCardWorktreeFromEventPaths(t *testing.T) {
+	t.Parallel()
+
+	args := map[string]any{
+		"type":          "explore",
+		"objective":     "inspect the parser",
+		"context":       "background info",
+		"worktree_from": " child-2 ",
+	}
+	occ := evt.DelegationOccurrence{CallID: "wf-call", BatchID: "batch", AgentID: "child-x"}
+	tests := []struct {
+		name       string
+		events     []evt.Event
+		queuedPath bool
+	}{
+		{
+			name:   "started",
+			events: []evt.Event{evt.NewToolCallStartedEvent(1, "sub_agent", "wf-call", args)},
+		},
+		{
+			name: "queued then started",
+			events: []evt.Event{
+				evt.NewToolCallQueuedEvent(1, "sub_agent", "wf-call", args),
+				evt.NewToolCallStartedEvent(1, "sub_agent", "wf-call", args),
+			},
+			queuedPath: true,
+		},
+		{
+			name: "late bind after delegation started",
+			events: []evt.Event{
+				evt.NewDelegationStartedEvent(occ, "inspect the parser", "", "explore"),
+				evt.NewToolCallStartedEvent(1, "sub_agent", "wf-call", args),
+			},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			m := newIdentityTestModel()
+			m.content.styles = testStyles("#5599ff")
+			var queued *delegationDisplayState
+			for i, event := range tc.events {
+				m.applyEvent(event)
+				if i == 0 && tc.queuedPath {
+					queued = singleDelegationCard(t, &m.content)
+					if !queued.queuedForSlot {
+						t.Fatal("queuedForSlot = false after queued event, want true")
+					}
+					assertWorktreeFromRow(t, expandedPromptBody(t, &m.content, queued), "child-2")
+				}
+			}
+			card := singleDelegationCard(t, &m.content)
+			if queued != nil && card != queued {
+				t.Fatalf("card after start = %p, want the queued card %p", card, queued)
+			}
+			if card.queuedForSlot {
+				t.Fatal("queuedForSlot = true after start, want false")
+			}
+			assertWorktreeFromRow(t, expandedPromptBody(t, &m.content, card), "child-2")
+		})
+	}
+}
+
+func TestDelegationCardWorktreeFromMissingOrMalformedOmitRow(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name         string
+		worktreeFrom any
+	}{
+		{name: "absent"},
+		{name: "blank", worktreeFrom: "  "},
+		{name: "non-string", worktreeFrom: 7},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			m := newIdentityTestModel()
+			m.content.styles = testStyles("#5599ff")
+			args := map[string]any{
+				"type":      "explore",
+				"objective": "inspect the parser",
+				"context":   "background info",
+			}
+			if tc.worktreeFrom != nil {
+				args["worktree_from"] = tc.worktreeFrom
+			}
+			m.applyEvent(evt.NewToolCallStartedEvent(1, "sub_agent", "wf-bad", args))
+
+			card := singleDelegationCard(t, &m.content)
+			plain := strings.Join(expandedPromptBody(t, &m.content, card), "\n")
+			if strings.Contains(plain, "Worktree From") {
+				t.Fatalf("expanded prompt body = %q, want no Worktree From row", plain)
+			}
+			for _, label := range []string{"Objective", "Context"} {
+				if !strings.Contains(plain, label) {
+					t.Fatalf("expanded prompt body = %q, want %s section", plain, label)
+				}
+			}
+		})
+	}
+}
+
 // promptBodyRows returns the rendered prompt body rows without expanding them,
 // so a collapsed prompt contributes its preview line.
 func promptBodyRows(b *contentBuffer, dd *delegationDisplayState) []string {
@@ -1036,13 +1234,14 @@ func TestApplyFollowUpDisplayClearsStaleBriefState(t *testing.T) {
 		briefSuccessCriteria: []string{"criterion"},
 		briefChecks:          []string{"check"},
 		briefContextFrom:     []string{"child-9"},
+		briefWorktreeFrom:    "child-8",
 	}
 
 	dd.applyFollowUpDisplay(delegation.FollowUpDisplay{Message: "carry on"}, "child-1")
 
 	if dd.briefObjective != "" || dd.briefContext != "" || dd.briefDeliverable != "" ||
 		len(dd.briefConstraints) != 0 || len(dd.briefSuccessCriteria) != 0 ||
-		len(dd.briefChecks) != 0 || len(dd.briefContextFrom) != 0 {
+		len(dd.briefChecks) != 0 || len(dd.briefContextFrom) != 0 || dd.briefWorktreeFrom != "" {
 		t.Fatalf("brief state after follow_up display = %#v, want cleared", dd)
 	}
 	plain := strings.Join(promptBodyRows(buffer, dd), "\n")

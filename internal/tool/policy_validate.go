@@ -3,6 +3,7 @@ package tool
 import (
 	"errors"
 	"runtime"
+	"strings"
 )
 
 // maxCollectedOutsidePaths bounds how many distinct outside paths one approval
@@ -22,7 +23,25 @@ func (p PathPolicy) ValidateToolInput(toolName string, input map[string]any) (ma
 	case "bash":
 		return p.validateBashToolInput(normalized)
 	}
+	if strings.HasPrefix(toolName, "lsp_") {
+		return p.validateLSPToolInput(normalized)
+	}
 	return normalized, nil
+}
+
+// validateLSPToolInput normalizes the optional file argument of the lsp_* tools
+// with read policy: blocked paths are enforced, project-root containment is not.
+func (p PathPolicy) validateLSPToolInput(input map[string]any) (map[string]any, error) {
+	file := stringInput(input["file"])
+	if strings.TrimSpace(file) == "" {
+		return input, nil
+	}
+	resolved, err := p.ResolveReadPath(file)
+	if err != nil {
+		return nil, err
+	}
+	input["file"] = resolved
+	return input, nil
 }
 
 func (p PathPolicy) validateReadOnlyToolInput(input map[string]any) (map[string]any, error) {

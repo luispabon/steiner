@@ -36,6 +36,10 @@ func (s *Supervisor) enqueue(handlerCtx context.Context, job ChildJob, blocking 
 		s.mu.Unlock()
 		return nil, ErrAgentAlreadyActive
 	}
+	if err := s.borrowConflictLocked(job); err != nil {
+		s.mu.Unlock()
+		return nil, err
+	}
 	if outstanding := s.running + len(s.queue); outstanding >= 2*s.maxParallel {
 		s.mu.Unlock()
 		return nil, tool.WithModelGuidance(outstandingCapError{outstanding: outstanding})

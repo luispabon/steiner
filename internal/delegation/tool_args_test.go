@@ -141,6 +141,54 @@ func TestParseStructuredDelegateBriefContextFrom(t *testing.T) {
 	}
 }
 
+func TestParseStructuredDelegateBriefWorktreeFrom(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		args map[string]any
+		want string
+	}{
+		{
+			name: "source id trimmed",
+			args: map[string]any{"objective": "task", "worktree_from": "  child-7 \t"},
+			want: "child-7",
+		},
+		{
+			name: "missing",
+			args: map[string]any{"objective": "task"},
+			want: "",
+		},
+		{
+			name: "null",
+			args: map[string]any{"objective": "task", "worktree_from": nil},
+			want: "",
+		},
+		{
+			name: "blank",
+			args: map[string]any{"objective": "task", "worktree_from": "   "},
+			want: "",
+		},
+		{
+			name: "wrong type",
+			args: map[string]any{"objective": "task", "worktree_from": 7},
+			want: "",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			b, ok := ParseStructuredDelegateBrief(tt.args)
+			if !ok {
+				t.Fatal("ParseStructuredDelegateBrief returned ok=false, want true")
+			}
+			if b.WorktreeFrom != tt.want {
+				t.Fatalf("WorktreeFrom = %q, want %q", b.WorktreeFrom, tt.want)
+			}
+		})
+	}
+}
+
 func TestParseFollowUpDisplay(t *testing.T) {
 	t.Parallel()
 	tests := []struct {

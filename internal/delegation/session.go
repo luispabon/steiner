@@ -152,6 +152,11 @@ type ChildSession struct {
 	// remediation seed their runs with it so compaction fallback sees the prior
 	// cache warmth.
 	LastMainRequest agent.LastMainRequest
+	// WorktreeFromEnd is the worktree fingerprint captured when the last
+	// delegation targeting this session ended, so a follow-up handler can report
+	// worktree changes made outside delegation. It is transient process state and
+	// immutable after publication: callers must not mutate it once published.
+	WorktreeFromEnd *worktreeFingerprint `json:"-"`
 	// inheritedSeen is the context_from cursor for this recipient: per source
 	// agent ID, the runs and cancelled-before-start count it has already been
 	// shown. It is transient process state, so a restart re-sends full
@@ -260,7 +265,26 @@ func (s *SessionStore) Update(id string, params SessionUpdateParams) bool {
 	session.ToolCallCount += params.ToolCallCount
 	session.TokenUsage = session.TokenUsage.Add(params.TokenUsage)
 	session.FollowUpCount++
+	// WorktreeFromEnd is owned by SetWorktreeFromEnd and preserved here.
 	return true
+}
+
+// SetWorktreeFromEnd stores the worktree fingerprint for id when the last
+// delegation ended. A nil fp clears it. Only an existing, non-tombstoned
+// session is updated; a missing or invalidated session keeps no state, so a
+// later Save cannot resurrect the fingerprint.
+func (s *SessionStore) SetWorktreeFromEnd(agentID string, fp *worktreeFingerprint) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if _, ok := s.tombstones[agentID]; ok {
+		return
+	}
+	session, ok := s.sessions[agentID]
+	if !ok {
+		return
+	}
+	session.WorktreeFromEnd = fp
 }
 
 // StartRun allocates the next run sequence for id at actual start and reports

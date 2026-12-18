@@ -74,7 +74,7 @@ func contextFromSchema() map[string]any {
 // SubAgentToolDef returns a unified ToolDef for all sub-agent types with a type enum parameter.
 // It accepts structured task fields: type, objective, context, deliverable, constraints,
 // success_criteria, and checks, an optional context_from list of earlier sub-agent IDs,
-// and optionally image_id. Vision requires image_id.
+// an optional worktree_from source agent ID, and optionally image_id. Vision requires image_id.
 func SubAgentToolDef(deps SpecializedToolDeps, excludeTypes []AgentType) tool.ToolDef {
 	excluded := make(map[AgentType]bool, len(excludeTypes))
 	for _, t := range excludeTypes {
@@ -129,7 +129,8 @@ func SubAgentToolDef(deps SpecializedToolDeps, excludeTypes []AgentType) tool.To
 			"type":        "string",
 			"description": "Required when type is \"vision\". The image ID to examine (e.g. 'img-1'). Shown in the image placeholder in the conversation.",
 		},
-		"context_from": contextFromSchema(),
+		"context_from":  contextFromSchema(),
+		"worktree_from": worktreeFromSchema(),
 	}
 	properties["group"] = map[string]any{
 		"type":        "string",
@@ -310,8 +311,8 @@ func resolveToolsAndModel(agentType AgentType, agentID string, deps SpecializedT
 }
 
 // buildSpecializedRun bootstraps the child request for a specialized agent.
-func buildSpecializedRun(ctx context.Context, spec Spec, deps SpecializedToolDeps, resolvedProvider provider.Provider, resolvedModel provider.ResolvedModel, allowedTools []string, worktree CodeWorktree) (agent.RunRequest, Limits, error) {
-	handlerDeps, override := specializedBootstrapDeps(spec.AgentType, deps, resolvedProvider, resolvedModel, allowedTools, worktree)
+func buildSpecializedRun(ctx context.Context, spec Spec, deps SpecializedToolDeps, resolvedProvider provider.Provider, resolvedModel provider.ResolvedModel, allowedTools []string, root bootstrapRoot) (agent.RunRequest, Limits, error) {
+	handlerDeps, override := specializedBootstrapDeps(spec.AgentType, deps, resolvedProvider, resolvedModel, allowedTools, root)
 	req, limits, err := BuildChildRun(ctx, handlerDeps, override, spec)
 	if err != nil {
 		return agent.RunRequest{}, Limits{}, fmt.Errorf("%s: build child run: %w", spec.AgentType, err)
@@ -326,19 +327,31 @@ func markResultPersisted(result *tool.ExecutionResult) {
 	}
 }
 
-func specializedBootstrapDeps(agentType AgentType, deps SpecializedToolDeps, resolvedProvider provider.Provider, resolvedModel provider.ResolvedModel, allowedTools []string, worktree CodeWorktree) (SubAgentHandlerDeps, ChildBootstrapOverrides) {
+func specializedBootstrapDeps(agentType AgentType, deps SpecializedToolDeps, resolvedProvider provider.Provider, resolvedModel provider.ResolvedModel, allowedTools []string, root bootstrapRoot) (SubAgentHandlerDeps, ChildBootstrapOverrides) {
 	handlerDeps := deps.SubAgentHandlerDeps
-	projectRoot := handlerDeps.WorkDir
-	if UsesWorktree(agentType) && worktree.Path != "" {
-		handlerDeps.WorkDir = worktree.Path
-	}
+	traceRoot := handlerDeps.WorkDir
+	handlerDeps.WorkDir = root.workDir(agentType, handlerDeps.WorkDir)
 	return handlerDeps, ChildBootstrapOverrides{
 		AgentType:     agentType,
 		AllowedTools:  allowedTools,
 		Provider:      resolvedProvider,
 		ResolvedModel: resolvedModel,
-		ProjectRoot:   projectRoot,
+		ProjectRoot:   traceRoot,
 	}
+}
+
+// parseBriefAndWorktreeFrom parses the structured brief and resolves an
+// explicit worktree_from source; group and mode checks still run first.
+func parseBriefAndWorktreeFrom(ctx context.Context, deps SpecializedToolDeps, agentType AgentType, input map[string]any) (structuredBrief, *BorrowedWorktree, error) {
+	brief, err := parseStructuredBrief(string(agentType), input)
+	if err != nil {
+		return structuredBrief{}, nil, tool.WithModelGuidance(err)
+	}
+	worktreeFrom, err := resolveOptionalWorktreeFrom(ctx, deps, agentType, input)
+	if err != nil {
+		return structuredBrief{}, nil, err
+	}
+	return brief, worktreeFrom, nil
 }
 
 // newSpecializedHandler returns a handler for the given agent type.
@@ -354,9 +367,9 @@ func newSpecializedHandler(agentType AgentType, deps SpecializedToolDeps) func(c
 			return nil, err
 		}
 
-		brief, err := parseStructuredBrief(string(agentType), input)
+		brief, worktreeFrom, err := parseBriefAndWorktreeFrom(ctx, deps, agentType, input)
 		if err != nil {
-			return nil, tool.WithModelGuidance(err)
+			return nil, err
 		}
 
 		task := assembleTaskContent(brief)
@@ -377,6 +390,7 @@ func newSpecializedHandler(agentType AgentType, deps SpecializedToolDeps) func(c
 			ParentCallID: callID,
 			BatchID:      agent.ToolBatchIDFrom(ctx),
 			AgentID:      agentID,
+			WorktreeFrom: worktreeFrom,
 		}
 
 		allowedTools, resolvedProvider, resolvedModel, err := resolveToolsAndModel(agentType, agentID, deps)
@@ -417,7 +431,7 @@ func newSpecializedHandler(agentType AgentType, deps SpecializedToolDeps) func(c
 			}
 		} else {
 			plan.provision = func(childCtx context.Context, plan *delegatePlan) error {
-				req, limits, err := buildSpecializedRun(childCtx, spec, deps, resolvedProvider, resolvedModel, allowedTools, CodeWorktree{})
+				req, limits, err := buildSpecializedRun(childCtx, spec, deps, resolvedProvider, resolvedModel, allowedTools, bootstrapRoot{borrowed: spec.WorktreeFrom})
 				if err != nil {
 					return err
 				}

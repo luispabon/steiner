@@ -279,3 +279,52 @@ func TestSubAgentSchemaGroupAvailableBlockingAndAsync(t *testing.T) {
 		}
 	}
 }
+
+func TestAckProjectionWorktreeFrom(t *testing.T) {
+	t.Parallel()
+	t.Run("ack without report omits worktree_from", func(t *testing.T) {
+		t.Parallel()
+		envelope := AckResult{AgentID: "child-1"}.ProjectToolResult()
+		if envelope.WorktreeFrom != nil {
+			t.Fatalf("WorktreeFrom = %+v, want nil", envelope.WorktreeFrom)
+		}
+		keys, data := marshalKeys(t, envelope)
+		if _, ok := keys["worktree_from"]; ok {
+			t.Errorf("envelope JSON should omit worktree_from: %s", data)
+		}
+	})
+	t.Run("ack report carries only agent id and path with no owned path", func(t *testing.T) {
+		t.Parallel()
+		ack := AckResult{
+			AgentID:      "child-1",
+			WorktreeFrom: &agent.WorktreeFromReport{AgentID: "agent-src", Path: ".steiner/worktrees/main/agent-src"},
+		}
+		ackKeys, ackData := marshalKeys(t, ack)
+		if _, ok := ackKeys["worktree_from"]; !ok {
+			t.Errorf("ack JSON missing worktree_from: %s", ackData)
+		}
+		envelope := ack.ProjectToolResult()
+		if envelope.WorktreePath != "" {
+			t.Errorf("ack envelope WorktreePath = %q, want empty", envelope.WorktreePath)
+		}
+		keys, data := marshalKeys(t, envelope)
+		if _, ok := keys["worktree_path"]; ok {
+			t.Errorf("ack envelope must not carry an owned worktree_path: %s", data)
+		}
+		if envelope.WorktreeFrom == nil {
+			t.Fatalf("envelope JSON missing worktree_from: %s", data)
+		}
+		if envelope.WorktreeFrom.AgentID != "agent-src" || envelope.WorktreeFrom.Path != ".steiner/worktrees/main/agent-src" {
+			t.Errorf("WorktreeFrom = %+v, want agent-src at project-relative path", envelope.WorktreeFrom)
+		}
+		reportKeys, reportData := marshalKeys(t, envelope.WorktreeFrom)
+		assertKeys(t, reportKeys, reportData, []string{"agent_id", "path"}, []string{
+			"revision",
+			"dirty",
+			"tree_changed",
+			"end_revision",
+			"changed_paths",
+			"changed_paths_omitted",
+		})
+	})
+}

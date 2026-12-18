@@ -27,6 +27,14 @@ func newVisionHandler(deps SpecializedToolDeps) func(ctx context.Context, input 
 			return nil, tool.WithModelGuidance(err)
 		}
 
+		worktreeFrom, err := parseWorktreeFrom(string(AgentTypeVision), input)
+		if err != nil {
+			return nil, err
+		}
+		if worktreeFrom != "" {
+			return nil, worktreeFromTypeError(string(AgentTypeVision), AgentTypeVision)
+		}
+
 		task := assembleTaskContent(brief)
 
 		imageID, _ := input["image_id"].(string)

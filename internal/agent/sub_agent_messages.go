@@ -64,6 +64,9 @@ func LostSubAgentCompletion(e SubAgentLedgerEntry) SubAgentCompletion {
 	if e.WorktreePath != "" {
 		note += " Worktree: " + e.WorktreePath
 	}
+	if e.WorktreeFrom != "" {
+		note += " Rooted in " + e.WorktreeFrom + "'s worktree."
+	}
 	return SubAgentCompletion{
 		ParentCallID:     e.ParentCallID,
 		BatchID:          e.BatchID,

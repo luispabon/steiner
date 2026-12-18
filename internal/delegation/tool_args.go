@@ -86,17 +86,20 @@ func DelegateArgText(args map[string]any) string {
 // sends as its structured brief. ContextFrom holds the child IDs named in the
 // optional context_from list, in the order the caller sent them with
 // surrounding whitespace trimmed. A malformed list leaves it nil, matching the
-// backend, which rejects the whole call before dispatch.
+// backend, which rejects the whole call before dispatch. WorktreeFrom holds the
+// trimmed source agent ID from the optional worktree_from value, and stays
+// empty when it is absent or malformed.
 type StructuredDelegateBrief struct {
 	Objective, Context, Deliverable      string
 	Constraints, SuccessCriteria, Checks []string
 	ContextFrom                          []string
+	WorktreeFrom                         string
 }
 
 // ParseStructuredDelegateBrief extracts the objective/context/deliverable/
 // constraints/success_criteria/checks fields a specialized delegate tool
 // call sends (schema: internal/delegation/specialized_tools.go:82-113), plus
-// the optional context_from child IDs.
+// the optional context_from child IDs and worktree_from source ID.
 // ok is false when objective is missing/blank, signalling the caller
 // should fall back to DelegateArgText's flat-text behavior instead.
 func ParseStructuredDelegateBrief(args map[string]any) (StructuredDelegateBrief, bool) {
@@ -120,6 +123,11 @@ func ParseStructuredDelegateBrief(args map[string]any) (StructuredDelegateBrief,
 	// shapes the rejection text, which this path discards.
 	if ids, err := parseContextFrom("", args); err == nil {
 		b.ContextFrom = ids
+	}
+	// worktree_from drives the display only, like context_from; the backend
+	// rejects a malformed value before dispatch.
+	if sourceID, err := parseWorktreeFrom("", args); err == nil {
+		b.WorktreeFrom = sourceID
 	}
 	return b, true
 }

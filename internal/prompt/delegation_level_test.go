@@ -234,6 +234,68 @@ func TestDelegationInstructionsContextFromGuidance(t *testing.T) {
 	}
 }
 
+// TestDelegationInstructionsWorktreeFromGuidance pins the worktree_from
+// briefing paragraph directly after the context_from paragraph in every
+// delegation canon render, and checks the paragraph is absent from preambles
+// that carry no delegation canon.
+func TestDelegationInstructionsWorktreeFromGuidance(t *testing.T) {
+	t.Parallel()
+
+	const contextFromLead = "`context_from` (optional, `sub_agent` and `follow_up`):"
+	want := []string{
+		"`worktree_from` (optional, `sub_agent` only): the ID of a `code` or `documentor` agent whose result you have received.",
+		"An `explore`, `evaluate`, `review`, or `sanity_check` agent then runs with that agent's worktree as its project root.",
+		"Use it when an agent must examine an unmerged worktree, instead of pasting the worktree path into the brief.",
+		"While it is pending, `follow_up` to the source agent is rejected; do not commit into, rebase, or remove that worktree yourself.",
+		"Its result reports the revision examined and whether the run changed the worktree; it has no `worktree_path` to merge.",
+	}
+	for _, level := range []config.OrchestrationLevel{config.OrchestrationLevelStandard, config.OrchestrationLevelLow} {
+		for _, async := range []bool{true, false} {
+			canon := delegationInstructions(level, async)
+			for _, fragment := range want {
+				if got := strings.Count(canon, fragment); got != 1 {
+					t.Errorf("level %q async=%v: guidance %q count = %d, want 1", level, async, fragment, got)
+				}
+			}
+			contextFrom := strings.Index(canon, contextFromLead)
+			worktreeFrom := strings.Index(canon, want[0])
+			if contextFrom < 0 || worktreeFrom < 0 {
+				t.Errorf("level %q async=%v: context_from or worktree_from paragraph missing", level, async)
+				continue
+			}
+			contextFromEnd := strings.Index(canon[contextFrom:], "\n\n")
+			if contextFromEnd < 0 || worktreeFrom != contextFrom+contextFromEnd+2 {
+				t.Errorf("level %q async=%v: worktree_from paragraph does not immediately follow context_from", level, async)
+			}
+		}
+	}
+
+	absent := []string{"`worktree_from`"}
+	absent = append(absent, want...)
+	for _, tc := range []struct {
+		name   string
+		params SystemPreambleParams
+	}{
+		{name: "delegation disabled", params: SystemPreambleParams{Mode: workflowModeParent}},
+		{name: "delegation disabled override", params: SystemPreambleParams{Override: "custom override", Mode: workflowModeParent}},
+		{name: "code child", params: SystemPreambleParams{Mode: workflowModeDelegatedCodeSubAgent}},
+		{name: "code child override", params: SystemPreambleParams{Override: "custom override", Mode: workflowModeDelegatedCodeSubAgent}},
+		{name: "documentor child", params: SystemPreambleParams{Mode: workflowModeDelegatedDocumentor}},
+		{name: "non-code child", params: SystemPreambleParams{Mode: workflowModeDelegatedNonCodeChild}},
+		{name: "non-code child override", params: SystemPreambleParams{Override: "custom override", Mode: workflowModeDelegatedNonCodeChild}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			content := SystemPreambleWithAdvisor(tc.params).Content
+			for _, fragment := range absent {
+				if strings.Contains(content, fragment) {
+					t.Errorf("preamble without delegation canon contains worktree_from guidance %q", fragment)
+				}
+			}
+		})
+	}
+}
+
 func TestSystemPreambleAsyncDeterministic(t *testing.T) {
 	t.Parallel()
 

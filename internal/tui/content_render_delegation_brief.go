@@ -69,6 +69,12 @@ func (b *contentBuffer) renderDelegationBriefBody(dd *delegationDisplayState, wi
 		rows = append(rows, fromLines...)
 	}
 
+	// Worktree From
+	if dd.briefWorktreeFrom != "" {
+		rows = append(rows, h2.Render("Worktree From"))
+		rows = append(rows, b.wrapStyledDelegationLines(dd.briefWorktreeFrom, width, b.styles.FgMute.Italic(true))...)
+	}
+
 	// Context
 	if dd.briefContext != "" {
 		rows = append(rows, h2.Render("Context"))
