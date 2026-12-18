@@ -91,6 +91,10 @@ type claudeSubCallMetrics struct {
 	usageGate         time.Duration
 	usageGatePolls    int
 	usageProbeSpawned bool
+	// toolResultsUndelivered and toolCallsRecovered reach the provider
+	// diagnostics record, not the call diagnostics on the chunk.
+	toolResultsUndelivered int
+	toolCallsRecovered     int
 }
 
 // claudeSubMetricsKey keys the call's measurement sink in its context.
@@ -154,6 +158,21 @@ func (m *claudeSubCallMetrics) mismatchCheck() string {
 		return ""
 	}
 	return m.syncMismatch.Check
+}
+
+// noteUndelivered records how many tool results this call reported as missing
+// from the model's context.
+func (m *claudeSubCallMetrics) noteUndelivered(n int) {
+	if m != nil {
+		m.toolResultsUndelivered += n
+	}
+}
+
+// noteRecovered records how many MCP tool-call recoveries this call saw.
+func (m *claudeSubCallMetrics) noteRecovered(n int) {
+	if m != nil {
+		m.toolCallsRecovered += n
+	}
 }
 
 // noteProcess records how s was obtained for this call when the call recorded no

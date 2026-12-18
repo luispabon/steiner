@@ -203,6 +203,7 @@ func claudeSubResolveToolResults(s *claudeSubSession, req ChatRequest, delta cla
 	s.delivery = claudeSubDelivery{entries: len(s.sync.entries)}
 	for i, result := range delta.ToolResults {
 		s.host.resolve(handles[i], claudeSubToolResultFromMessage(result))
+		s.audit.noteResolved(result.ToolCallID, result.Name)
 		claudeSubRemovePending(s, result.ToolCallID)
 		s.sync.commitToolResult(result)
 	}

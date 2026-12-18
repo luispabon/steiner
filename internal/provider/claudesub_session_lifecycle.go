@@ -28,6 +28,7 @@ func startClaudeSubSession(ctx context.Context, p *ClaudeSubscriptionPool, key s
 		effort:        spec.Effort,
 		resume:        spec.Resume,
 		sync:          &claudeSubSync{},
+		audit:         &claudeSubDeliveryAudit{},
 		call:          make(chan struct{}, 1),
 		gone:          make(chan struct{}),
 		lastUsed:      time.Now(),
@@ -230,6 +231,7 @@ func claudeSubOverageError(ev claudeSubEvent) error {
 }
 
 func (s *claudeSubSession) observeEvent(ev claudeSubEvent) {
+	s.observeCLIResult(ev)
 	if !claudeSubEventIsOverage(ev) {
 		return
 	}
