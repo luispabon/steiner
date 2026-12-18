@@ -265,7 +265,7 @@ func TestSupervisorLedgerIncludesWorktreeAfterDequeue(t *testing.T) {
 		AgentID: "w", AgentType: AgentTypeCode, ParentCallID: "call-w",
 		Prepare: func(context.Context) (CodeWorktree, error) {
 			<-prepared
-			return CodeWorktree{Path: "/wt/w", Branch: "delegate/w"}, nil
+			return CodeWorktree{Path: testWorktreeDir("w"), Branch: "delegate/w"}, nil
 		},
 		Execute: func(context.Context) (tool.ExecutionResult, error) {
 			close(provisioned)
@@ -283,7 +283,7 @@ func TestSupervisorLedgerIncludesWorktreeAfterDequeue(t *testing.T) {
 	}
 	close(prepared)
 	<-provisioned
-	want.WorktreePath = "/wt/w"
+	want.WorktreePath = testWorktreeDir("w")
 	if got := s.Ledger(); !reflect.DeepEqual(got, []agent.SubAgentLedgerEntry{want}) {
 		t.Fatalf("Ledger after provisioning = %+v, want %+v", got, want)
 	}
@@ -365,8 +365,9 @@ func TestSupervisorShutdownPostsUnjoinedOnce(t *testing.T) {
 	sink := newChannelSink()
 	s.SetCompletionSink(sink)
 	stuck := make(chan struct{})
+	worktreePath := testWorktreeDir("stuck")
 	job := ChildJob{
-		AgentID: "stuck", AgentType: AgentTypeCode, ParentCallID: "call-stuck", Worktree: CodeWorktree{Path: "/wt/stuck"},
+		AgentID: "stuck", AgentType: AgentTypeCode, ParentCallID: "call-stuck", Worktree: CodeWorktree{Path: worktreePath},
 		Execute: func(context.Context) (tool.ExecutionResult, error) {
 			<-stuck
 			return tool.ExecutionResult{Value: Result{Status: StatusComplete}}, nil
@@ -376,7 +377,7 @@ func TestSupervisorShutdownPostsUnjoinedOnce(t *testing.T) {
 		t.Fatalf("Spawn: %v", err)
 	}
 	report := s.Shutdown(context.Background(), CancelCauseSystem)
-	if len(report.Unjoined) != 1 || report.Unjoined[0].WorktreePath != "/wt/stuck" {
+	if len(report.Unjoined) != 1 || report.Unjoined[0].WorktreePath != worktreePath {
 		t.Fatalf("report = %+v", report)
 	}
 	batch := recv(t, sink.ch, "shutdown completion")

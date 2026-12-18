@@ -624,11 +624,11 @@ func TestPruneCodeWorktree_RemovesWorktree(t *testing.T) {
 	}
 
 	// Prune it.
-	removed, err := PruneCodeWorktree(ctx, repo, relID)
+	result, err := PruneCodeWorktree(ctx, repo, relID)
 	if err != nil {
 		t.Fatalf("PruneCodeWorktree failed: %v", err)
 	}
-	if !removed {
+	if !result.Removed {
 		t.Errorf("PruneCodeWorktree should report removed=true for existing worktree")
 	}
 
@@ -653,11 +653,11 @@ func TestPruneCodeWorktree_ToleratesMissing(t *testing.T) {
 
 	// Attempt to prune a non-existent worktree (should not error).
 	// Use a relID path structure (hash/branch/agentid).
-	removed, err := PruneCodeWorktree(ctx, repo, "abcd1234/main/nonexistent")
+	result, err := PruneCodeWorktree(ctx, repo, "abcd1234/main/nonexistent")
 	if err != nil {
 		t.Errorf("PruneCodeWorktree should tolerate missing worktree, got error: %v", err)
 	}
-	if removed {
+	if result.Removed {
 		t.Errorf("PruneCodeWorktree should report removed=false for non-existent worktree")
 	}
 }
@@ -674,14 +674,14 @@ func TestPruneCodeWorktree_RefusesForeignWorktree(t *testing.T) {
 	runCmd(t, repo, "git", "worktree", "add", "-b", "oneshot-run-1", foreignPath, "HEAD")
 
 	// Attempt to prune it by directory name should fail.
-	removed, err := PruneCodeWorktree(ctx, repo, "foreign-run")
+	result, err := PruneCodeWorktree(ctx, repo, "foreign-run")
 	if err == nil {
 		t.Fatalf("PruneCodeWorktree should refuse foreign worktree, got nil error")
 	}
 	if !errors.Is(err, ErrWorktreeNotDelegation) {
 		t.Errorf("expected ErrWorktreeNotDelegation, got: %v", err)
 	}
-	if removed {
+	if result.Removed {
 		t.Errorf("PruneCodeWorktree should report removed=false when refusing foreign worktree")
 	}
 
@@ -723,12 +723,12 @@ func TestPruneAllCodeWorktrees_RemovesAll(t *testing.T) {
 	}
 
 	// Prune all.
-	removedCount, err := PruneAllCodeWorktrees(ctx, repo)
+	result, err := PruneAllCodeWorktrees(ctx, repo)
 	if err != nil {
 		t.Fatalf("PruneAllCodeWorktrees failed: %v", err)
 	}
-	if removedCount != n {
-		t.Errorf("PruneAllCodeWorktrees returned removedCount=%d, want %d", removedCount, n)
+	if result.Removed != n {
+		t.Errorf("PruneAllCodeWorktrees returned removedCount=%d, want %d", result.Removed, n)
 	}
 
 	// Verify all are gone.
@@ -790,12 +790,12 @@ func TestPruneAllCodeWorktrees_WithForeignWorktreePresent(t *testing.T) {
 	}
 
 	// Prune all delegation worktrees.
-	removedCount, err := PruneAllCodeWorktrees(ctx, repo)
+	result, err := PruneAllCodeWorktrees(ctx, repo)
 	if err != nil {
 		t.Fatalf("PruneAllCodeWorktrees failed: %v", err)
 	}
-	if removedCount != 2 {
-		t.Errorf("PruneAllCodeWorktrees returned removedCount=%d, want 2", removedCount)
+	if result.Removed != 2 {
+		t.Errorf("PruneAllCodeWorktrees returned removedCount=%d, want 2", result.Removed)
 	}
 
 	// Verify delegation worktrees are gone.
@@ -853,12 +853,12 @@ func TestPruneAllCodeWorktrees_SkipsForeignWorktreeInDelegationPath(t *testing.T
 	}
 
 	// Prune all delegation worktrees.
-	removedCount, err := PruneAllCodeWorktrees(ctx, repo)
+	result, err := PruneAllCodeWorktrees(ctx, repo)
 	if err != nil {
 		t.Fatalf("PruneAllCodeWorktrees failed: %v", err)
 	}
-	if removedCount != 2 {
-		t.Errorf("PruneAllCodeWorktrees returned removedCount=%d, want 2", removedCount)
+	if result.Removed != 2 {
+		t.Errorf("PruneAllCodeWorktrees returned removedCount=%d, want 2", result.Removed)
 	}
 
 	// Verify all delegation worktrees are gone.
@@ -920,11 +920,11 @@ func TestProvisionCodeWorktree_CollisionFix(t *testing.T) {
 		t.Fatalf("extract relID: %v", err)
 	}
 
-	removed, err := PruneCodeWorktree(ctx, repo, relID1)
+	result, err := PruneCodeWorktree(ctx, repo, relID1)
 	if err != nil {
 		t.Fatalf("PruneCodeWorktree failed: %v", err)
 	}
-	if !removed {
+	if !result.Removed {
 		t.Errorf("PruneCodeWorktree should report removed=true for existing worktree")
 	}
 
@@ -1043,11 +1043,11 @@ func TestProvisionCodeWorktree_DuplicatePublicIDKeepsDistinctWorktrees(t *testin
 	if err != nil {
 		t.Fatalf("derive first worktree ID: %v", err)
 	}
-	removed, err := PruneCodeWorktree(ctx, repo, relFirst)
+	result, err := PruneCodeWorktree(ctx, repo, relFirst)
 	if err != nil {
 		t.Fatalf("prune first worktree: %v", err)
 	}
-	if !removed {
+	if !result.Removed {
 		t.Fatalf("prune of %s reported removed=false", relFirst)
 	}
 
@@ -1314,7 +1314,7 @@ func TestPruneCodeWorktree_RejectsPathTraversal(t *testing.T) {
 	relID := "../../../" + strings.TrimPrefix(canaryPath, "/")
 
 	// Attempt to prune with the path-traversal relID.
-	removed, err := PruneCodeWorktree(ctx, repo, relID)
+	result, err := PruneCodeWorktree(ctx, repo, relID)
 	if err == nil {
 		t.Fatalf("PruneCodeWorktree should reject path traversal, got nil error")
 	}
@@ -1323,7 +1323,7 @@ func TestPruneCodeWorktree_RejectsPathTraversal(t *testing.T) {
 	if !errors.Is(err, ErrWorktreePathEscape) {
 		t.Errorf("expected ErrWorktreePathEscape, got: %v", err)
 	}
-	if removed {
+	if result.Removed {
 		t.Errorf("PruneCodeWorktree should report removed=false when rejecting path traversal")
 	}
 
@@ -1341,7 +1341,7 @@ func TestPruneCodeWorktree_RejectsRelIDWithDotDot(t *testing.T) {
 	relID := "../../parent-dir-escape"
 
 	// Attempt to prune with the escaping relID.
-	removed, err := PruneCodeWorktree(ctx, repo, relID)
+	result, err := PruneCodeWorktree(ctx, repo, relID)
 	if err == nil {
 		t.Fatalf("PruneCodeWorktree should reject relID with .., got nil error")
 	}
@@ -1350,7 +1350,7 @@ func TestPruneCodeWorktree_RejectsRelIDWithDotDot(t *testing.T) {
 	if !errors.Is(err, ErrWorktreePathEscape) {
 		t.Errorf("expected ErrWorktreePathEscape, got: %v", err)
 	}
-	if removed {
+	if result.Removed {
 		t.Errorf("PruneCodeWorktree should report removed=false when rejecting relID with ..")
 	}
 }
@@ -1377,11 +1377,11 @@ func TestPruneCodeWorktree_DeletesBranch(t *testing.T) {
 	}
 
 	// Prune the worktree.
-	removed, err := PruneCodeWorktree(ctx, repo, relID)
+	result, err := PruneCodeWorktree(ctx, repo, relID)
 	if err != nil {
 		t.Fatalf("PruneCodeWorktree failed: %v", err)
 	}
-	if !removed {
+	if !result.Removed {
 		t.Errorf("PruneCodeWorktree should report removed=true for existing worktree")
 	}
 
@@ -1412,8 +1412,8 @@ func TestPruneCodeWorktree_DeletesBranchDespiteCleanupFailure(t *testing.T) {
 	t.Cleanup(func() { removeAll = originalRemoveAll })
 	removeAll = func(string) error { return errors.New("injected removeAll failure") }
 
-	removed, err := PruneCodeWorktree(ctx, repo, relID)
-	if !removed {
+	result, err := PruneCodeWorktree(ctx, repo, relID)
+	if !result.Removed {
 		t.Errorf("PruneCodeWorktree should report removed=true after successful git worktree removal")
 	}
 	if err == nil {

@@ -247,6 +247,9 @@ func executeFollowUp(childCtx context.Context, deps SubAgentHandlerDeps, spec Sp
 			result.Value = delegationResult
 		}
 	}
+	// Release the job's worktree-use lock before the finalizer prunes a
+	// discarded worktree, so the job's own shared lock cannot block it.
+	deps.Supervisor.releaseWorktreeUse(agentID)
 	applyFinalizeCancellationHost(deps.Events, deps.SessionStore, deps.ActiveController, deps.WorkDir, agentID, &result, deps.HostGitOptions)
 	if err != nil {
 		if result != (tool.ExecutionResult{}) {

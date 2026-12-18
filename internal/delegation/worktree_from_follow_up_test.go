@@ -520,7 +520,8 @@ func TestFollowUpWorktreeFromRejectedSources(t *testing.T) {
 
 // TestFollowUpWorktreeFromBorrowerHoldsLeaseAgainstSource pins the enqueue
 // lease through real handler dispatch: while a borrowed follow_up runs, a
-// follow_up on its source is denied until the borrower finishes.
+// follow_up on its source is denied until the borrower finishes. The running
+// borrower also holds the shared worktree-use lock, which a CLI prune checks.
 func TestFollowUpWorktreeFromBorrowerHoldsLeaseAgainstSource(t *testing.T) {
 	t.Parallel()
 	var calls atomic.Int32

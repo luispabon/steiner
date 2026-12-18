@@ -744,7 +744,7 @@ func TestSpecializedHandler_WorktreeFromRemovedWhileQueuedFails(t *testing.T) {
 	if completion.Status != string(StatusFailed) {
 		t.Fatalf("queued borrow completion status = %q, want failed", completion.Status)
 	}
-	want := fmt.Sprintf("worktree_from: src's worktree is missing or no longer on branch %s", h.want.Branch)
+	want := fmt.Sprintf("worktree %s no longer exists", h.want.Path)
 	if !strings.Contains(completion.Body, want) {
 		t.Errorf("completion body = %q, want %q", completion.Body, want)
 	}
@@ -784,7 +784,7 @@ func TestSpecializedHandler_WorktreeFromBlockingFailureIsExplicit(t *testing.T) 
 	if err == nil {
 		t.Fatal("blocking borrowed run succeeded after its worktree vanished")
 	}
-	wantPrefix := fmt.Sprintf("worktree_from: src's worktree is missing or no longer on branch %s: ", h.want.Branch)
+	wantPrefix := fmt.Sprintf("worktree %s no longer exists", h.want.Path)
 	if !strings.HasPrefix(err.Error(), wantPrefix) {
 		t.Fatalf("error = %q, want prefix %q", err.Error(), wantPrefix)
 	}
@@ -853,6 +853,9 @@ func TestSuperviseDelegateWrapsBorrowedExecuteBeforeInner(t *testing.T) {
 	t.Parallel()
 	s := NewSupervisor(SupervisorOptions{MaxParallel: 1})
 	missing := filepath.Join(t.TempDir(), "gone")
+	if err := os.MkdirAll(missing, 0o755); err != nil {
+		t.Fatalf("create unregistered borrowed worktree: %v", err)
+	}
 	borrowed := &BorrowedWorktree{SourceAgentID: "src", Path: missing, Branch: "delegate/src"}
 	var innerCalled atomic.Bool
 	_, err := superviseDelegate(context.Background(), SubAgentHandlerDeps{Supervisor: s}, Spec{

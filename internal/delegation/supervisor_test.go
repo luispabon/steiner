@@ -36,7 +36,7 @@ func newFakeChild(id string, honourCancel bool) *fakeChild {
 		AgentID:      id,
 		AgentType:    AgentTypeCode,
 		ParentCallID: "call-" + id,
-		Worktree:     CodeWorktree{Path: "/wt/" + id},
+		Worktree:     CodeWorktree{Path: testWorktreeDir(id)},
 		Execute: func(ctx context.Context) (tool.ExecutionResult, error) {
 			close(f.executed)
 			close(f.started)

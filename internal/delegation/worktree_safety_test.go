@@ -130,11 +130,11 @@ func TestPruneCodeWorktree_NewlineFallbackRemovesRealWorktree(t *testing.T) {
 	if err != nil {
 		t.Fatalf("extract relID: %v", err)
 	}
-	removed, err := PruneCodeWorktreeWithHostGit(ctx, repo, relID, options)
+	result, err := PruneCodeWorktreeWithHostGit(ctx, repo, relID, options)
 	if err != nil {
 		t.Fatalf("prune through newline fallback: %v", err)
 	}
-	if !removed {
+	if !result.Removed {
 		t.Fatal("prune through newline fallback reported removed=false")
 	}
 	if _, err := os.Stat(wt.Path); !os.IsNotExist(err) {
@@ -169,14 +169,14 @@ func TestPruneCodeWorktree_NewlineFallbackBranchMismatchFailsClosed(t *testing.T
 	if err != nil {
 		t.Fatalf("extract relID: %v", err)
 	}
-	removed, err := PruneCodeWorktreeWithHostGit(ctx, repo, relID, options)
+	result, err := PruneCodeWorktreeWithHostGit(ctx, repo, relID, options)
 	if err == nil {
 		t.Fatal("prune accepted a fallback entry whose branch does not match")
 	}
 	if !strings.Contains(err.Error(), "verify legacy porcelain branch") {
 		t.Errorf("prune error = %v, want branch verification failure", err)
 	}
-	if removed {
+	if result.Removed {
 		t.Error("prune reported removed=true after failed verification")
 	}
 	if got, rerr := os.ReadFile(dirty); rerr != nil || string(got) != "keep me" {
@@ -238,14 +238,14 @@ func TestPruneCodeWorktree_NewlineFallbackPhantomPathFailsClosed(t *testing.T) {
 			if err != nil {
 				t.Fatalf("extract relID: %v", err)
 			}
-			removed, err := PruneCodeWorktreeWithHostGit(ctx, repo, relID, options)
+			result, err := PruneCodeWorktreeWithHostGit(ctx, repo, relID, options)
 			if err == nil {
 				t.Fatalf("prune accepted phantom fallback path %q", tc.path)
 			}
 			if !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("prune error = %v, want %q", err, tc.want)
 			}
-			if removed {
+			if result.Removed {
 				t.Error("prune reported removed=true for a phantom path")
 			}
 		})
@@ -297,14 +297,14 @@ func TestPruneCodeWorktree_NewlineFallbackUnregisteredRepoFailsClosed(t *testing
 	if err != nil {
 		t.Fatalf("extract relID: %v", err)
 	}
-	removed, err := PruneCodeWorktreeWithHostGit(ctx, repo, relID, options)
+	result, err := PruneCodeWorktreeWithHostGit(ctx, repo, relID, options)
 	if err == nil {
 		t.Fatal("prune accepted a fallback entry Git did not register as a worktree")
 	}
 	if !strings.Contains(err.Error(), "not a working tree") {
 		t.Errorf("prune error = %v, want git worktree remove failure", err)
 	}
-	if removed {
+	if result.Removed {
 		t.Error("prune reported removed=true after a failed git worktree remove")
 	}
 	if got, rerr := os.ReadFile(sentinel); rerr != nil || string(got) != "keep me" {
@@ -357,14 +357,14 @@ func TestPruneBase_RefusesDelegationBase(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			removed, err := PruneCodeWorktree(ctx, repo, tc.relID)
+			result, err := PruneCodeWorktree(ctx, repo, tc.relID)
 			if !errors.Is(err, ErrWorktreePathEscape) {
 				t.Fatalf("prune %q error = %v, want ErrWorktreePathEscape", tc.relID, err)
 			}
 			if !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("prune %q error = %v, want %q", tc.relID, err, tc.want)
 			}
-			if removed {
+			if result.Removed {
 				t.Errorf("prune %q reported removed=true", tc.relID)
 			}
 			if _, err := os.Stat(base); err != nil {
@@ -402,12 +402,12 @@ func TestPruneBase_PruneAllLeavesDelegationBase(t *testing.T) {
 		}
 	}
 
-	count, err := PruneAllCodeWorktrees(ctx, repo)
+	result, err := PruneAllCodeWorktrees(ctx, repo)
 	if err != nil {
 		t.Fatalf("prune all worktrees: %v", err)
 	}
-	if count != 1 {
-		t.Errorf("removed count = %d, want 1", count)
+	if result.Removed != 1 {
+		t.Errorf("removed count = %d, want 1", result.Removed)
 	}
 	if _, err := os.Stat(sibling); !os.IsNotExist(err) {
 		t.Errorf("sibling worktree remains after prune-all: stat error = %v", err)

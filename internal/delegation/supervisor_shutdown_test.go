@@ -261,12 +261,13 @@ func TestSupervisorShutdownReportsUnjoinedChild(t *testing.T) {
 	waitClosed(t, stuck.started, "start")
 
 	report := s.Shutdown(context.Background(), CancelCauseSystem)
-	want := []UnjoinedChild{{AgentID: "stuck", AgentType: AgentTypeCode, ParentCallID: "call-stuck", WorktreePath: "/wt/stuck"}}
+	wantPath := testWorktreeDir("stuck")
+	want := []UnjoinedChild{{AgentID: "stuck", AgentType: AgentTypeCode, ParentCallID: "call-stuck", WorktreePath: wantPath}}
 	if !reflect.DeepEqual(report.Unjoined, want) {
 		t.Fatalf("unjoined = %+v, want %+v", report.Unjoined, want)
 	}
-	if paths := s.ProtectedWorktrees(); !reflect.DeepEqual(paths, []string{"/wt/stuck"}) {
-		t.Fatalf("protected = %v, want [/wt/stuck]", paths)
+	if paths := s.ProtectedWorktrees(); !reflect.DeepEqual(paths, []string{wantPath}) {
+		t.Fatalf("protected = %v, want [%s]", paths, wantPath)
 	}
 	if !s.Closed() {
 		t.Fatal("Closed() = false after Shutdown")

@@ -127,6 +127,9 @@ type jobState struct {
 	group       *jobGroup
 	completion  *agent.SubAgentCompletion
 	finalOutput string
+	// releaseWorktreeUse drops this job's shared worktree-use lock; nil until
+	// the job holds one. Guarded by Supervisor.mu.
+	releaseWorktreeUse func()
 	// outputRun is the run generation of this job's output record; zero when
 	// the job recorded none. runSeq is the child session's run sequence, set
 	// when the job starts.
@@ -311,6 +314,10 @@ func (s *Supervisor) execute(state *jobState) (tool.ExecutionResult, error) {
 			return tool.ExecutionResult{}, err
 		}
 	}
+	if err := s.holdWorktreeUse(state); err != nil {
+		return tool.ExecutionResult{}, err
+	}
+	defer s.releaseJobWorktreeUse(state)
 	return state.job.Execute(state.childCtx)
 }
 

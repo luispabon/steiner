@@ -34,7 +34,7 @@ func TestRunQuitSequenceOrder(t *testing.T) {
 func TestSessionQuitSequenceSharedOrder(t *testing.T) {
 	var order orderLog
 	sup := delegation.NewSupervisor(delegation.SupervisorOptions{MaxParallel: 1})
-	startShutdownChild(t, sup, "shared-child", "/wt/shared", func(ctx context.Context) (tool.ExecutionResult, error) {
+	startShutdownChild(t, sup, "shared-child", shutdownWorktree(t, "shared"), func(ctx context.Context) (tool.ExecutionResult, error) {
 		<-ctx.Done()
 		order.add("child-stopped")
 		return tool.ExecutionResult{}, nil
@@ -68,7 +68,7 @@ func TestSessionQuitSequenceSharedOrder(t *testing.T) {
 func TestSessionQuitSequenceHeadlessNoFarewellWithCanceledContext(t *testing.T) {
 	var order orderLog
 	sup := delegation.NewSupervisor(delegation.SupervisorOptions{MaxParallel: 1})
-	startShutdownChild(t, sup, "headless-child", "/wt/headless", func(ctx context.Context) (tool.ExecutionResult, error) {
+	startShutdownChild(t, sup, "headless-child", shutdownWorktree(t, "headless"), func(ctx context.Context) (tool.ExecutionResult, error) {
 		<-ctx.Done()
 		order.add("child-stopped")
 		return tool.ExecutionResult{}, nil

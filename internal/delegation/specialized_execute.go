@@ -235,6 +235,7 @@ func executeRegisteredDelegate(
 
 	result = decorate(result)
 	result = applySpecializedWorktreeResult(spec.AgentType, result, worktree, plan.warnings, deps.WorkDir)
+	deps.Supervisor.releaseWorktreeUse(spec.AgentID)
 	applyFinalizeCancellationHost(deps.Events, deps.SessionStore, deps.ActiveController, deps.WorkDir, spec.AgentID, &result, deps.HostGitOptions)
 	return result, nil
 }
@@ -259,6 +260,7 @@ func finishCancelledBeforeDispatch(
 	if plan.ready() && deps.SessionStore != nil && deps.SessionStore.Save(&ChildSession{Spec: spec, Request: plan.req, Remediation: plan.remediation, RunSeq: 1}) {
 		markResultPersisted(&result)
 	}
+	deps.Supervisor.releaseWorktreeUse(spec.AgentID)
 	applyFinalizeCancellationHost(deps.Events, deps.SessionStore, deps.ActiveController, deps.WorkDir, spec.AgentID, &result, deps.HostGitOptions)
 	emitDelegateCancelled(deps.Events, spec, spec.AgentType)
 	return result

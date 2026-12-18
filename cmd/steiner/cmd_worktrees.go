@@ -99,12 +99,25 @@ func runWorktreesPrune(cmd *cobra.Command, projectRoot, relID string) error {
 		return errors.New("--prune requires a non-empty worktree ID")
 	}
 
-	removed, err := delegation.PruneCodeWorktree(cmd.Context(), projectRoot, relID)
+	result, err := delegation.PruneCodeWorktree(cmd.Context(), projectRoot, relID)
 	if err != nil {
+		if errors.Is(err, delegation.ErrWorktreeInUse) || errors.Is(err, delegation.ErrWorktreeLockCheck) {
+			writePruneSkip(cmd, relID, err)
+			// The stderr line above is the whole report for a skip, so Cobra
+			// does not repeat the error or its usage.
+			cmd.SilenceErrors = true
+			cmd.SilenceUsage = true
+		}
 		return fmt.Errorf("prune delegation worktree: %w", err)
 	}
 
-	if removed {
+	if result.Unprotected {
+		if _, err := fmt.Fprintln(cmd.ErrOrStderr(), "warning: in-use protection unavailable on this filesystem; removing anyway"); err != nil {
+			return err
+		}
+	}
+
+	if result.Removed {
 		_, err = fmt.Fprintf(cmd.OutOrStdout(), "removed worktree: %s\n", relID)
 	} else {
 		_, err = fmt.Fprintf(cmd.OutOrStdout(), "no such worktree: %s (already removed or unknown)\n", relID)
@@ -112,13 +125,38 @@ func runWorktreesPrune(cmd *cobra.Command, projectRoot, relID string) error {
 	return err
 }
 
+// writePruneSkip reports a skipped single prune on stderr.
+func writePruneSkip(cmd *cobra.Command, relID string, err error) {
+	line := fmt.Sprintf("skipped worktree %s: %v", relID, err)
+	if errors.Is(err, delegation.ErrWorktreeInUse) {
+		line = fmt.Sprintf("skipped worktree %s: in use by a running steiner session", relID)
+	}
+	_, _ = fmt.Fprintln(cmd.ErrOrStderr(), line)
+}
+
 func runWorktreesPruneAll(cmd *cobra.Command, projectRoot string) error {
 	// Prune all.
-	removedCount, err := delegation.PruneAllCodeWorktrees(cmd.Context(), projectRoot)
+	result, err := delegation.PruneAllCodeWorktrees(cmd.Context(), projectRoot)
 	if err != nil {
 		return fmt.Errorf("prune all delegation worktrees: %w", err)
 	}
 
-	_, err = fmt.Fprintf(cmd.OutOrStdout(), "removed %d worktree(s)\n", removedCount)
+	if result.Unprotected {
+		if _, err := fmt.Fprintln(cmd.ErrOrStderr(), "warning: in-use protection unavailable on this filesystem; removing anyway"); err != nil {
+			return err
+		}
+	}
+	for _, relID := range result.InUse {
+		if _, err := fmt.Fprintf(cmd.ErrOrStderr(), "skipped %s: in use by a running steiner session\n", relID); err != nil {
+			return err
+		}
+	}
+	for _, relID := range result.Unverified {
+		if _, err := fmt.Fprintf(cmd.ErrOrStderr(), "skipped %s: could not check whether it is in use\n", relID); err != nil {
+			return err
+		}
+	}
+
+	_, err = fmt.Fprintf(cmd.OutOrStdout(), "removed %d worktree(s)\n", result.Removed)
 	return err
 }
