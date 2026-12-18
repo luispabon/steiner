@@ -53,7 +53,7 @@ var claudeSubProbeTeardownBudget = 2*claudeSubCloseGrace + claudeSubProbeTeardow
 // production host satisfies it; the self-check supplies a fake.
 type claudeSubProbeCallHost interface {
 	beginCall(id string) *claudeSubCall
-	resolve(call *claudeSubCall, result claudeSubToolResult)
+	resolve(call *claudeSubCall, result claudeSubToolResult) claudeSubResolveStatus
 }
 
 // claudeSubProbeCallState is one MCP host call as the probe observed it.
@@ -118,6 +118,13 @@ func claudeSubProbeStartProcess(ctx context.Context, cfg claudeSubProbeConfig, r
 	})
 	var spawned *claudeSubProbeTeeConn
 	pool.spawn = func(ctx context.Context, path string, args, env []string, dir string) (claudeSubConn, error) {
+		if hook := claudeSubProbeSpawnHookFromContext(ctx); hook != nil {
+			var err error
+			args, env, err = hook(args, env)
+			if err != nil {
+				return nil, err
+			}
+		}
 		if err := claudeSubProbeValidateArgv(args); err != nil {
 			return nil, err
 		}

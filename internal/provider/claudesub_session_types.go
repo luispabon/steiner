@@ -128,6 +128,10 @@ type claudeSubSession struct {
 	// Guarded by the whole-call lock (the caller holds it for the whole call).
 	pending []claudeSubPendingCall
 
+	// audit tracks the tool results the CLI reported but the model never saw.
+	// It is set at session start and nil-safe for sessions built in tests.
+	audit *claudeSubDeliveryAudit
+
 	// delivery records what the current delivery's event stream produced, so a
 	// cancelled delivery can tell whether its process is provably clean. Guarded
 	// by the whole-call lock.

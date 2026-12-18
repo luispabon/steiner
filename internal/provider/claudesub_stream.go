@@ -50,6 +50,8 @@ func claudeSubStream(ctx context.Context, pool *ClaudeSubscriptionPool, req Chat
 		call.attempts = 1
 		call.chunks = chunks
 		call.partialStream = chunks > 0 && err != nil
+		call.toolResultsUndelivered = metrics.toolResultsUndelivered
+		call.toolCallsRecovered = metrics.toolCallsRecovered
 		call.err = claudeSubDiagnosticError(err)
 		emitProviderCall(call)
 		if err != nil {

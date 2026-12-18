@@ -36,6 +36,9 @@ const (
 	// claudeSubRetiredMax bounds how many completed call ids the host remembers
 	// to answer a repeat tools/call immediately. The oldest id is forgotten first.
 	claudeSubRetiredMax = 1024
+	// claudeSubReplayMax bounds how many claimed results stay replayable for a
+	// repeat tools/call. Older claimed ids keep only their completed marker.
+	claudeSubReplayMax = 16
 )
 
 // claudeSubToolName returns the name the claude CLI publishes for a steiner tool.
@@ -65,9 +68,11 @@ type claudeSubToolResult struct {
 // the result or it is cancelled, so the set stays bounded by in-flight calls.
 type claudeSubCall struct {
 	id         string
+	gen        uint64               // owner generation; advances on every attach
 	waiter     chan struct{}        // non-nil while a tools/call handler blocks
 	result     *claudeSubToolResult // set once by resolve, taken by the handler
 	owner      bool                 // a tools/call handler currently owns the call
+	opened     bool                 // a tools/call handler attached (the CLI called it)
 	done       bool                 // terminal: consumed, cancelled, or host closed
 	registered bool                 // beginCall announced the id (the model issued a tool_use)
 }
@@ -78,8 +83,8 @@ type claudeSubCallState int
 const (
 	// claudeSubCallAcquired means the handler now owns the call.
 	claudeSubCallAcquired claudeSubCallState = iota
-	// claudeSubCallDuplicate means another handler already owns the id.
-	claudeSubCallDuplicate
+	// claudeSubCallReplay means the id already completed with a kept result.
+	claudeSubCallReplay
 	// claudeSubCallRetired means the id already completed and is not reopened.
 	claudeSubCallRetired
 	// claudeSubCallClosed means the host is shutting down.
@@ -113,10 +118,20 @@ type claudeSubMCPHost struct {
 	closed  bool
 	closeCh chan struct{}
 
+	// recovered counts supersede and replay events since takeRecovered.
+	recovered int
+	// onRecovered reports the id of a call whose result a superseded or
+	// replayed tools/call handed the CLI, so the delivery audit can drop a
+	// lost entry that retry made stale. It runs outside h.mu.
+	onRecovered func(id string)
+
 	// retired remembers ids whose calls completed, oldest first in retiredOrder,
 	// so a repeat tools/call is answered at once. Bounded by claudeSubRetiredMax.
-	retired      map[string]struct{}
+	retired      map[string]claudeSubRetired
 	retiredOrder []string
+	// replayOrder holds claimed ids whose stored results are still replayable,
+	// oldest first and bounded by claudeSubReplayMax.
+	replayOrder []string
 }
 
 // newClaudeSubMCPHost starts a loopback MCP host with a random bearer token.
@@ -138,7 +153,7 @@ func newClaudeSubMCPHost() (*claudeSubMCPHost, error) {
 		shutdownGrace: claudeSubShutdownGrace,
 		calls:         map[string]*claudeSubCall{},
 		names:         map[string]string{},
-		retired:       map[string]struct{}{},
+		retired:       map[string]claudeSubRetired{},
 		closeCh:       make(chan struct{}),
 	}
 	h.srv = mcp.NewServer(&mcp.Implementation{Name: claudeSubMCPServerName, Version: "1"}, nil)
@@ -146,7 +161,7 @@ func newClaudeSubMCPHost() (*claudeSubMCPHost, error) {
 	stream := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return h.srv }, &mcp.StreamableHTTPOptions{})
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", h.authorize(stream))
-	h.httpSrv = &http.Server{Handler: mux}
+	h.httpSrv = &http.Server{Handler: mux, ConnState: claudeSubMCPLogConnState}
 	go func() {
 		// Serve returns ErrServerClosed after Shutdown; the error carries no token.
 		_ = h.httpSrv.Serve(ln)
@@ -214,11 +229,14 @@ func claudeSubPublishedTool(spec ToolSpec) (tool *mcp.Tool, err error) {
 	if err != nil {
 		return nil, err
 	}
+	// IdempotentHint is truthful: tools/call never executes the tool, it only
+	// waits for the result of a tool_use steiner already ran from the stream.
 	tool = &mcp.Tool{
 		Name:        claudeSubToolName(spec.Function.Name),
 		Description: spec.Function.Description,
 		InputSchema: schema,
 		Meta:        mcp.Meta{"anthropic/alwaysLoad": true},
+		Annotations: &mcp.ToolAnnotations{IdempotentHint: true},
 	}
 	defer func() {
 		if r := recover(); r != nil {
@@ -272,28 +290,49 @@ func (h *claudeSubMCPHost) steinerToolName(cliName string) string {
 // it emits progress heartbeats so the CLI keeps the SSE response open.
 func (h *claudeSubMCPHost) callTool(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	id, _ := req.Params.Meta["claudecode/toolUseId"].(string)
+	sessionID := ""
+	if req.Session != nil {
+		sessionID = req.Session.ID()
+	}
+	claudeSubMCPLogCallArrived(id, req.Params.Name, sessionID)
+	branch := "result"
+	defer func() { claudeSubMCPLogCallExited(id, branch) }()
 	if id == "" {
+		branch = "missing-id"
 		return claudeSubMCPTextResult("missing tool use id", true), nil
 	}
 
-	call, waiter, state := h.openCall(id)
-	switch state {
+	opened := h.openCall(id)
+	deliver := func(r claudeSubToolResult) *mcp.CallToolResult {
+		if opened.recoveredKind != "" {
+			// The retry got its result to the CLI after all, so a lost audit
+			// entry for this id is stale.
+			h.noteRecoveredDelivery(id)
+		}
+		return claudeSubMCPResult(r)
+	}
+	switch opened.state {
 	case claudeSubCallClosed:
+		branch = "closed"
 		return claudeSubMCPCancelledResult(), nil
-	case claudeSubCallDuplicate:
-		// Another handler still owns this id, either waiting or holding a
-		// resolved result it has not consumed yet; it must not be stolen.
-		return claudeSubMCPTextResult("duplicate tool use id", true), nil
+	case claudeSubCallReplay:
+		// A repeat of a claimed id gets its kept result back at once.
+		branch = "replay"
+		return deliver(*opened.replay), nil
 	case claudeSubCallRetired:
-		// The id already completed. A repeat (CLI retry) is answered now rather
-		// than held open for a result that will never be resolved.
+		// The id completed without a kept result. A repeat (CLI retry) is
+		// answered now rather than held open for a result that will never be
+		// resolved.
+		branch = "retired"
 		return claudeSubMCPTextResult("tool call already completed", true), nil
 	}
+	call, waiter, gen := opened.call, opened.waiter, opened.gen
 	if waiter == nil {
 		// resolve ran before this tools/call; hand the stored result back.
-		if r, ok := h.claimResult(call); ok {
-			return claudeSubMCPResult(r), nil
+		if r, ok := h.claimResult(call, gen); ok {
+			return deliver(r), nil
 		}
+		branch = h.callMissBranch(call, gen)
 		return claudeSubMCPCancelledResult(), nil
 	}
 
@@ -303,15 +342,20 @@ func (h *claudeSubMCPHost) callTool(ctx context.Context, req *mcp.CallToolReques
 	for {
 		select {
 		case <-waiter:
-			if r, ok := h.claimResult(call); ok {
-				return claudeSubMCPResult(r), nil
+			// A superseded handler wakes stale and returns cancelled without
+			// touching the call now owned by the newer request.
+			if r, ok := h.claimResult(call, gen); ok {
+				return deliver(r), nil
 			}
+			branch = h.callMissBranch(call, gen)
 			return claudeSubMCPCancelledResult(), nil
 		case <-ctx.Done():
-			h.cancelCall(call)
+			branch = "ctx-done"
+			h.cancelCall(call, gen)
 			return claudeSubMCPCancelledResult(), nil
 		case <-h.closeCh:
-			h.cancelCall(call)
+			branch = "closed"
+			h.cancelCall(call, gen)
 			return claudeSubMCPCancelledResult(), nil
 		case <-timer.C:
 			elapsed += h.heartbeat
@@ -329,6 +373,19 @@ func (h *claudeSubMCPHost) callTool(ctx context.Context, req *mcp.CallToolReques
 	}
 }
 
+// callMissBranch names why a handler that woke or arrived pre-resolved got no
+// result: a stale generation was superseded by a newer request, anything else
+// means the call was cancelled or retired before a result reached it.
+func (h *claudeSubMCPHost) callMissBranch(call *claudeSubCall, gen uint64) string {
+	h.mu.Lock()
+	current := call != nil && call.gen == gen
+	h.mu.Unlock()
+	if !current {
+		return "stale-gen"
+	}
+	return "cancelled-waiter"
+}
+
 // Close shuts the HTTP server down and releases every blocked call.
 func (h *claudeSubMCPHost) Close() error {
 	h.mu.Lock()
@@ -337,6 +394,7 @@ func (h *claudeSubMCPHost) Close() error {
 		return nil
 	}
 	h.closed = true
+	h.clearStoredResultsLocked()
 	h.mu.Unlock()
 	h.cancelAll()
 	close(h.closeCh)

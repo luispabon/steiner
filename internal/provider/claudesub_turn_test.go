@@ -109,7 +109,7 @@ func TestClaudeSubTurnMultiTurnResolvesOpaqueToolResultAndOrdersCommit(t *testin
 			t.Fatalf("final reacquire: %v", err)
 		}
 		defer pool.release(s)
-		return s.host.claimResult(call)
+		return s.host.claimResult(call, call.gen)
 	}()
 	if !ok || result.Text != "notes body" || result.IsError {
 		t.Fatalf("opaque result = %+v, %v, want notes body", result, ok)
@@ -801,7 +801,7 @@ func TestClaudeSubTurnFailureThenRetry(t *testing.T) {
 			if got := s.sync.entries; len(got) != len(wantEntries)+1 || !reflect.DeepEqual(got[:len(wantEntries)], wantEntries) {
 				t.Errorf("sync entries after retry = %+v, want %+v plus the assistant reply", got, wantEntries)
 			}
-			if result, ok := s.host.claimResult(call); !ok || result.Text != "notes body" || result.IsError {
+			if result, ok := s.host.claimResult(call, call.gen); !ok || result.Text != "notes body" || result.IsError {
 				t.Errorf("opaque result = %+v, %v, want notes body", result, ok)
 			}
 			sent := 0
@@ -1299,7 +1299,7 @@ func TestClaudeSubUsageGateRefusesToolResultsWithUserBeforeResolve(t *testing.T)
 	if len(s.pending) != 1 || s.pending[0].ID != "toolu_1" {
 		t.Fatalf("pending = %+v, want toolu_1 still pending", s.pending)
 	}
-	if result, ok := s.host.claimResult(call); ok {
+	if result, ok := s.host.claimResult(call, call.gen); ok {
 		t.Errorf("refused tool result was resolved: %+v", result)
 	}
 	if got := len(s.sync.entries); got != entries {
@@ -1395,7 +1395,7 @@ func TestClaudeSubDuplicateSuffixToolResultResolvesNothing(t *testing.T) {
 	if err := claudeSubTurn(ctx, pool, duplicate, func(ChatChunk) error { return nil }); err != nil {
 		t.Fatalf("duplicate turn: %v", err)
 	}
-	if result, ok := s.host.claimResult(call); ok {
+	if result, ok := s.host.claimResult(call, call.gen); ok {
 		t.Errorf("duplicate tool results resolved the retired call: %+v", result)
 	}
 	if got := countLines(`"type":"user"`); got != userWrites {
@@ -1570,7 +1570,7 @@ func TestClaudeSubPendingCleanupInterruptsAndResolvesOpaqueHandle(t *testing.T) 
 	if len(s.pending) != 0 || !s.sync.interrupted {
 		t.Fatalf("pending = %+v, interrupted = %v, want cleared and interrupted", s.pending, s.sync.interrupted)
 	}
-	result, ok := s.host.claimResult(call)
+	result, ok := s.host.claimResult(call, call.gen)
 	if !ok || !result.IsError || result.Text != "tool call interrupted" {
 		t.Fatalf("resolved result = %+v, %v, want interrupted error result", result, ok)
 	}

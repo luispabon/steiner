@@ -303,13 +303,14 @@ func (f *claudeSubProbeFakeCallHost) beginCall(id string) *claudeSubCall {
 	return call
 }
 
-func (f *claudeSubProbeFakeCallHost) resolve(call *claudeSubCall, result claudeSubToolResult) {
+func (f *claudeSubProbeFakeCallHost) resolve(call *claudeSubCall, result claudeSubToolResult) claudeSubResolveStatus {
 	if call == nil {
-		return
+		return claudeSubResolveDiscarded
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.resolved[call.id] = result
+	return claudeSubResolveStored
 }
 
 // TestClaudeSubProbeWarmupRejectsCalls checks that a tool call during a gating

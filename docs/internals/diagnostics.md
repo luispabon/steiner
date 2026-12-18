@@ -26,6 +26,13 @@ Records carry `ts`, `kind`, and `seq`. The rest are `omitempty`: `run_id`, `sess
 - `dirty` is written only when true. The Makefile sets `main.dirty` to `true` when `git diff --quiet HEAD` fails. Readers must treat an absent `dirty` as false.
 - `source` is `parent`, `sub_agent`, or `advisor`. Tool records take `turn` and `payload.model` from the call context when it is present.
 
+## Claude subscription provider payload
+
+- `tool_results_undelivered`: results reported by the delivery audit during this model call, omitted when zero.
+- `tool_calls_recovered`: MCP call supersedes and replays taken during this model call, omitted when zero.
+
+See [Claude subscription internals](claude-subscription.md#provider-diagnostics) for the provider record and [Loopback MCP host](claude-subscription.md#loopback-mcp-host) for the audit.
+
 ## Tool payload
 
 When the `tool` stream is enabled, every `Executor.Execute` call writes one `kind:"tool"` record, whatever the outcome. Fields:

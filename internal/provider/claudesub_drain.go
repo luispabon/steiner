@@ -98,6 +98,7 @@ func claudeSubDiscardPending(s *claudeSubSession) {
 func claudeSubDrainToAbortedResult(ctx context.Context, s *claudeSubSession) error {
 	drainCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), claudeSubDrainTimeout)
 	defer cancel()
+	s.noteInterruptedCalls()
 	if _, err := s.control.interrupt(drainCtx); err != nil {
 		return fmt.Errorf("interrupt the claude_subscription turn: %w", err)
 	}

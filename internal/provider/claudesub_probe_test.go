@@ -9,12 +9,12 @@ package provider
 //
 // Plan mode prints what a run would do and starts no process:
 //
-//	STEINER_CLAUDESUB_PROBE=plan go test -tags claudesub_probe -count=1 -timeout 30m -run TestClaudeSubProbe -v ./internal/provider
+//	STEINER_CLAUDESUB_PROBE=plan go test -tags claudesub_probe -count=1 -timeout 40m -run TestClaudeSubProbe -v ./internal/provider
 //
 // Run mode makes real subscription requests, so it needs an explicit ack:
 //
 //	STEINER_CLAUDESUB_PROBE=run STEINER_CLAUDESUB_PROBE_ACK=i-accept-live-requests \
-//	  go test -tags claudesub_probe -count=1 -timeout 30m -run TestClaudeSubProbe -v ./internal/provider
+//	  go test -tags claudesub_probe -count=1 -timeout 40m -run TestClaudeSubProbe -v ./internal/provider
 
 import (
 	"context"
@@ -46,8 +46,8 @@ const (
 	claudeSubProbeToolName           = "probe_wait"
 	claudeSubProbeToolOutputMaxBytes = 65536 // internal/config default, so the child env matches production
 	claudeSubProbeExperimentTimeout  = 150 * time.Second
-	claudeSubProbeRunTimeout         = 25 * time.Minute
-	claudeSubProbeRequiredTimeout    = "30m"
+	claudeSubProbeRunTimeout         = 35 * time.Minute
+	claudeSubProbeRequiredTimeout    = "40m"
 	claudeSubProbeLocateTimeout      = 30 * time.Second
 	claudeSubProbeStatusCompleted    = "completed"
 	claudeSubProbeStatusFailed       = "failed"

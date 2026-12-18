@@ -1384,6 +1384,9 @@ func TestWrapBorrowedExecuteKeepsResumableTrace(t *testing.T) {
 	}
 	if w := traces.take(agentID); w == nil {
 		t.Error("rejected borrowed start dropped the resumable child's retained trace writer")
+	} else {
+		// take hands over close duty; an open file blocks TempDir cleanup on Windows.
+		w.close()
 	}
 	failedEvent := false
 	for _, event := range events.Events() {

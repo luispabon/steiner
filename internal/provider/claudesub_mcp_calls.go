@@ -1,5 +1,7 @@
 package provider
 
+import "log/slog"
+
 // beginCall allocates the per-call state for a tool-use id. steiner calls it as
 // soon as the CLI emits a tool_use block, before the matching tools/call may
 // arrive, and holds the returned call to resolve the result later, so resolve
@@ -17,81 +19,182 @@ func (h *claudeSubMCPHost) beginCall(id string) *claudeSubCall {
 		call.registered = true
 		return call
 	}
+	h.forgetRetiredLocked(id)
 	call := &claudeSubCall{id: id, registered: true}
 	h.calls[id] = call
 	return call
 }
 
+// claudeSubOpenResult is the outcome of a tools/call trying to own a call. On
+// claudeSubCallAcquired the handler owns call at generation gen and blocks on
+// waiter when non-nil, or claims the stored result when nil. On
+// claudeSubCallReplay, replay holds the kept result of an already claimed id.
+type claudeSubOpenResult struct {
+	state         claudeSubCallState
+	call          *claudeSubCall
+	waiter        chan struct{}
+	gen           uint64
+	replay        *claudeSubToolResult
+	recoveredKind string
+}
+
 // openCall gives this tools/call handler ownership of the call for id, creating
 // the call when the CLI's tools/call arrived before steiner registered it. A
-// call already owned by another handler is a duplicate: ownership persists from
-// registration until the handler consumes a resolved result or retires the
-// call, so a duplicate cannot race in and claim the original's result. When a
-// result is already stored it returns a nil waiter and the caller must take the
-// result with claimResult; otherwise it returns the waiter to block on. The
-// ownership check and the waiter install share one lock, so a resolve can never
-// slip between the readiness check and the block.
-func (h *claudeSubMCPHost) openCall(id string) (*claudeSubCall, chan struct{}, claudeSubCallState) {
+// new request supersedes a live handler: the generation advances, the old
+// waiter is closed so that handler wakes stale, and the new handler takes over
+// the call and any stored result. A retired id replays its kept claimed result
+// when one is still held, and otherwise reports retired. Every attach and
+// claim goes through the returned generation, so a superseded handler can never
+// mutate the call or claim its result. The checks and waiter install share one
+// lock, so a resolve can never slip between them.
+func (h *claudeSubMCPHost) openCall(id string) claudeSubOpenResult {
 	h.mu.Lock()
-	defer h.mu.Unlock()
+	opened := h.openCallLocked(id)
+	h.mu.Unlock()
+	if opened.recoveredKind != "" {
+		slog.Warn("claude_subscription mcp tool call recovered", "tool_use_id", id, "kind", opened.recoveredKind)
+	}
+	return opened
+}
+
+func (h *claudeSubMCPHost) openCallLocked(id string) claudeSubOpenResult {
 	if h.closed {
-		return nil, nil, claudeSubCallClosed
+		return claudeSubOpenResult{state: claudeSubCallClosed}
 	}
 	call, ok := h.calls[id]
 	if !ok {
-		// A retired id is not reopened: the call it named already completed.
-		if _, retired := h.retired[id]; retired {
-			return nil, nil, claudeSubCallRetired
+		// A retired id is not reopened: it replays a kept claimed result, or
+		// stays completed.
+		if rec, retired := h.retired[id]; retired {
+			if rec.claimed && rec.result != nil {
+				result := *rec.result
+				h.recovered++
+				return claudeSubOpenResult{state: claudeSubCallReplay, replay: &result, recoveredKind: "replay"}
+			}
+			return claudeSubOpenResult{state: claudeSubCallRetired}
 		}
 		call = &claudeSubCall{id: id}
 		h.calls[id] = call
 	}
+	kind := ""
 	if call.owner {
-		return nil, nil, claudeSubCallDuplicate
+		call.gen++
+		if call.waiter != nil {
+			close(call.waiter)
+			call.waiter = nil
+		}
+		h.recovered++
+		kind = "supersede"
+	} else {
+		call.gen++
 	}
 	call.owner = true
+	call.opened = true
 	if call.result != nil {
-		return call, nil, claudeSubCallAcquired
+		return claudeSubOpenResult{state: claudeSubCallAcquired, call: call, gen: call.gen, recoveredKind: kind}
 	}
 	waiter := make(chan struct{})
 	call.waiter = waiter
-	return call, waiter, claudeSubCallAcquired
+	return claudeSubOpenResult{state: claudeSubCallAcquired, call: call, waiter: waiter, gen: call.gen, recoveredKind: kind}
 }
 
-// claimResult consumes the result stored on a call the handler owns and retires
-// the call. It reports whether a result was present; false means the call was
-// cancelled or the host closed.
-func (h *claudeSubMCPHost) claimResult(call *claudeSubCall) (claudeSubToolResult, bool) {
+// claimResult consumes the result stored on a call the handler owns at gen and
+// retires the call with the result kept for replay. It reports whether a
+// result was present; false means the handler's generation is stale, the call
+// was cancelled, or the host closed. A stale generation is a no-op that touches
+// no state.
+func (h *claudeSubMCPHost) claimResult(call *claudeSubCall, gen uint64) (claudeSubToolResult, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	r := call.result
-	h.retireLocked(call)
-	if r == nil {
+	if call == nil || call.gen != gen {
 		return claudeSubToolResult{}, false
 	}
+	r := call.result
+	if r == nil {
+		h.retireLocked(call)
+		return claudeSubToolResult{}, false
+	}
+	if call.done {
+		// settle already retired the call with this failure; keep it terminal
+		// rather than replayable.
+		call.result = nil
+		return *r, true
+	}
+	h.retireClaimedLocked(call, *r)
 	return *r, true
 }
+
+// retireClaimedLocked terminally ends a call whose handler claimed r, keeping r
+// for a short replay window.
+func (h *claudeSubMCPHost) retireClaimedLocked(call *claudeSubCall, r claudeSubToolResult) {
+	call.done = true
+	call.result = nil
+	if h.calls[call.id] == call {
+		delete(h.calls, call.id)
+	}
+	h.rememberClaimedLocked(call.id, r)
+	if call.waiter != nil {
+		close(call.waiter)
+		call.waiter = nil
+	}
+}
+
+// claudeSubResolveStatus is whether resolve stored the tool result.
+type claudeSubResolveStatus int
+
+const (
+	// claudeSubResolveStored means the result is now on the live call.
+	claudeSubResolveStored claudeSubResolveStatus = iota
+	// claudeSubResolveDiscarded means the call was not live and took nothing.
+	claudeSubResolveDiscarded
+)
 
 // resolve stores a tool result on the call and wakes a blocked handler, if any.
 // It works whether it runs before or after the CLI's tools/call arrives. Only a
 // call this host currently owns and is live accepts a result: a handle from
 // another host, or one already retired or replaced by a reused id, is ignored
 // without touching its waiter, so a late or foreign result can never be
-// delivered to a cancelled or reused id.
-func (h *claudeSubMCPHost) resolve(call *claudeSubCall, r claudeSubToolResult) {
+// delivered to a cancelled or reused id. A discarded result is logged because
+// its tool output never reaches the model.
+func (h *claudeSubMCPHost) resolve(call *claudeSubCall, r claudeSubToolResult) claudeSubResolveStatus {
 	if call == nil {
-		return
+		claudeSubMCPLogDiscarded("", "no call")
+		return claudeSubResolveDiscarded
 	}
 	h.mu.Lock()
+	reason := ""
+	switch {
+	case call.done:
+		reason = "done"
+	case h.calls[call.id] != call:
+		reason = "not live"
+	case call.result != nil:
+		reason = "already resolved"
+	}
+	if reason == "" {
+		call.result = &r
+		if call.waiter != nil {
+			close(call.waiter)
+			call.waiter = nil
+		}
+		h.mu.Unlock()
+		return claudeSubResolveStored
+	}
+	h.mu.Unlock()
+	claudeSubMCPLogDiscarded(call.id, reason)
+	return claudeSubResolveDiscarded
+}
+
+// openCallIDs returns the ids of every call the host still holds live, so an
+// interrupt can mark them as intentionally interrupted for the delivery audit.
+func (h *claudeSubMCPHost) openCallIDs() []string {
+	h.mu.Lock()
 	defer h.mu.Unlock()
-	if call.done || h.calls[call.id] != call || call.result != nil {
-		return
+	ids := make([]string, 0, len(h.calls))
+	for id := range h.calls {
+		ids = append(ids, id)
 	}
-	call.result = &r
-	if call.waiter != nil {
-		close(call.waiter)
-		call.waiter = nil
-	}
+	return ids
 }
 
 // cancelAll releases every live call as cancelled and drops stored results.
@@ -103,11 +206,15 @@ func (h *claudeSubMCPHost) cancelAll() {
 	}
 }
 
-// cancelCall retires a call whose handler is no longer waiting (context done or
-// host closed) and wakes it so it returns a cancelled result.
-func (h *claudeSubMCPHost) cancelCall(call *claudeSubCall) {
+// cancelCall retires a call whose handler at gen is no longer waiting (context
+// done or host closed) and wakes it so it returns a cancelled result. A stale
+// generation is a no-op, so an old handler cannot retire a superseded call.
+func (h *claudeSubMCPHost) cancelCall(call *claudeSubCall, gen uint64) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if call == nil || call.gen != gen {
+		return
+	}
 	h.retireLocked(call)
 }
 
@@ -125,20 +232,6 @@ func (h *claudeSubMCPHost) retireLocked(call *claudeSubCall) {
 		close(call.waiter)
 		call.waiter = nil
 	}
-}
-
-// rememberRetiredLocked records a completed id, forgetting the oldest one once
-// claudeSubRetiredMax ids are held.
-func (h *claudeSubMCPHost) rememberRetiredLocked(id string) {
-	if _, ok := h.retired[id]; ok {
-		return
-	}
-	if len(h.retiredOrder) == claudeSubRetiredMax {
-		delete(h.retired, h.retiredOrder[0])
-		h.retiredOrder = h.retiredOrder[1:]
-	}
-	h.retired[id] = struct{}{}
-	h.retiredOrder = append(h.retiredOrder, id)
 }
 
 // settle fails every call that a tools/call opened for an id the model never

@@ -40,6 +40,11 @@ type streamErrorRecord struct {
 	Error          string    `json:"error,omitempty"`
 	PartialStream  bool      `json:"partial_stream,omitempty"`
 	Chunks         int       `json:"chunks,omitempty"`
+	// ToolResultsUndelivered and ToolCallsRecovered are claude_subscription
+	// only: tool results the model never received and MCP tool-call recoveries
+	// seen during this model call.
+	ToolResultsUndelivered int `json:"tool_results_undelivered,omitempty"`
+	ToolCallsRecovered     int `json:"tool_calls_recovered,omitempty"`
 
 	RequestURL      string            `json:"request_url,omitempty"`
 	RequestHeaders  map[string]string `json:"request_headers,omitempty"` // auth stripped; capture_bodies-gated
@@ -166,6 +171,9 @@ type providerCallInput struct {
 	chunks        int
 	partialStream bool
 
+	toolResultsUndelivered int
+	toolCallsRecovered     int
+
 	err error
 	ctx context.Context
 
@@ -202,19 +210,21 @@ func emitProviderCall(in providerCallInput) {
 	}
 
 	rec := streamErrorRecord{
-		Timestamp:      time.Now(),
-		Provider:       in.provider,
-		Model:          in.model,
-		Transport:      in.transport,
-		CallKind:       in.callKind,
-		Outcome:        outcome,
-		Attempts:       attempts,
-		TTFTMillis:     int(in.ttft.Milliseconds()),
-		DurationMillis: int(time.Since(in.start).Milliseconds()),
-		ErrorClass:     errClass,
-		Error:          errText,
-		PartialStream:  in.partialStream,
-		Chunks:         in.chunks,
+		Timestamp:              time.Now(),
+		Provider:               in.provider,
+		Model:                  in.model,
+		Transport:              in.transport,
+		CallKind:               in.callKind,
+		Outcome:                outcome,
+		Attempts:               attempts,
+		TTFTMillis:             int(in.ttft.Milliseconds()),
+		DurationMillis:         int(time.Since(in.start).Milliseconds()),
+		ErrorClass:             errClass,
+		Error:                  errText,
+		PartialStream:          in.partialStream,
+		Chunks:                 in.chunks,
+		ToolResultsUndelivered: in.toolResultsUndelivered,
+		ToolCallsRecovered:     in.toolCallsRecovered,
 	}
 	if in.log.captureBodies() {
 		rec.RequestURL = in.requestURL
