@@ -271,6 +271,7 @@ func TestSupervisorFailsJobWhenWorktreeMissing(t *testing.T) {
 	t.Parallel()
 	wt := filepath.Join(t.TempDir(), "gone")
 	s, _ := newTestSupervisor(1, 0)
+	var skipped atomic.Int32
 	job := ChildJob{
 		AgentID: "gone-owner", AgentType: AgentTypeCode, ParentCallID: "call-gone",
 		Prepare: func(context.Context) (CodeWorktree, error) {
@@ -280,10 +281,14 @@ func TestSupervisorFailsJobWhenWorktreeMissing(t *testing.T) {
 			t.Error("Execute ran for a missing worktree")
 			return tool.ExecutionResult{}, nil
 		},
+		OnExecuteSkipped: func() { skipped.Add(1) },
 	}
 	_, err := s.SpawnAndWait(context.Background(), job)
 	if err == nil {
 		t.Fatal("job with a missing worktree succeeded")
+	}
+	if skipped.Load() != 1 {
+		t.Errorf("OnExecuteSkipped calls = %d, want 1", skipped.Load())
 	}
 	if !errors.Is(err, fs.ErrNotExist) || !strings.Contains(err.Error(), wt) {
 		t.Fatalf("job error = %v, want fs.ErrNotExist naming %s", err, wt)
@@ -310,6 +315,7 @@ func TestSupervisorWaitForWorktreeUseLockExpires(t *testing.T) {
 	defer func() { _ = remover.Release() }()
 
 	s, _ := newTestSupervisor(1, 0)
+	var skipped atomic.Int32
 	job := ChildJob{
 		AgentID: "waiting-owner", AgentType: AgentTypeCode, ParentCallID: "call-waiting",
 		Worktree: CodeWorktree{Path: wt, Branch: "delegate/waiting"},
@@ -317,10 +323,14 @@ func TestSupervisorWaitForWorktreeUseLockExpires(t *testing.T) {
 			t.Error("Execute ran while the worktree was being removed")
 			return tool.ExecutionResult{}, nil
 		},
+		OnExecuteSkipped: func() { skipped.Add(1) },
 	}
 	_, err = s.SpawnAndWait(context.Background(), job)
 	if !errors.Is(err, errWorktreeBeingRemoved) {
 		t.Fatalf("job error = %v, want errWorktreeBeingRemoved", err)
+	}
+	if skipped.Load() != 1 {
+		t.Errorf("OnExecuteSkipped calls = %d, want 1", skipped.Load())
 	}
 }
 
@@ -337,7 +347,7 @@ func TestSupervisorCancelDuringLockWaitRunsCancelPath(t *testing.T) {
 
 	s, controller := newTestSupervisor(1, 0)
 	prepared := make(chan struct{})
-	var executeCalled, cancelPathCalled atomic.Bool
+	var executeCalled, cancelPathCalled, executeSkipped atomic.Bool
 	job := ChildJob{
 		AgentID: "waiting-cancel", AgentType: AgentTypeCode, ParentCallID: "call-waiting-cancel",
 		Prepare: func(context.Context) (CodeWorktree, error) {
@@ -348,6 +358,7 @@ func TestSupervisorCancelDuringLockWaitRunsCancelPath(t *testing.T) {
 			executeCalled.Store(true)
 			return tool.ExecutionResult{}, nil
 		},
+		OnExecuteSkipped: func() { executeSkipped.Store(true) },
 		OnCancelledBeforeStart: func() tool.ExecutionResult {
 			cancelPathCalled.Store(true)
 			return tool.ExecutionResult{Value: "cancelled-cleanup"}
@@ -378,6 +389,9 @@ func TestSupervisorCancelDuringLockWaitRunsCancelPath(t *testing.T) {
 	}
 	if !cancelPathCalled.Load() {
 		t.Error("cancel path did not run after cancellation during the lock wait")
+	}
+	if executeSkipped.Load() {
+		t.Error("OnExecuteSkipped ran for a cancellation instead of the cancel path")
 	}
 }
 

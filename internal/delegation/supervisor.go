@@ -67,6 +67,11 @@ type ChildJob struct {
 	Prepare                func(childCtx context.Context) (CodeWorktree, error)
 	Execute                func(childCtx context.Context) (tool.ExecutionResult, error)
 	OnCancelledBeforeStart func() tool.ExecutionResult
+	// OnExecuteSkipped, when set, runs when Prepare succeeded but the
+	// supervisor cannot start Execute (for example the worktree vanished or is
+	// being removed). It releases resources Prepare opened, such as the
+	// tool-call trace writer, before the job result is delivered.
+	OnExecuteSkipped func()
 }
 
 type jobPhase uint8
@@ -311,6 +316,7 @@ func (s *Supervisor) execute(state *jobState) (tool.ExecutionResult, error) {
 		state.registered = err == nil
 		s.mu.Unlock()
 		if err != nil {
+			s.notifyExecuteSkipped(state)
 			return tool.ExecutionResult{}, err
 		}
 	}
@@ -321,10 +327,20 @@ func (s *Supervisor) execute(state *jobState) (tool.ExecutionResult, error) {
 			// result match a cancel during Execute.
 			return state.job.OnCancelledBeforeStart(), nil
 		}
+		s.notifyExecuteSkipped(state)
 		return tool.ExecutionResult{}, err
 	}
 	defer s.releaseJobWorktreeUse(state)
 	return state.job.Execute(state.childCtx)
+}
+
+// notifyExecuteSkipped runs the job's cleanup for a run that never reached
+// Execute, synchronously before the result is delivered, so resources Prepare
+// opened (such as the tool-call trace writer) are not left open.
+func (s *Supervisor) notifyExecuteSkipped(state *jobState) {
+	if state.job.OnExecuteSkipped != nil {
+		state.job.OnExecuteSkipped()
+	}
 }
 
 // jobCancelled reports whether cancellation was requested for state.

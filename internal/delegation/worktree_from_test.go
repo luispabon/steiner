@@ -752,6 +752,14 @@ func TestSpecializedHandler_WorktreeFromRemovedWhileQueuedFails(t *testing.T) {
 	if !strings.Contains(envelope.Output, want) {
 		t.Errorf("completion output = %q, want %q", envelope.Output, want)
 	}
+	traces := h.super.traceStore()
+	traces.mu.Lock()
+	_, active := traces.active[ack.AgentID]
+	_, retained := traces.retained[ack.AgentID]
+	traces.mu.Unlock()
+	if active || retained {
+		t.Errorf("trace writer for %s left registered (active=%v retained=%v)", ack.AgentID, active, retained)
+	}
 	if runCalled.Load() {
 		t.Fatal("borrowed runner ran after the source worktree vanished while queued")
 	}
