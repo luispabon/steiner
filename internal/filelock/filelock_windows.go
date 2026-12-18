@@ -17,20 +17,43 @@ type lockFileExFunc func(windows.Handle, uint32, uint32, uint32, uint32, *window
 // Windows applies the inherited directory ACL. This package does not set a
 // restrictive ACL. The lock file is never deleted.
 func Acquire(ctx context.Context, path string) (*Lock, error) {
-	return acquireWindows(ctx, path, windows.LockFileEx)
+	return acquireWindows(ctx, path, lockExclusive, windows.LockFileEx)
 }
 
-func acquireWindows(ctx context.Context, path string, lockFileEx lockFileExFunc) (*Lock, error) {
+// AcquireShared takes a shared LockFileEx lock on the fixed first byte of path.
+// Shared holders coexist with each other, and an exclusive holder excludes
+// them. The persistent sibling lock file is created when missing with mode
+// 0600, but Windows applies the inherited directory ACL. This package does not
+// set a restrictive ACL. The lock file is never deleted.
+func AcquireShared(ctx context.Context, path string) (*Lock, error) {
+	return acquireWindows(ctx, path, lockShared, windows.LockFileEx)
+}
+
+func acquireWindows(ctx context.Context, path string, mode lockMode, lockFileEx lockFileExFunc) (*Lock, error) {
 	// One Overlapped value spans the attempts of this call, so the unlock
 	// closure uses the value that acquired the lock.
 	overlapped := &windows.Overlapped{}
-	return acquireWith(ctx, path, func(file *os.File) (lockOutcome, func() error, error) {
-		outcome, err := attemptLockWindows(file, overlapped, lockFileEx)
-		if outcome != lockAcquired {
-			return outcome, nil, err
-		}
-		return outcome, unlockFunc(file, overlapped), nil
-	})
+	return acquireWith(ctx, path, lockWindowsAttempt(lockFileEx, mode, overlapped))
+}
+
+// TryAcquire takes an exclusive LockFileEx lock on the fixed first byte of path
+// in a single non-blocking attempt, creating the persistent sibling lock file
+// when missing with mode 0600. Windows applies the inherited directory ACL;
+// this package does not set a restrictive ACL.
+//
+// A lock another handle holds returns an error satisfying
+// errors.Is(err, ErrLocked) without waiting. Locking the platform or filesystem
+// cannot do at all returns an unsupported Lock and no error, exactly as Acquire
+// does. TryAcquire holds the lock file descriptor until Release.
+func TryAcquire(path string) (*Lock, error) {
+	return tryAcquireWindows(path, windows.LockFileEx)
+}
+
+func tryAcquireWindows(path string, lockFileEx lockFileExFunc) (*Lock, error) {
+	// One Overlapped value spans the attempt, so the unlock closure uses the
+	// value that acquired the lock.
+	overlapped := &windows.Overlapped{}
+	return tryLock(path, true, lockWindowsAttempt(lockFileEx, lockExclusive, overlapped))
 }
 
 // TryAcquireExisting takes an exclusive LockFileEx lock on the fixed first byte
@@ -48,14 +71,20 @@ func TryAcquireExisting(path string) (*Lock, error) {
 }
 
 func tryAcquireExistingWindows(path string, lockFileEx lockFileExFunc) (*Lock, error) {
-	return tryLockOnce(path, func(file *os.File) (lockOutcome, func() error, error) {
-		overlapped := &windows.Overlapped{}
-		outcome, err := attemptLockWindows(file, overlapped, lockFileEx)
+	overlapped := &windows.Overlapped{}
+	return tryLock(path, false, lockWindowsAttempt(lockFileEx, lockExclusive, overlapped))
+}
+
+// lockWindowsAttempt builds the per-attempt closure for LockFileEx with the
+// given mode and overlapped value.
+func lockWindowsAttempt(lockFileEx lockFileExFunc, mode lockMode, overlapped *windows.Overlapped) func(*os.File) (lockOutcome, func() error, error) {
+	return func(file *os.File) (lockOutcome, func() error, error) {
+		outcome, err := attemptLockWindows(file, mode, overlapped, lockFileEx)
 		if outcome != lockAcquired {
 			return outcome, nil, err
 		}
 		return outcome, unlockFunc(file, overlapped), nil
-	})
+	}
 }
 
 // unlockFunc releases the first-byte LockFileEx lock held through file.
@@ -65,10 +94,14 @@ func unlockFunc(file *os.File, overlapped *windows.Overlapped) func() error {
 	}
 }
 
-// attemptLockWindows makes one exclusive non-blocking LockFileEx attempt on the
+// attemptLockWindows makes one non-blocking LockFileEx attempt with mode on the
 // fixed first byte of file and classifies the result.
-func attemptLockWindows(file *os.File, overlapped *windows.Overlapped, lockFileEx lockFileExFunc) (lockOutcome, error) {
-	err := lockFileEx(windows.Handle(file.Fd()), windows.LOCKFILE_EXCLUSIVE_LOCK|windows.LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, overlapped)
+func attemptLockWindows(file *os.File, mode lockMode, overlapped *windows.Overlapped, lockFileEx lockFileExFunc) (lockOutcome, error) {
+	flags := uint32(windows.LOCKFILE_FAIL_IMMEDIATELY)
+	if mode == lockExclusive {
+		flags |= windows.LOCKFILE_EXCLUSIVE_LOCK
+	}
+	err := lockFileEx(windows.Handle(file.Fd()), flags, 0, 1, 0, overlapped)
 	switch {
 	case err == nil:
 		return lockAcquired, nil

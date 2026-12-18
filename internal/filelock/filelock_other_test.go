@@ -33,6 +33,37 @@ func TestAcquireUnsupportedOnThisPlatform(t *testing.T) {
 	}
 }
 
+func TestNewLockFunctionsUnsupportedOnThisPlatform(t *testing.T) {
+	tests := []struct {
+		name string
+		call func(string) (*Lock, error)
+	}{
+		{name: "AcquireShared", call: func(path string) (*Lock, error) { return AcquireShared(context.Background(), path) }},
+		{name: "TryAcquire", call: TryAcquire},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "index.json.lock")
+			lock, err := tt.call(path)
+			if err != nil {
+				t.Fatalf("%s() error = %v, want nil on a platform without flock", tt.name, err)
+			}
+			if !lock.Unsupported() {
+				t.Errorf("%s() Unsupported() = false, want true on a platform without flock", tt.name)
+			}
+			if got := lock.Warning(); got == "" {
+				t.Errorf("%s() Warning() = \"\", want a message for every unsupported lock", tt.name)
+			}
+			if err := lock.Release(); err != nil {
+				t.Errorf("%s() Release() error = %v", tt.name, err)
+			}
+			if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("%s() created a lock file: %v", tt.name, err)
+			}
+		})
+	}
+}
+
 func TestTryAcquireExistingOnThisPlatform(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "index.json.lock")
 

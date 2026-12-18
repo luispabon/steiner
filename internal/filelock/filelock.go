@@ -1,5 +1,5 @@
-// Package filelock provides exclusive cross-process advisory locks for
-// steiner's on-disk stores.
+// Package filelock provides exclusive and shared cross-process advisory locks
+// for steiner's on-disk stores.
 //
 // A lock protects a data file through a stable sibling lock file, for example
 // sessions-index.json.lock. The lock file is created with mode 0600 on Unix
@@ -7,10 +7,15 @@
 // set by this package. The path is never deleted: data files are rewritten by
 // rename, so the lock must live on a stable path.
 //
-// Unix targets other than aix use flock, and Windows uses LockFileEx. Elsewhere,
-// and on filesystems that report locking as unsupported, Acquire degrades to an
-// unlocked Lock instead of failing, and the caller inspects Lock.Unsupported to
-// decide whether continuing without cross-process exclusion is acceptable.
+// Exclusive locks exclude every other holder: Acquire waits for one and
+// TryAcquire makes a single non-blocking attempt. Shared locks coexist with
+// other shared locks and exclude exclusive holders: AcquireShared waits for
+// one, so a caller can hold a shared claim that a peer's TryAcquire reports as
+// held. Unix targets other than aix use flock, and Windows uses LockFileEx.
+// Elsewhere, and on filesystems that report locking as unsupported, Acquire,
+// AcquireShared, and TryAcquire degrade to an unlocked Lock instead of failing,
+// and the caller inspects Lock.Unsupported to decide whether continuing without
+// cross-process exclusion is acceptable.
 //
 // TryAcquireExisting probes an existing lock file without creating it and
 // without waiting, so a caller can ask whether the lock is held right now.
@@ -29,9 +34,9 @@ import (
 	"sync"
 )
 
-// ErrLocked reports that TryAcquireExisting found the lock held by another
-// process. Acquire never returns it, because Acquire waits for the lock
-// instead of reporting the contention.
+// ErrLocked reports that TryAcquire or TryAcquireExisting found the lock held
+// by another handle. Acquire and AcquireShared never return it, because they
+// wait for the lock instead of reporting the contention.
 var ErrLocked = errors.New("lock is held by another process")
 
 // lockOutcome classifies one non-blocking lock attempt. Each platform file maps
@@ -47,6 +52,15 @@ const (
 	lockFailed                  // any other lock error
 )
 
+// lockMode selects whether a lock excludes every other holder or shares the
+// path with other shared holders.
+type lockMode int
+
+const (
+	lockExclusive lockMode = iota
+	lockShared
+)
+
 // Handle is the lock behaviour a caller depends on: release the lock, ask
 // whether it excludes other processes, and read why it does not. *Lock
 // implements it; callers that swap an acquisition for a test fake implement it
@@ -60,19 +74,21 @@ type Handle interface {
 	Warning() string
 }
 
-// Lock is an exclusive cross-process lock, or a placeholder reported through
-// Unsupported when the platform or filesystem could not provide one. Release it
-// when the protected work finishes.
+// Lock is a cross-process exclusive or shared lock, or a placeholder reported
+// through Unsupported when the platform or filesystem could not provide one.
+// Release it when the protected work finishes.
 //
 // Lock holds its lock file descriptor until Release, so the kernel lock lasts
 // exactly as long as the Lock value.
 //
-// A Lock is not reentrant: while one Lock holds a path, a second Acquire of the
-// same path in the same process waits or fails, because flock binds to the open
-// file description rather than the process. A Lock is also not safe for
-// concurrent use: concurrent Release calls, or Release racing another Lock
-// method, are unsupported and may report a close error, so release a Lock once,
-// from the goroutine that acquired it, when the lock protects shared state.
+// A Lock is not reentrant: while one Lock holds a path exclusively, a second
+// Acquire, AcquireShared, or TryAcquire of the same path in the same process
+// waits or fails, because flock binds to the open file description rather than
+// the process. Shared holders coexist, so two AcquireShared calls on one path
+// both succeed. A Lock is also not safe for concurrent use: concurrent Release
+// calls, or Release racing another Lock method, are unsupported and may report
+// a close error, so release a Lock once, from the goroutine that acquired it,
+// when the lock protects shared state.
 type Lock struct {
 	file        *os.File
 	unlock      func() error
@@ -172,21 +188,25 @@ func ReleaseWarnOnce(handle Handle, warn func(warning string), once *sync.Once) 
 	})
 }
 
-// openExistingLockFile opens an existing lock file without creating it, so a
-// missing lock file stays an fs.ErrNotExist error.
-func openExistingLockFile(path string) (*os.File, error) {
-	file, err := os.OpenFile(path, os.O_RDWR, 0)
+// openLockFile opens the lock file, creating it with mode 0600 when create is
+// true and leaving a missing file as an fs.ErrNotExist error otherwise.
+func openLockFile(path string, create bool) (*os.File, error) {
+	flags := os.O_RDWR
+	if create {
+		flags |= os.O_CREATE
+	}
+	file, err := os.OpenFile(path, flags, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("open lock file: %w", err)
 	}
 	return file, nil
 }
 
-// tryLockOnce opens an existing lock file and makes one non-blocking attempt on
-// it. It never creates the file and never retries, and it closes the file on
-// every path that returns no Lock.
-func tryLockOnce(path string, attempt func(*os.File) (lockOutcome, func() error, error)) (*Lock, error) {
-	file, err := openExistingLockFile(path)
+// tryLock makes one non-blocking attempt on path, creating the lock file with
+// mode 0600 when create is true. It never retries, and it closes the file on
+// every path that returns no real Lock.
+func tryLock(path string, create bool, attempt func(*os.File) (lockOutcome, func() error, error)) (*Lock, error) {
+	file, err := openLockFile(path, create)
 	if err != nil {
 		return nil, err
 	}
