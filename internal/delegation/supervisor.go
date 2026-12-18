@@ -315,10 +315,26 @@ func (s *Supervisor) execute(state *jobState) (tool.ExecutionResult, error) {
 		}
 	}
 	if err := s.holdWorktreeUse(state); err != nil {
+		if s.jobCancelled(state) && state.job.OnCancelledBeforeStart != nil {
+			// A job cancelled while waiting for its use lock never reached its
+			// own cancel path; run it so discard cleanup and the cancelled
+			// result match a cancel during Execute.
+			return state.job.OnCancelledBeforeStart(), nil
+		}
 		return tool.ExecutionResult{}, err
 	}
 	defer s.releaseJobWorktreeUse(state)
 	return state.job.Execute(state.childCtx)
+}
+
+// jobCancelled reports whether cancellation was requested for state.
+func (s *Supervisor) jobCancelled(state *jobState) bool {
+	if state.childCtx.Err() != nil {
+		return true
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return state.cause != CancelCauseNone
 }
 
 // finishCancelled completes a job that was cancelled while queued. The caller

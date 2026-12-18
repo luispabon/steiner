@@ -13,10 +13,10 @@ import (
 	"github.com/luispabon/steiner/internal/filelock"
 )
 
-// ErrWorktreeBeingRemoved reports that a job could not take its shared
+// errWorktreeBeingRemoved reports that a job could not take its shared
 // worktree-use lock within worktreeUseLockWait because another process holds
 // the lock exclusively, which only a prune in progress does.
-var ErrWorktreeBeingRemoved = errors.New("worktree is being removed by another steiner process")
+var errWorktreeBeingRemoved = errors.New("worktree is being removed by another steiner process")
 
 // worktreeUseLockWait bounds how long a job waits for its shared worktree-use
 // lock while a prune holds the exclusive lock. A prune only holds it for the
@@ -26,6 +26,23 @@ var worktreeUseLockWait = 30 * time.Second
 // worktreeUseLockWarned bounds the degraded-lock warning to one per process:
 // every worktree job would otherwise repeat it on a filesystem without locking.
 var worktreeUseLockWarned atomic.Bool
+
+// worktreeUseLock is the part of a filelock lock owner accounting uses. It
+// lets tests substitute degraded and failing locks on platforms that lock.
+type worktreeUseLock interface {
+	Unsupported() bool
+	Warning() string
+	Release() error
+}
+
+// acquireWorktreeSharedLock takes the shared lock. Only tests replace it.
+var acquireWorktreeSharedLock = func(ctx context.Context, path string) (worktreeUseLock, error) {
+	lock, err := filelock.AcquireShared(ctx, path)
+	if lock == nil {
+		return nil, err
+	}
+	return lock, nil
+}
 
 // worktreeUseLockPath returns the sibling lock file whose shared lock marks
 // worktreePath in use. Owners, borrowers, and the pruner all derive it from the
@@ -41,18 +58,18 @@ func worktreeUseLockPath(worktreePath string) string {
 // advisory locking returns a no-op release plus the degraded-lock warning, and
 // any other lock failure also runs the job unlocked with a warning, because a
 // missing lock costs protection but failing the run loses the work. A wait
-// that expires while ctx is alive returns ErrWorktreeBeingRemoved, and a
+// that expires while ctx is alive returns errWorktreeBeingRemoved, and a
 // cancelled ctx returns its error.
 func acquireWorktreeUse(ctx context.Context, worktreePath string) (release func(), warning string, err error) {
 	lockCtx, cancel := context.WithTimeout(ctx, worktreeUseLockWait)
 	defer cancel()
-	lock, err := filelock.AcquireShared(lockCtx, worktreeUseLockPath(worktreePath))
+	lock, err := acquireWorktreeSharedLock(lockCtx, worktreeUseLockPath(worktreePath))
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, "", ctx.Err()
 		}
 		if errors.Is(err, context.DeadlineExceeded) {
-			return nil, "", ErrWorktreeBeingRemoved
+			return nil, "", errWorktreeBeingRemoved
 		}
 		return func() {}, fmt.Sprintf("worktree %s: cannot hold use lock (%v); running without cross-process protection", worktreePath, err), nil
 	}

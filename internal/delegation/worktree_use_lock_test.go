@@ -7,9 +7,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/filelock"
 	"github.com/luispabon/steiner/internal/tool"
 )
@@ -294,7 +296,7 @@ func TestSupervisorFailsJobWhenWorktreeMissing(t *testing.T) {
 }
 
 // TestSupervisorWaitForWorktreeUseLockExpires proves an owner waiting behind an
-// exclusive holder fails with ErrWorktreeBeingRemoved.
+// exclusive holder fails with errWorktreeBeingRemoved.
 func TestSupervisorWaitForWorktreeUseLockExpires(t *testing.T) {
 	wt := testWorktreeDir("supervisor-removing")
 	original := worktreeUseLockWait
@@ -317,7 +319,215 @@ func TestSupervisorWaitForWorktreeUseLockExpires(t *testing.T) {
 		},
 	}
 	_, err = s.SpawnAndWait(context.Background(), job)
-	if !errors.Is(err, ErrWorktreeBeingRemoved) {
-		t.Fatalf("job error = %v, want ErrWorktreeBeingRemoved", err)
+	if !errors.Is(err, errWorktreeBeingRemoved) {
+		t.Fatalf("job error = %v, want errWorktreeBeingRemoved", err)
+	}
+}
+
+// TestSupervisorCancelDuringLockWaitRunsCancelPath proves a job cancelled while
+// waiting for its shared lock runs the cancel path, so discard cleanup and the
+// cancelled result match a cancel during Execute.
+func TestSupervisorCancelDuringLockWaitRunsCancelPath(t *testing.T) {
+	wt := testWorktreeDir("cancel-lock-wait")
+	remover, err := filelock.TryAcquire(worktreeUseLockPath(wt))
+	if err != nil {
+		t.Fatalf("hold exclusive use lock: %v", err)
+	}
+	defer func() { _ = remover.Release() }()
+
+	s, controller := newTestSupervisor(1, 0)
+	prepared := make(chan struct{})
+	var executeCalled, cancelPathCalled atomic.Bool
+	job := ChildJob{
+		AgentID: "waiting-cancel", AgentType: AgentTypeCode, ParentCallID: "call-waiting-cancel",
+		Prepare: func(context.Context) (CodeWorktree, error) {
+			close(prepared)
+			return CodeWorktree{Path: wt, Branch: "delegate/waiting-cancel"}, nil
+		},
+		Execute: func(context.Context) (tool.ExecutionResult, error) {
+			executeCalled.Store(true)
+			return tool.ExecutionResult{}, nil
+		},
+		OnCancelledBeforeStart: func() tool.ExecutionResult {
+			cancelPathCalled.Store(true)
+			return tool.ExecutionResult{Value: "cancelled-cleanup"}
+		},
+	}
+	done := make(chan spawnResult, 1)
+	go func() {
+		result, err := s.SpawnAndWait(context.Background(), job)
+		done <- spawnResult{result: result, err: err}
+	}()
+	<-prepared
+	waitUntil(t, func() bool {
+		_, ok := controller.WorktreeFor(job.AgentID)
+		return ok
+	})
+	if got := s.CancelAgent(job.AgentID, true, CancelCauseUser); got != CancelAccepted {
+		t.Fatalf("CancelAgent = %v, want CancelAccepted", got)
+	}
+	got := recv(t, done, "cancelled job result")
+	if got.err != nil {
+		t.Fatalf("cancelled job error = %v", got.err)
+	}
+	if got.result.Value != "cancelled-cleanup" {
+		t.Errorf("cancelled job result = %#v, want the cancel path result", got.result.Value)
+	}
+	if executeCalled.Load() {
+		t.Error("Execute ran after cancellation during the lock wait")
+	}
+	if !cancelPathCalled.Load() {
+		t.Error("cancel path did not run after cancellation during the lock wait")
+	}
+}
+
+// TestPruneCodeWorktree_RemovesListedWorktreeWithDeletedCheckout proves a
+// git-listed worktree whose checkout is already gone is pruned without a use
+// lock file, whether or not its parent directories remain.
+func TestPruneCodeWorktree_RemovesListedWorktreeWithDeletedCheckout(t *testing.T) {
+	cases := []struct {
+		name         string
+		removeParent bool
+	}{
+		{"parent present", false},
+		{"parent absent", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			repo := setupTestRepo(t)
+			wt, relID := plantUseLockWorktree(t, repo, "deleted-"+strings.ReplaceAll(tc.name, " ", "-"))
+			if tc.removeParent {
+				if err := os.RemoveAll(filepath.Dir(wt.Path)); err != nil {
+					t.Fatalf("remove worktree parent: %v", err)
+				}
+			} else if err := os.RemoveAll(wt.Path); err != nil {
+				t.Fatalf("remove worktree checkout: %v", err)
+			}
+
+			result, err := PruneCodeWorktree(ctx, repo, relID)
+			if err != nil {
+				t.Fatalf("prune of deleted listed worktree: %v", err)
+			}
+			if !result.Removed {
+				t.Fatal("prune reported removed=false for a listed deleted worktree")
+			}
+			if _, err := os.Stat(worktreeUseLockPath(wt.Path)); !os.IsNotExist(err) {
+				t.Errorf("prune created a use lock file for a deleted worktree: stat error = %v", err)
+			}
+		})
+	}
+}
+
+// TestPruneCodeWorktree_KeepsUseLockFileWhenCleanupFails proves the lock file
+// stays when git removed the worktree but post-removal cleanup errored.
+func TestPruneCodeWorktree_KeepsUseLockFileWhenCleanupFails(t *testing.T) {
+	repo := setupTestRepo(t)
+	wt, relID := plantUseLockWorktree(t, repo, "cleanup-error-lock")
+	original := removeAll
+	t.Cleanup(func() { removeAll = original })
+	removeAll = func(string) error { return errors.New("injected removeAll failure") }
+
+	result, err := PruneCodeWorktree(context.Background(), repo, relID)
+	if !result.Removed || err == nil {
+		t.Fatalf("prune = %+v, %v; want removed with a cleanup error", result, err)
+	}
+	if _, err := os.Stat(worktreeUseLockPath(wt.Path)); err != nil {
+		t.Errorf("use lock file removed after a cleanup error: %v", err)
+	}
+}
+
+// stubWorktreeUseLock stands in for a platform-degraded or failing shared lock.
+type stubWorktreeUseLock struct {
+	unsupported bool
+	warning     string
+}
+
+func (l *stubWorktreeUseLock) Unsupported() bool { return l.unsupported }
+func (l *stubWorktreeUseLock) Warning() string   { return l.warning }
+func (l *stubWorktreeUseLock) Release() error    { return nil }
+
+// TestAcquireWorktreeUseLockErrorRunsUnlocked proves a genuine lock failure
+// returns a no-op release plus a warning instead of failing the job.
+func TestAcquireWorktreeUseLockErrorRunsUnlocked(t *testing.T) {
+	original := acquireWorktreeSharedLock
+	t.Cleanup(func() { acquireWorktreeSharedLock = original })
+	acquireWorktreeSharedLock = func(context.Context, string) (worktreeUseLock, error) {
+		return nil, errors.New("lock open failed")
+	}
+
+	release, warning, err := acquireWorktreeUse(context.Background(), testWorktreeDir("acquire-error"))
+	if err != nil {
+		t.Fatalf("err = %v, want nil", err)
+	}
+	if release == nil {
+		t.Fatal("release is nil on the degraded path")
+	}
+	release()
+	if !strings.Contains(warning, "lock open failed") {
+		t.Errorf("warning = %q, want the lock error", warning)
+	}
+}
+
+// TestAcquireWorktreeUseTimeoutReturnsBeingRemoved proves an expired wait behind
+// an exclusive holder returns errWorktreeBeingRemoved.
+func TestAcquireWorktreeUseTimeoutReturnsBeingRemoved(t *testing.T) {
+	wt := testWorktreeDir("acquire-timeout")
+	holder, err := filelock.TryAcquire(worktreeUseLockPath(wt))
+	if err != nil {
+		t.Fatalf("hold exclusive use lock: %v", err)
+	}
+	defer func() { _ = holder.Release() }()
+	original := worktreeUseLockWait
+	worktreeUseLockWait = 30 * time.Millisecond
+	t.Cleanup(func() { worktreeUseLockWait = original })
+
+	release, warning, err := acquireWorktreeUse(context.Background(), wt)
+	if !errors.Is(err, errWorktreeBeingRemoved) {
+		t.Fatalf("err = %v, want errWorktreeBeingRemoved", err)
+	}
+	if release != nil || warning != "" {
+		t.Errorf("release = %v, warning = %q; want both empty", release != nil, warning)
+	}
+}
+
+// TestSupervisorWorktreeUseLockDegradedWarnsOnce proves the degraded-lock
+// warning is emitted once per process through the job event sink.
+func TestSupervisorWorktreeUseLockDegradedWarnsOnce(t *testing.T) {
+	original := acquireWorktreeSharedLock
+	t.Cleanup(func() { acquireWorktreeSharedLock = original })
+	worktreeUseLockWarned.Store(false)
+	acquireWorktreeSharedLock = func(context.Context, string) (worktreeUseLock, error) {
+		return &stubWorktreeUseLock{unsupported: true, warning: "file lock unavailable"}, nil
+	}
+	events := &recordingEventSink{}
+	s, _ := newTestSupervisor(1, 0)
+	for _, id := range []string{"warn-1", "warn-2"} {
+		wt := testWorktreeDir("degraded-" + id)
+		job := ChildJob{
+			AgentID: id, AgentType: AgentTypeCode, ParentCallID: "call-" + id,
+			Worktree: CodeWorktree{Path: wt},
+			Events:   events,
+			Execute: func(context.Context) (tool.ExecutionResult, error) {
+				return tool.ExecutionResult{}, nil
+			},
+		}
+		if _, err := s.SpawnAndWait(context.Background(), job); err != nil {
+			t.Fatalf("job %s: %v", id, err)
+		}
+	}
+	var warnings []string
+	for _, event := range events.Events() {
+		if event.Type != evt.EventTypeConfigWarning {
+			continue
+		}
+		payload, ok := event.Payload.(evt.ConfigWarningEvent)
+		if !ok {
+			t.Fatalf("config warning payload = %T", event.Payload)
+		}
+		warnings = append(warnings, payload.Message)
+	}
+	if len(warnings) != 1 || warnings[0] != "file lock unavailable" {
+		t.Fatalf("warnings = %v, want one degraded-lock warning", warnings)
 	}
 }

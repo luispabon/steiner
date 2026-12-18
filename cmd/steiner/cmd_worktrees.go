@@ -13,6 +13,13 @@ import (
 	"github.com/luispabon/steiner/internal/output"
 )
 
+// pruneCodeWorktree and pruneAllCodeWorktrees are the prune entry points the
+// command calls. Tests replace them to present degraded or unverified results.
+var (
+	pruneCodeWorktree     = delegation.PruneCodeWorktree
+	pruneAllCodeWorktrees = delegation.PruneAllCodeWorktrees
+)
+
 func newWorktreesCommand(_ *cliFlags) *cobra.Command {
 	var list bool
 	var prune string
@@ -99,10 +106,12 @@ func runWorktreesPrune(cmd *cobra.Command, projectRoot, relID string) error {
 		return errors.New("--prune requires a non-empty worktree ID")
 	}
 
-	result, err := delegation.PruneCodeWorktree(cmd.Context(), projectRoot, relID)
+	result, err := pruneCodeWorktree(cmd.Context(), projectRoot, relID)
 	if err != nil {
 		if errors.Is(err, delegation.ErrWorktreeInUse) || errors.Is(err, delegation.ErrWorktreeLockCheck) {
-			writePruneSkip(cmd, relID, err)
+			if writeErr := writePruneSkip(cmd, relID, err); writeErr != nil {
+				return writeErr
+			}
 			// The stderr line above is the whole report for a skip, so Cobra
 			// does not repeat the error or its usage.
 			cmd.SilenceErrors = true
@@ -126,17 +135,18 @@ func runWorktreesPrune(cmd *cobra.Command, projectRoot, relID string) error {
 }
 
 // writePruneSkip reports a skipped single prune on stderr.
-func writePruneSkip(cmd *cobra.Command, relID string, err error) {
+func writePruneSkip(cmd *cobra.Command, relID string, err error) error {
 	line := fmt.Sprintf("skipped worktree %s: %v", relID, err)
 	if errors.Is(err, delegation.ErrWorktreeInUse) {
 		line = fmt.Sprintf("skipped worktree %s: in use by a running steiner session", relID)
 	}
-	_, _ = fmt.Fprintln(cmd.ErrOrStderr(), line)
+	_, writeErr := fmt.Fprintln(cmd.ErrOrStderr(), line)
+	return writeErr
 }
 
 func runWorktreesPruneAll(cmd *cobra.Command, projectRoot string) error {
 	// Prune all.
-	result, err := delegation.PruneAllCodeWorktrees(cmd.Context(), projectRoot)
+	result, err := pruneAllCodeWorktrees(cmd.Context(), projectRoot)
 	if err != nil {
 		return fmt.Errorf("prune all delegation worktrees: %w", err)
 	}
