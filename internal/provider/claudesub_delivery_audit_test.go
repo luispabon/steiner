@@ -20,6 +20,10 @@ import (
 // the CLI recorded an error instead of the result steiner resolved.
 const claudeSubWantUndeliveredWarning = "claude_subscription: the model did not receive the result of tool call toolu_1 (toolu_1). The claude CLI lost its MCP connection and recorded an error instead; the output is in steiner's history but not in the model's context."
 
+// claudeSubWantMismatchWarning is the exact warning text for toolu_1 when the
+// CLI recorded an error after steiner had already delivered its result.
+const claudeSubWantMismatchWarning = "claude_subscription: the claude CLI recorded an error for tool call toolu_1 (toolu_1) although steiner delivered its result; the output is in steiner's history but may not be in the model's context."
+
 // claudeSubUserToolResultEvent builds the CLI's user envelope carrying one
 // tool_result block, the shape the CLI writes after a tool call.
 func claudeSubUserToolResultEvent(t *testing.T, id string, isError bool) claudeSubEvent {
@@ -134,6 +138,14 @@ func TestClaudeSubDeliveryAuditDrainRules(t *testing.T) {
 				a.noteInterrupted([]string{"toolu_1"})
 				a.noteCLI("toolu_1", claudeSubCLILost)
 				a.noteResolved("toolu_1", "read")
+			},
+		},
+		{
+			name: "lost entry cleared by a recovered delivery is not reported",
+			setup: func(a *claudeSubDeliveryAudit) {
+				a.noteCLI("toolu_1", claudeSubCLILost)
+				a.noteResolved("toolu_1", "read")
+				a.clearLost("toolu_1")
 			},
 		},
 		{
@@ -293,6 +305,96 @@ func TestClaudeSubUndeliveredResultWarnsNextCall(t *testing.T) {
 	}
 }
 
+// claudeSubWantAuditLost blocks until the session's audit holds a lost entry
+// for id, so a test proceeds only after the CLI envelope was observed.
+func claudeSubWantAuditLost(t *testing.T, s *claudeSubSession, id string) {
+	t.Helper()
+	deadline := time.Now().Add(claudeSubMCPTestTimeout)
+	for time.Now().Before(deadline) {
+		s.audit.mu.Lock()
+		found := false
+		for _, e := range s.audit.entries {
+			if e.id == id && e.reason == claudeSubAuditLost {
+				found = true
+			}
+		}
+		s.audit.mu.Unlock()
+		if found {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatalf("audit never recorded a lost entry for %q", id)
+}
+
+// claudeSubWantMCPWaiter blocks until a supersede left the host with a parked
+// handler for id, so the repeat tools/call has taken the call over.
+func claudeSubWantMCPWaiter(t *testing.T, h *claudeSubMCPHost, id string) {
+	t.Helper()
+	deadline := time.Now().Add(claudeSubMCPTestTimeout)
+	for time.Now().Before(deadline) {
+		h.mu.Lock()
+		call := h.calls[id]
+		superseded := h.recovered > 0 && call != nil && call.waiter != nil
+		h.mu.Unlock()
+		if superseded {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatalf("a repeat tools/call never superseded %q", id)
+}
+
+// TestClaudeSubRecoveredRetryClearsLostWarning covers a lost audit entry that a
+// retry made stale: the CLI recorded its error while the call was parked, then
+// a repeat tools/call superseded the parked handler and claimed the result for
+// the same id. The next model call must not warn.
+func TestClaudeSubRecoveredRetryClearsLostWarning(t *testing.T) {
+	sc := &claudeSubScript{batches: [][]claudeSubEvent{claudeSubDecodeEvents(t, "turn_tool_use.jsonl")[:8]}}
+	pool, spawner, key, model, tools, history := claudeSubToolLoopSetup(t, sc)
+	s := claudeSubLiveSession(pool, key)
+	if s == nil {
+		t.Fatal("tool loop left no live session")
+	}
+	claudeSubParkMCPCall(t, s, "toolu_1")
+	conn := spawner.call(t, 0).Conn
+	conn.push(claudeSubUserToolResultEvent(t, "toolu_1", true))
+	claudeSubWantAuditLost(t, s, "toolu_1")
+
+	cs := claudeSubMCPConnect(t, s.host, s.host.token, nil)
+	retry := make(chan error, 1)
+	go func() {
+		_, err := cs.CallTool(t.Context(), &mcp.CallToolParams{
+			Name: "read",
+			Meta: mcp.Meta{"claudecode/toolUseId": "toolu_1"},
+		})
+		retry <- err
+	}()
+	claudeSubWantMCPWaiter(t, s.host, "toolu_1")
+	s.host.resolve(claudeSubHostCallHandle(s, "toolu_1"), claudeSubToolResult{Text: "notes body"})
+	select {
+	case err := <-retry:
+		if err != nil {
+			t.Fatalf("retry tools/call: %v", err)
+		}
+	case <-time.After(claudeSubMCPTestTimeout):
+		t.Fatal("the retry tools/call never returned the resolved result")
+	}
+
+	for _, ev := range claudeSubDecodeEvents(t, "turn_text.jsonl") {
+		conn.push(ev)
+	}
+	req := claudeSubDrainRequest(key, model, history...)
+	req.Tools = tools
+	got := claudeSubRunCollected(t, pool, req)
+	if got.err != nil {
+		t.Fatalf("turn error = %v", got.err)
+	}
+	if warnings := got.warnings(); len(warnings) != 0 {
+		t.Errorf("warnings = %q, want none after the retry delivered the result", warnings)
+	}
+}
+
 // TestClaudeSubLateMismatchWarnsNextCall covers the CLI writing its error after
 // the old handler claimed a non-error result, during the same model call.
 func TestClaudeSubLateMismatchWarnsNextCall(t *testing.T) {
@@ -312,7 +414,7 @@ func TestClaudeSubLateMismatchWarnsNextCall(t *testing.T) {
 	if got.err != nil {
 		t.Fatalf("turn error = %v", got.err)
 	}
-	claudeSubWantWarningBeforeDone(t, got, claudeSubWantUndeliveredWarning)
+	claudeSubWantWarningBeforeDone(t, got, claudeSubWantMismatchWarning)
 	if n := claudeSubHostCallCount(s); n != 0 {
 		t.Errorf("live MCP calls = %d, want the claimed call retired", n)
 	}

@@ -145,6 +145,24 @@ func (a *claudeSubDeliveryAudit) noteInterrupted(ids []string) {
 	a.entries = kept
 }
 
+// clearLost drops id's lost entry once a superseding or replayed tools/call
+// delivered a result for it, so the next model call does not warn falsely.
+func (a *claudeSubDeliveryAudit) clearLost(id string) {
+	if a == nil || id == "" {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	kept := a.entries[:0]
+	for _, e := range a.entries {
+		if e.id == id && e.reason == claudeSubAuditLost {
+			continue
+		}
+		kept = append(kept, e)
+	}
+	a.entries = kept
+}
+
 // drain returns and removes the resolved entries whose result was lost or
 // replaced. Unresolved entries stay for the call that resolves them, and an
 // interrupted id is never reported.
@@ -227,11 +245,16 @@ func (s *claudeSubSession) noteInterruptedCalls() {
 }
 
 // claudeSubUndeliveredWarning is the warning text for one tool result the model
-// did not receive.
+// did not receive. A lost result means the CLI recorded an error while Steiner
+// held the call; a mismatch means the CLI recorded an error for a result
+// Steiner already delivered.
 func claudeSubUndeliveredWarning(u claudeSubUndelivered) string {
 	name := u.ToolName
 	if name == "" {
 		name = u.ID
+	}
+	if u.Reason == claudeSubAuditMismatch {
+		return fmt.Sprintf("claude_subscription: the claude CLI recorded an error for tool call %s (%s) although steiner delivered its result; the output is in steiner's history but may not be in the model's context.", name, u.ID)
 	}
 	return fmt.Sprintf("claude_subscription: the model did not receive the result of tool call %s (%s). The claude CLI lost its MCP connection and recorded an error instead; the output is in steiner's history but not in the model's context.", name, u.ID)
 }

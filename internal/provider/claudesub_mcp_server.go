@@ -120,6 +120,10 @@ type claudeSubMCPHost struct {
 
 	// recovered counts supersede and replay events since takeRecovered.
 	recovered int
+	// onRecovered reports the id of a call whose result a superseded or
+	// replayed tools/call handed the CLI, so the delivery audit can drop a
+	// lost entry that retry made stale. It runs outside h.mu.
+	onRecovered func(id string)
 
 	// retired remembers ids whose calls completed, oldest first in retiredOrder,
 	// so a repeat tools/call is answered at once. Bounded by claudeSubRetiredMax.
@@ -299,6 +303,14 @@ func (h *claudeSubMCPHost) callTool(ctx context.Context, req *mcp.CallToolReques
 	}
 
 	opened := h.openCall(id)
+	deliver := func(r claudeSubToolResult) *mcp.CallToolResult {
+		if opened.recoveredKind != "" {
+			// The retry got its result to the CLI after all, so a lost audit
+			// entry for this id is stale.
+			h.noteRecoveredDelivery(id)
+		}
+		return claudeSubMCPResult(r)
+	}
 	switch opened.state {
 	case claudeSubCallClosed:
 		branch = "closed"
@@ -306,7 +318,7 @@ func (h *claudeSubMCPHost) callTool(ctx context.Context, req *mcp.CallToolReques
 	case claudeSubCallReplay:
 		// A repeat of a claimed id gets its kept result back at once.
 		branch = "replay"
-		return claudeSubMCPResult(*opened.replay), nil
+		return deliver(*opened.replay), nil
 	case claudeSubCallRetired:
 		// The id completed without a kept result. A repeat (CLI retry) is
 		// answered now rather than held open for a result that will never be
@@ -318,7 +330,7 @@ func (h *claudeSubMCPHost) callTool(ctx context.Context, req *mcp.CallToolReques
 	if waiter == nil {
 		// resolve ran before this tools/call; hand the stored result back.
 		if r, ok := h.claimResult(call, gen); ok {
-			return claudeSubMCPResult(r), nil
+			return deliver(r), nil
 		}
 		branch = h.callMissBranch(call, gen)
 		return claudeSubMCPCancelledResult(), nil
@@ -333,7 +345,7 @@ func (h *claudeSubMCPHost) callTool(ctx context.Context, req *mcp.CallToolReques
 			// A superseded handler wakes stale and returns cancelled without
 			// touching the call now owned by the newer request.
 			if r, ok := h.claimResult(call, gen); ok {
-				return claudeSubMCPResult(r), nil
+				return deliver(r), nil
 			}
 			branch = h.callMissBranch(call, gen)
 			return claudeSubMCPCancelledResult(), nil

@@ -63,6 +63,7 @@ func startClaudeSubSession(ctx context.Context, p *ClaudeSubscriptionPool, key s
 			return s, fmt.Errorf("start claude_subscription mcp host: %w", err)
 		}
 		s.host = host
+		host.setOnRecovered(s.audit.clearLost)
 		if err := host.setTools(spec.Tools); err != nil {
 			return s, fmt.Errorf("set initial tools: %w", err)
 		}

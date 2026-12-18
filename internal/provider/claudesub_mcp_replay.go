@@ -99,3 +99,23 @@ func (h *claudeSubMCPHost) takeRecovered() int {
 	h.recovered = 0
 	return n
 }
+
+// setOnRecovered installs the callback callTool invokes when a superseded or
+// replayed call hands the CLI a result.
+func (h *claudeSubMCPHost) setOnRecovered(fn func(id string)) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.onRecovered = fn
+}
+
+// noteRecoveredDelivery reports that a superseded or replayed tools/call
+// delivered the result for id. The callback is read under h.mu and runs
+// outside it, so the audit's lock never nests inside h.mu.
+func (h *claudeSubMCPHost) noteRecoveredDelivery(id string) {
+	h.mu.Lock()
+	fn := h.onRecovered
+	h.mu.Unlock()
+	if fn != nil {
+		fn(id)
+	}
+}

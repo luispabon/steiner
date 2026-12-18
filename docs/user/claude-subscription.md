@@ -73,12 +73,18 @@ Automatic continuation of a cut-off reply was tested against the live CLI and re
 
 ### Dropped tool connections
 
-Claude CLI 2.1.307 or later can retry a dropped MCP tool call. Steiner can return the original result without running the tool again when the retry reaches a live call or a retained result. A retry is not guaranteed to recover the result: for example, a cancelled call cannot be replayed. When Steiner detects an undelivered result, it warns on the next model call that the output is in Steiner's history but not in the model's context. Check the result in the history before deciding whether to run the tool again.
+Claude CLI 2.1.307 or later can retry a dropped MCP tool call. Steiner can return the original result without running the tool again when the retry reaches a live call or a retained result. A retry is not guaranteed to recover the result: for example, a cancelled call cannot be replayed. When Steiner detects an undelivered result, it warns on the next model call that the output is in Steiner's history but not in the model's context. Check the result in the history before deciding whether to run the tool again. A retry that delivers the result before that warning cancels it.
 
-The warning names the tool and call ID:
+The warning names the tool and call ID. When the CLI lost the connection while Steiner held the call:
 
 ```text
 claude_subscription: the model did not receive the result of tool call <toolName or id> (<id>). The claude CLI lost its MCP connection and recorded an error instead; the output is in steiner's history but not in the model's context.
+```
+
+When Steiner already delivered the result and the CLI recorded an error for it anyway:
+
+```text
+claude_subscription: the claude CLI recorded an error for tool call <toolName or id> (<id>) although steiner delivered its result; the output is in steiner's history but may not be in the model's context.
 ```
 
 For CLI debug logs, start Steiner with `DEBUG=1`. Optionally set `CLAUDE_CODE_DEBUG_LOGS_DIR` to choose the log directory; otherwise the CLI uses `~/.claude/debug/`. Steiner passes both variables to the CLI. Whether debug mode affects the CLI's stream-json stdout has not been verified. Debug logs may contain sensitive information.
