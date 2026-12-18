@@ -31,7 +31,7 @@ func newVisionHandler(deps SpecializedToolDeps) func(ctx context.Context, input 
 		if err != nil {
 			return nil, err
 		}
-		if worktreeFrom != "" {
+		if worktreeFrom != "" && !acceptsWorktreeFrom(AgentTypeVision) {
 			return nil, worktreeFromTypeError(string(AgentTypeVision), AgentTypeVision)
 		}
 

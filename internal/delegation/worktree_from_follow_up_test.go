@@ -19,44 +19,54 @@ import (
 func TestFollowUpWorktreeNote(t *testing.T) {
 	t.Parallel()
 	const original = "continue the review"
+	known := func(fp worktreeFingerprint) worktreeFromBaseline {
+		return worktreeFromBaseline{state: worktreeFromEndKnown, fp: fp}
+	}
 	tests := []struct {
 		name   string
 		source string
-		prior  *worktreeFingerprint
+		prior  worktreeFromBaseline
 		now    worktreeFingerprint
 		want   string
 	}{
 		{
-			name:   "nil prior fingerprint",
+			name:   "no prior run",
 			source: "src",
 			now:    worktreeFingerprint{Head: "abcdef1234567890"},
 			want:   original,
 		},
 		{
+			name:   "unknown prior state",
+			source: "src",
+			prior:  worktreeFromBaseline{state: worktreeFromEndUnknown},
+			now:    worktreeFingerprint{Head: "abcdef1234567890"},
+			want:   "Note: src's worktree state after your last run is unknown. Re-check against the current tree.\n\n" + original,
+		},
+		{
 			name:   "unchanged tree",
 			source: "src",
-			prior:  &worktreeFingerprint{Head: "abcdef1234567890", Files: map[string]string{"a.txt": "sha256:one", "big.bin": worktreeFingerprintUnhashed}},
+			prior:  known(worktreeFingerprint{Head: "abcdef1234567890", Files: map[string]string{"a.txt": "sha256:one", "big.bin": worktreeFingerprintUnhashed}}),
 			now:    worktreeFingerprint{Head: "abcdef1234567890", Files: map[string]string{"a.txt": "sha256:one", "big.bin": worktreeFingerprintUnhashed}},
 			want:   original,
 		},
 		{
 			name:   "head moved only",
 			source: "src",
-			prior:  &worktreeFingerprint{Head: "abcdef1234567890", Files: map[string]string{"a.txt": "sha256:one"}},
+			prior:  known(worktreeFingerprint{Head: "abcdef1234567890", Files: map[string]string{"a.txt": "sha256:one"}}),
 			now:    worktreeFingerprint{Head: "1234567890abcdef", Files: map[string]string{"a.txt": "sha256:one"}},
 			want:   "Note: src's worktree changed since your last run (HEAD abcdef1 -> 1234567). Re-check against the current tree.\n\n" + original,
 		},
 		{
 			name:   "short head values",
 			source: "src",
-			prior:  &worktreeFingerprint{Head: "abc"},
+			prior:  known(worktreeFingerprint{Head: "abc"}),
 			now:    worktreeFingerprint{Head: "def"},
 			want:   "Note: src's worktree changed since your last run (HEAD abc -> def). Re-check against the current tree.\n\n" + original,
 		},
 		{
 			name:   "dirty only path cap",
 			source: "src",
-			prior:  &worktreeFingerprint{Head: "abcdef1234567890", Files: map[string]string{}},
+			prior:  known(worktreeFingerprint{Head: "abcdef1234567890", Files: map[string]string{}}),
 			now: worktreeFingerprint{Head: "abcdef1234567890", Files: map[string]string{
 				"g.txt": "sha256:g", "a.txt": "sha256:a", "c.txt": "sha256:c",
 				"b.txt": "sha256:b", "f.txt": "sha256:f", "d.txt": "sha256:d", "e.txt": "sha256:e",
@@ -66,7 +76,7 @@ func TestFollowUpWorktreeNote(t *testing.T) {
 		{
 			name:   "head and dirty",
 			source: "src",
-			prior:  &worktreeFingerprint{Head: "abcdef1234567890", Files: map[string]string{"kept.txt": "sha256:one", "gone.txt": "sha256:one"}},
+			prior:  known(worktreeFingerprint{Head: "abcdef1234567890", Files: map[string]string{"kept.txt": "sha256:one", "gone.txt": "sha256:one"}}),
 			now:    worktreeFingerprint{Head: "fedcba9876543210", Files: map[string]string{"kept.txt": "sha256:two", "new.txt": "sha256:one"}},
 			want:   "Note: src's worktree changed since your last run (HEAD abcdef1 -> fedcba9; changed: gone.txt, kept.txt, new.txt). Re-check against the current tree.\n\n" + original,
 		},
@@ -84,12 +94,19 @@ func TestFollowUpWorktreeNote(t *testing.T) {
 func TestFollowUpPrepareBorrow(t *testing.T) {
 	t.Parallel()
 	const original = "continue the review"
-	newBorrower := func(borrowed *BorrowedWorktree, prior *worktreeFingerprint) *ChildSession {
-		return &ChildSession{
-			Spec:            Spec{AgentID: "borrower", AgentType: AgentTypeReview, WorktreeFrom: borrowed},
-			Conversation:    []agent.Message{{Role: agent.MessageRoleUser, Content: "initial"}},
-			WorktreeFromEnd: prior,
+	newBorrower := func(t *testing.T, h borrowedRunHarness, borrowed *BorrowedWorktree, prior *worktreeFingerprint) *ChildSession {
+		t.Helper()
+		session := &ChildSession{
+			Spec:         Spec{AgentID: "borrower", AgentType: AgentTypeReview, WorktreeFrom: borrowed},
+			Conversation: []agent.Message{{Role: agent.MessageRoleUser, Content: "initial"}},
 		}
+		if !h.store.Save(session) {
+			t.Fatal("failed to store the borrower session")
+		}
+		if prior != nil {
+			h.store.SetWorktreeFromEnd("borrower", prior)
+		}
+		return session
 	}
 
 	t.Run("prefixes note for observed change", func(t *testing.T) {
@@ -102,7 +119,7 @@ func TestFollowUpPrepareBorrow(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(h.want.Path, "changed.txt"), []byte("new\n"), 0o644); err != nil {
 			t.Fatalf("write borrowed file: %v", err)
 		}
-		got, err := prepareFollowUpBorrow(context.Background(), h.deps.SubAgentHandlerDeps, newBorrower(h.want, &prior), original)
+		got, err := prepareFollowUpBorrow(context.Background(), h.deps.SubAgentHandlerDeps, newBorrower(t, h, h.want, &prior), original)
 		if err != nil {
 			t.Fatalf("prepareFollowUpBorrow() error = %v", err)
 		}
@@ -119,12 +136,39 @@ func TestFollowUpPrepareBorrow(t *testing.T) {
 		if err != nil {
 			t.Fatalf("capture current fingerprint: %v", err)
 		}
-		got, err := prepareFollowUpBorrow(context.Background(), h.deps.SubAgentHandlerDeps, newBorrower(h.want, &current), original)
+		got, err := prepareFollowUpBorrow(context.Background(), h.deps.SubAgentHandlerDeps, newBorrower(t, h, h.want, &current), original)
 		if err != nil {
 			t.Fatalf("prepareFollowUpBorrow() error = %v", err)
 		}
 		if got != original {
 			t.Errorf("message = %q, want %q", got, original)
+		}
+	})
+
+	t.Run("first run without a baseline keeps original message", func(t *testing.T) {
+		t.Parallel()
+		h := newBorrowedRunHarness(t, &mockRunner{}, 1)
+		got, err := prepareFollowUpBorrow(context.Background(), h.deps.SubAgentHandlerDeps, newBorrower(t, h, h.want, nil), original)
+		if err != nil {
+			t.Fatalf("prepareFollowUpBorrow() error = %v", err)
+		}
+		if got != original {
+			t.Errorf("message = %q, want %q with no prior borrowed run", got, original)
+		}
+	})
+
+	t.Run("failed prior end read reports unknown state", func(t *testing.T) {
+		t.Parallel()
+		h := newBorrowedRunHarness(t, &mockRunner{}, 1)
+		session := newBorrower(t, h, h.want, nil)
+		h.store.SetWorktreeFromEnd(session.Spec.AgentID, nil)
+		got, err := prepareFollowUpBorrow(context.Background(), h.deps.SubAgentHandlerDeps, session, original)
+		if err != nil {
+			t.Fatalf("prepareFollowUpBorrow() error = %v", err)
+		}
+		want := "Note: src's worktree state after your last run is unknown. Re-check against the current tree.\n\n" + original
+		if got != want {
+			t.Errorf("message = %q, want %q", got, want)
 		}
 	})
 
@@ -138,7 +182,7 @@ func TestFollowUpPrepareBorrow(t *testing.T) {
 		}
 		source.Remediation.WorktreePath = other.Path
 		source.Remediation.ExpectedBranch = other.Branch
-		got, err := prepareFollowUpBorrow(context.Background(), h.deps.SubAgentHandlerDeps, newBorrower(h.want, nil), original)
+		got, err := prepareFollowUpBorrow(context.Background(), h.deps.SubAgentHandlerDeps, newBorrower(t, h, h.want, nil), original)
 		if err == nil {
 			t.Fatal("prepareFollowUpBorrow() accepted a changed borrowed path and branch")
 		}
@@ -164,7 +208,7 @@ func TestFollowUpPrepareBorrow(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(gitDir, "index"), []byte("not an index"), 0o644); err != nil {
 			t.Fatalf("corrupt worktree index: %v", err)
 		}
-		got, err := prepareFollowUpBorrow(context.Background(), h.deps.SubAgentHandlerDeps, newBorrower(h.want, nil), original)
+		got, err := prepareFollowUpBorrow(context.Background(), h.deps.SubAgentHandlerDeps, newBorrower(t, h, h.want, nil), original)
 		if err == nil {
 			t.Fatal("prepareFollowUpBorrow() succeeded with an unreadable borrowed worktree")
 		}
@@ -322,9 +366,11 @@ func TestFollowUpWorktreeFromBorrowedLifecycle(t *testing.T) {
 			rec := &borrowedRunRecorder{}
 			h := newBorrowedRunHarness(t, rec.runner(), 2)
 			borrowed := delegateBorrowedReview(batchCtx(testBatchID(1)), t, h)
-			session, ok := h.store.Get(borrowed.AgentID)
-			if !ok || session.WorktreeFromEnd == nil {
-				t.Fatal("initial borrowed run did not publish a session end fingerprint")
+			if _, ok := h.store.Get(borrowed.AgentID); !ok {
+				t.Fatal("initial borrowed run did not save the borrower session")
+			}
+			if baseline := h.store.WorktreeFromEnd(borrowed.AgentID); baseline.state != worktreeFromEndKnown {
+				t.Fatalf("initial borrowed run baseline = %+v, want a known end fingerprint", baseline)
 			}
 			before := testWorktreeHead(t, h.want.Path)
 			tt.mutate(t, h.want.Path)

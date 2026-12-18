@@ -173,14 +173,9 @@ func (dd *delegationDisplayState) applyStructuredBrief(b delegation.StructuredDe
 	dd.briefWorktreeFrom = b.WorktreeFrom
 }
 
-// applyFollowUpDisplay applies a follow_up call's display fields, clearing any
-// structured brief state a reused card may hold so the expanded prompt can
-// never render brief sections or label the message Objective.
-func (dd *delegationDisplayState) applyFollowUpDisplay(display delegation.FollowUpDisplay, agentID string) {
-	dd.isFollowUp = true
-	dd.followUpAgentID = agentID
-	dd.followUpFrom = display.ContextFrom
-	dd.promptText = display.Message
+// clearBrief zeroes every structured brief field on the card so a reused
+// display state cannot render brief sections or label the prompt Objective.
+func (dd *delegationDisplayState) clearBrief() {
 	dd.briefObjective = ""
 	dd.briefContext = ""
 	dd.briefDeliverable = ""
@@ -189,6 +184,17 @@ func (dd *delegationDisplayState) applyFollowUpDisplay(display delegation.Follow
 	dd.briefChecks = nil
 	dd.briefContextFrom = nil
 	dd.briefWorktreeFrom = ""
+}
+
+// applyFollowUpDisplay applies a follow_up call's display fields, clearing any
+// structured brief state a reused card may hold so the expanded prompt can
+// never render brief sections or label the message Objective.
+func (dd *delegationDisplayState) applyFollowUpDisplay(display delegation.FollowUpDisplay, agentID string) {
+	dd.isFollowUp = true
+	dd.followUpAgentID = agentID
+	dd.followUpFrom = display.ContextFrom
+	dd.promptText = display.Message
+	dd.clearBrief()
 }
 
 // promptPreviewText returns previewDelegationText(dd.promptText), cached by the

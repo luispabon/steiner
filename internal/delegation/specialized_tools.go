@@ -340,18 +340,13 @@ func specializedBootstrapDeps(agentType AgentType, deps SpecializedToolDeps, res
 	}
 }
 
-// parseBriefAndWorktreeFrom parses the structured brief and resolves an
-// explicit worktree_from source; group and mode checks still run first.
-func parseBriefAndWorktreeFrom(ctx context.Context, deps SpecializedToolDeps, agentType AgentType, input map[string]any) (structuredBrief, *BorrowedWorktree, error) {
-	brief, err := parseStructuredBrief(string(agentType), input)
-	if err != nil {
-		return structuredBrief{}, nil, tool.WithModelGuidance(err)
-	}
-	worktreeFrom, err := resolveOptionalWorktreeFrom(ctx, deps, agentType, input)
-	if err != nil {
-		return structuredBrief{}, nil, err
-	}
-	return brief, worktreeFrom, nil
+// applySpecializedSuffix sets the child's system suffix and advisor budget from
+// the optional tools its allowlist grants.
+func applySpecializedSuffix(spec *Spec, agentType AgentType, allowedTools []string, deps SpecializedToolDeps) {
+	advisorAvailable := slices.Contains(allowedTools, advisor.ToolName) && deps.AdvisorForChild != nil
+	lspAvailable := deps.LSPEnabled && slices.Contains(allowedTools, "lsp_definitions")
+	spec.SystemSuffix = AgentSystemSuffix(agentType, advisorAvailable, lspAvailable)
+	spec.AdvisorBudget = effectiveAdvisorBudget(advisorAvailable, deps.AdvisorSubAgentBudget)
 }
 
 // newSpecializedHandler returns a handler for the given agent type.
@@ -367,7 +362,11 @@ func newSpecializedHandler(agentType AgentType, deps SpecializedToolDeps) func(c
 			return nil, err
 		}
 
-		brief, worktreeFrom, err := parseBriefAndWorktreeFrom(ctx, deps, agentType, input)
+		brief, err := parseStructuredBrief(string(agentType), input)
+		if err != nil {
+			return nil, tool.WithModelGuidance(err)
+		}
+		worktreeFrom, err := resolveWorktreeFrom(ctx, deps, agentType, input)
 		if err != nil {
 			return nil, err
 		}
@@ -414,10 +413,7 @@ func newSpecializedHandler(agentType AgentType, deps SpecializedToolDeps) func(c
 		spec.RunContextFrom = contextFrom
 		spec.inherited = inheritedDispatch{delivered: delivery}
 
-		advisorAvailable := slices.Contains(allowedTools, advisor.ToolName) && deps.AdvisorForChild != nil
-		lspAvailable := deps.LSPEnabled && slices.Contains(allowedTools, "lsp_definitions")
-		spec.SystemSuffix = AgentSystemSuffix(agentType, advisorAvailable, lspAvailable)
-		spec.AdvisorBudget = effectiveAdvisorBudget(advisorAvailable, deps.AdvisorSubAgentBudget)
+		applySpecializedSuffix(&spec, agentType, allowedTools, deps)
 
 		plan := &delegatePlan{}
 		if UsesWorktree(agentType) {

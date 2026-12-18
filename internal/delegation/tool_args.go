@@ -126,7 +126,7 @@ func ParseStructuredDelegateBrief(args map[string]any) (StructuredDelegateBrief,
 	}
 	// worktree_from drives the display only, like context_from; the backend
 	// rejects a malformed value before dispatch.
-	if sourceID, err := parseWorktreeFrom("", args); err == nil {
+	if sourceID, ok := parseWorktreeFromValue(args["worktree_from"]); ok {
 		b.WorktreeFrom = sourceID
 	}
 	return b, true

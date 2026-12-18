@@ -2,19 +2,12 @@ package delegation
 
 import (
 	"fmt"
+	"runtime"
 	"sort"
 	"strings"
 
 	"github.com/luispabon/steiner/internal/tool"
 )
-
-// worktreeLeaseHeld reports whether state still holds the worktree identity it
-// owns or borrows. The lease is derived from the job phase, never refcounted:
-// a job holds until it reaches phaseDone, whether or not its result has been
-// delivered.
-func worktreeLeaseHeld(state *jobState) bool {
-	return state.phase != phaseDone
-}
 
 // borrowConflictLocked reports the first worktree_from conflict job has with
 // the live jobs in s.jobs. It must run with Supervisor.mu held. A borrowed
@@ -25,25 +18,27 @@ func worktreeLeaseHeld(state *jobState) bool {
 func (s *Supervisor) borrowConflictLocked(job ChildJob) error {
 	if job.Borrowed != nil && job.Borrowed.SourceAgentID != "" {
 		source := job.Borrowed.SourceAgentID
-		if held, ok := s.jobs[source]; ok && held.job.AgentID != job.AgentID && worktreeLeaseHeld(held) {
+		if held, ok := s.jobs[source]; ok && held.job.AgentID != job.AgentID && held.phase.holdsWorktreeLease() {
 			return tool.WithModelGuidance(fmt.Errorf("worktree_from: %s is running, queued, or has a result you have not received; wait for its result first", source))
 		}
 	}
-	return s.borrowHoldersLocked(job.AgentID)
+	return s.borrowHoldersLocked(job)
 }
 
 // borrowHoldersLocked rejects incoming when another live job already borrows
-// the worktree the incoming job owns. Holders are reported in sorted ID order.
-func (s *Supervisor) borrowHoldersLocked(jobID string) error {
-	if jobID == "" {
+// the worktree the incoming job owns. Only a UsesWorktree type owns a
+// worktree, so an incoming job of any other type skips the scan. Holders are
+// reported in sorted ID order.
+func (s *Supervisor) borrowHoldersLocked(job ChildJob) error {
+	if job.AgentID == "" || !UsesWorktree(job.AgentType) {
 		return nil
 	}
 	var holders []string
 	for _, state := range s.jobs {
-		if state.job.AgentID == jobID || !worktreeLeaseHeld(state) {
+		if state.job.AgentID == job.AgentID || !state.phase.holdsWorktreeLease() {
 			continue
 		}
-		if holder := state.job.Borrowed; holder != nil && holder.SourceAgentID == jobID {
+		if holder := state.job.Borrowed; holder != nil && holder.SourceAgentID == job.AgentID {
 			holders = append(holders, state.job.AgentID)
 		}
 	}
@@ -51,45 +46,64 @@ func (s *Supervisor) borrowHoldersLocked(jobID string) error {
 		return nil
 	}
 	sort.Strings(holders)
-	return tool.WithModelGuidance(fmt.Errorf("%s's worktree is in use by %s (worktree_from); wait for their results before continuing %s", jobID, strings.Join(holders, ", "), jobID))
+	return tool.WithModelGuidance(fmt.Errorf("%s's worktree is in use by %s (worktree_from); wait for their results before continuing %s", job.AgentID, strings.Join(holders, ", "), job.AgentID))
 }
 
-// protectedWorktreesLocked returns the paths ProtectedWorktrees reports: the
+// protectedWorktrees returns the paths ProtectedWorktrees reports: the
 // unjoined worktrees Shutdown recorded plus the borrowed worktrees non-done
-// jobs use. It must run with Supervisor.mu held. Every path is compared in
-// canonical worktreeRoot form so an alias of one directory is listed once;
-// recorded protected paths keep their original spelling.
-func (s *Supervisor) protectedWorktreesLocked() []string {
-	paths := make([]string, 0, len(s.protected))
-	canonical := make([]string, 0, len(s.protected))
-	seen := func(candidate string) bool {
-		for _, existing := range canonical {
-			if samePath(existing, candidate) {
-				return true
-			}
+// jobs use. It snapshots both under Supervisor.mu and resolves paths with the
+// lock released. Every path is compared in canonical worktreeRoot form so an
+// alias of one directory is listed once; recorded protected paths keep their
+// original spelling.
+func (s *Supervisor) protectedWorktrees() []string {
+	recorded, borrowed := s.protectedWorktreeCandidates()
+	sort.Strings(recorded)
+	sort.Strings(borrowed)
+	paths := make([]string, 0, len(recorded)+len(borrowed))
+	seen := make(map[string]struct{}, len(recorded)+len(borrowed))
+	add := func(canonical, display string) {
+		key := canonicalPathKey(canonical)
+		if _, ok := seen[key]; ok {
+			return
 		}
-		return false
+		seen[key] = struct{}{}
+		paths = append(paths, display)
 	}
-	for path := range s.protected {
-		resolved := canonicalWorktreePath(path)
-		if seen(resolved) {
-			continue
-		}
-		paths = append(paths, path)
-		canonical = append(canonical, resolved)
+	for _, path := range recorded {
+		add(canonicalWorktreePath(path), path)
 	}
-	for _, state := range s.jobs {
-		borrowed := state.job.Borrowed
-		if borrowed == nil || borrowed.Path == "" || !worktreeLeaseHeld(state) {
-			continue
-		}
-		resolved := canonicalWorktreePath(borrowed.Path)
-		if seen(resolved) {
-			continue
-		}
-		paths = append(paths, resolved)
-		canonical = append(canonical, resolved)
+	for _, path := range borrowed {
+		canonical := canonicalWorktreePath(path)
+		add(canonical, canonical)
 	}
 	sort.Strings(paths)
 	return paths
+}
+
+// protectedWorktreeCandidates snapshots the recorded protected paths and the
+// borrowed paths of jobs holding a lease under Supervisor.mu.
+func (s *Supervisor) protectedWorktreeCandidates() (recorded, borrowed []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	recorded = make([]string, 0, len(s.protected))
+	for path := range s.protected {
+		recorded = append(recorded, path)
+	}
+	for _, state := range s.jobs {
+		b := state.job.Borrowed
+		if b == nil || b.Path == "" || !state.phase.holdsWorktreeLease() {
+			continue
+		}
+		borrowed = append(borrowed, b.Path)
+	}
+	return recorded, borrowed
+}
+
+// canonicalPathKey keys path dedupe by canonical spelling, folding case on
+// Windows like samePath.
+func canonicalPathKey(canonical string) string {
+	if runtime.GOOS == "windows" {
+		return strings.ToLower(canonical)
+	}
+	return canonical
 }

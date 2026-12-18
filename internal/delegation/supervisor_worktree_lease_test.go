@@ -160,6 +160,7 @@ func TestSupervisorWorktreeBorrowHolderBlocksSource(t *testing.T) {
 				<-inh.started
 			}
 			source := newLeaseTestChild("src", nil)
+			source.job.AgentType = AgentTypeCode
 			assertBorrowRejected(t, s, source.job, "src's worktree is in use by inh (worktree_from); wait for their results before continuing src")
 		})
 	}
@@ -192,6 +193,7 @@ func TestSupervisorWorktreeLeaseRelease(t *testing.T) {
 		inh.spawn(t, s)
 		<-inh.started
 		source := newLeaseTestChild("src", nil)
+		source.job.AgentType = AgentTypeCode
 		assertBorrowRejected(t, s, source.job, "src's worktree is in use by inh (worktree_from); wait for their results before continuing src")
 		close(inh.release)
 		recv(t, sink.ch, "inh completion")
@@ -351,6 +353,7 @@ func TestSupervisorWorktreeLeaseSourceInheritorRace(t *testing.T) {
 			s, _ := newTestSupervisor(2, 0)
 			defer s.Shutdown(context.Background(), CancelCauseSystem)
 			source := newLeaseTestChild("src", nil)
+			source.job.AgentType = AgentTypeCode
 			inheritor := newLeaseTestChild("inh", borrowSrc())
 			start := make(chan struct{})
 			outcomes := make(chan outcome, 2)
@@ -476,34 +479,53 @@ func TestSupervisorWorktreeLeaseHolderListSortedAndSelfSkipped(t *testing.T) {
 
 	// An incoming inheritor is keyed by its own ID, so holders of the same
 	// source do not block it.
-	if err := s.borrowConflictLocked(ChildJob{AgentID: "inh", Borrowed: borrowSrc()}); err != nil {
+	if err := s.borrowConflictLocked(ChildJob{AgentID: "inh", AgentType: AgentTypeReview, Borrowed: borrowSrc()}); err != nil {
 		t.Fatalf("second inheritor conflict = %v, want nil", err)
 	}
 	// The incoming source is blocked by its live holders in sorted ID order;
 	// the completed holder no longer holds the worktree.
 	want := "src's worktree is in use by holder-a, holder-b (worktree_from); wait for their results before continuing src"
-	if err := s.borrowConflictLocked(ChildJob{AgentID: "src"}); err == nil || err.Error() != want || !tool.IsModelGuidance(err) {
+	if err := s.borrowConflictLocked(ChildJob{AgentID: "src", AgentType: AgentTypeCode}); err == nil || err.Error() != want || !tool.IsModelGuidance(err) {
 		t.Fatalf("source conflict err = %v, want %q marked as guidance", err, want)
 	}
 
 	// A job's own state is skipped in both scans: a holder does not conflict
 	// with its own borrow, and a source does not conflict with its own state.
 	s.jobs["self"] = &jobState{job: ChildJob{AgentID: "self", Borrowed: &BorrowedWorktree{SourceAgentID: "self"}}}
-	if err := s.borrowConflictLocked(ChildJob{AgentID: "self"}); err != nil {
+	if err := s.borrowConflictLocked(ChildJob{AgentID: "self", AgentType: AgentTypeCode}); err != nil {
 		t.Fatalf("self holder conflict = %v, want nil", err)
 	}
 	s.jobs["live-src"] = &jobState{job: ChildJob{AgentID: "live-src"}}
-	if err := s.borrowConflictLocked(ChildJob{AgentID: "live-src", Borrowed: &BorrowedWorktree{SourceAgentID: "live-src"}}); err != nil {
+	if err := s.borrowConflictLocked(ChildJob{AgentID: "live-src", AgentType: AgentTypeCode, Borrowed: &BorrowedWorktree{SourceAgentID: "live-src"}}); err != nil {
 		t.Fatalf("self source conflict = %v, want nil", err)
 	}
 
 	// A done source does not block an inheritor; a non-done source does.
 	s.jobs["done-src"] = &jobState{phase: phaseDone, job: ChildJob{AgentID: "done-src"}}
-	if err := s.borrowConflictLocked(ChildJob{AgentID: "inh-done", Borrowed: &BorrowedWorktree{SourceAgentID: "done-src"}}); err != nil {
+	if err := s.borrowConflictLocked(ChildJob{AgentID: "inh-done", AgentType: AgentTypeReview, Borrowed: &BorrowedWorktree{SourceAgentID: "done-src"}}); err != nil {
 		t.Fatalf("inheritor of done source conflict = %v, want nil", err)
 	}
-	if err := s.borrowConflictLocked(ChildJob{AgentID: "inh-live", Borrowed: &BorrowedWorktree{SourceAgentID: "live-src"}}); err == nil || err.Error() != "worktree_from: live-src is running, queued, or has a result you have not received; wait for its result first" {
+	if err := s.borrowConflictLocked(ChildJob{AgentID: "inh-live", AgentType: AgentTypeReview, Borrowed: &BorrowedWorktree{SourceAgentID: "live-src"}}); err == nil || err.Error() != "worktree_from: live-src is running, queued, or has a result you have not received; wait for its result first" {
 		t.Fatalf("inheritor of live source err = %v, want live-src blocked", err)
+	}
+}
+
+// TestSupervisorBorrowHoldersSkipNonWorktreeIncoming guards the holder scan
+// shortcut: only an incoming UsesWorktree job owns a worktree, so another type
+// skips the scan while a code job with the same ID is still blocked.
+func TestSupervisorBorrowHoldersSkipNonWorktreeIncoming(t *testing.T) {
+	t.Parallel()
+	s, _ := newTestSupervisor(2, 0)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.jobs["holder"] = &jobState{job: ChildJob{AgentID: "holder", Borrowed: borrowSrc()}}
+
+	if err := s.borrowConflictLocked(ChildJob{AgentID: "src", AgentType: AgentTypeReview}); err != nil {
+		t.Fatalf("non-worktree incoming conflict = %v, want nil", err)
+	}
+	want := "src's worktree is in use by holder (worktree_from); wait for their results before continuing src"
+	if err := s.borrowConflictLocked(ChildJob{AgentID: "src", AgentType: AgentTypeCode}); err == nil || err.Error() != want {
+		t.Fatalf("code incoming conflict = %v, want %q", err, want)
 	}
 }
 
@@ -560,6 +582,7 @@ func TestSuperviseDelegateCarriesWorktreeFrom(t *testing.T) {
 		t.Fatalf("owned worktree = %+v, want zero; borrowed data must not fill it", owned)
 	}
 	source := newLeaseTestChild("src", nil)
+	source.job.AgentType = AgentTypeCode
 	assertBorrowRejected(t, s, source.job, "src's worktree is in use by inh (worktree_from); wait for their results before continuing src")
 	close(release)
 	if got := recv(t, outcome, "superviseDelegate result"); got.err != nil {

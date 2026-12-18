@@ -112,7 +112,7 @@ func TestResolveWorktreeFromRejectsUnsupportedBorrowerTypes(t *testing.T) {
 	t.Parallel()
 	for _, agentType := range []AgentType{AgentTypeCode, AgentTypeDocumentor, AgentTypeResearch, AgentTypeVision} {
 		t.Run(string(agentType), func(t *testing.T) {
-			_, err := resolveWorktreeFrom(context.Background(), SpecializedToolDeps{}, agentType, "src")
+			_, err := resolveWorktreeFrom(context.Background(), SpecializedToolDeps{}, agentType, map[string]any{"worktree_from": "src"})
 			if err == nil {
 				t.Fatal("expected error, got nil")
 			}
@@ -383,7 +383,7 @@ func TestValidateBorrowSourceAcceptsDeliveredWorktreeSources(t *testing.T) {
 				store := NewSessionStore()
 				store.Save(newBorrowTestSession(sourceType, &RemediationConfig{WorktreePath: aliasPath, ExpectedBranch: wt.Branch}))
 				seedOwnedFollowUpOutput(t, s, scope, "src")
-				got, err := resolveWorktreeFrom(context.Background(), borrowTestDeps(store, s, scope), borrower, "src")
+				got, err := resolveWorktreeFrom(context.Background(), borrowTestDeps(store, s, scope), borrower, map[string]any{"worktree_from": "src"})
 				if err != nil {
 					t.Fatalf("resolveWorktreeFrom() error = %v", err)
 				}
@@ -1103,12 +1103,12 @@ func TestWorktreeFromWarning(t *testing.T) {
 		{
 			name:   "changed path",
 			report: &agent.WorktreeFromReport{AgentID: "src", TreeChanged: true, ChangedPaths: []string{"a.go"}},
-			want:   "Warning: src's worktree changed during this run (1 path: a.go). Inspect it before merging.",
+			want:   "Warning: src's worktree differs between the start and end of this run (1 path: a.go). Inspect it before merging.",
 		},
 		{
 			name:   "changed paths over report cap",
 			report: &agent.WorktreeFromReport{AgentID: "src", TreeChanged: true, ChangedPaths: []string{"a.go"}, ChangedPathsOmitted: 4},
-			want:   "Warning: src's worktree changed during this run (5 paths: a.go, +4 more). Inspect it before merging.",
+			want:   "Warning: src's worktree differs between the start and end of this run (5 paths: a.go, +4 more). Inspect it before merging.",
 		},
 		{
 			name: "head moved only",
@@ -1118,7 +1118,7 @@ func TestWorktreeFromWarning(t *testing.T) {
 				Revision:    "head-start",
 				EndRevision: "head-end",
 			},
-			want: "Warning: src's worktree changed during this run (HEAD head-start to head-end). Inspect it before merging.",
+			want: "Warning: src's worktree differs between the start and end of this run (HEAD head-start to head-end). Inspect it before merging.",
 		},
 		{
 			name: "head moved with changed path",
@@ -1129,7 +1129,7 @@ func TestWorktreeFromWarning(t *testing.T) {
 				EndRevision:  "head-end",
 				ChangedPaths: []string{"a.go"},
 			},
-			want: "Warning: src's worktree changed during this run (1 path: a.go; HEAD head-start to head-end). Inspect it before merging.",
+			want: "Warning: src's worktree differs between the start and end of this run (1 path: a.go; HEAD head-start to head-end). Inspect it before merging.",
 		},
 		{
 			name:          "no change but capped paths",
@@ -1141,7 +1141,7 @@ func TestWorktreeFromWarning(t *testing.T) {
 			name:          "change with capped paths",
 			report:        &agent.WorktreeFromReport{AgentID: "src", TreeChanged: true, ChangedPaths: []string{"a.go"}},
 			unhashedCount: 2,
-			want: "Warning: src's worktree changed during this run (1 path: a.go). Inspect it before merging.\n" +
+			want: "Warning: src's worktree differs between the start and end of this run (1 path: a.go). Inspect it before merging.\n" +
 				"Warning: 2 paths exceeded the hash cap; changes to their contents were not checked.",
 		},
 		{
@@ -1187,7 +1187,7 @@ func TestSpecializedHandler_WorktreeFromBlockingReportsEdit(t *testing.T) {
 	if delegated.WorktreePath != "" || delegated.providerWorktreePath != "" {
 		t.Errorf("owned worktree = (%q, %q), want empty for a borrower", delegated.WorktreePath, delegated.providerWorktreePath)
 	}
-	for _, want := range []string{"Warning: src's worktree changed during this run", "1 path: borrower.txt", "Inspect it before merging."} {
+	for _, want := range []string{"Warning: src's worktree differs between the start and end of this run", "1 path: borrower.txt", "Inspect it before merging."} {
 		if !strings.Contains(delegated.Output, want) {
 			t.Errorf("result output %q missing %q", delegated.Output, want)
 		}
@@ -1425,18 +1425,18 @@ func TestWrapBorrowedExecutePublishesEndFingerprint(t *testing.T) {
 		if err != nil {
 			t.Fatalf("capture expected end fingerprint: %v", err)
 		}
-		session, ok := h.store.Get(agentID)
-		if !ok {
+		if _, ok := h.store.Get(agentID); !ok {
 			t.Fatalf("child session %q not stored", agentID)
 		}
-		if session.WorktreeFromEnd == nil {
-			t.Fatal("WorktreeFromEnd is nil after a successful borrowed run")
+		baseline := h.store.WorktreeFromEnd(agentID)
+		if baseline.state != worktreeFromEndKnown {
+			t.Fatalf("baseline state = %d after a successful borrowed run, want known", baseline.state)
 		}
-		if !reflect.DeepEqual(*session.WorktreeFromEnd, want) {
-			t.Errorf("WorktreeFromEnd = %+v, want %+v", *session.WorktreeFromEnd, want)
+		if !reflect.DeepEqual(baseline.fp, want) {
+			t.Errorf("baseline fingerprint = %+v, want %+v", baseline.fp, want)
 		}
 	})
-	t.Run("end capture error clears", func(t *testing.T) {
+	t.Run("end capture error records unknown baseline", func(t *testing.T) {
 		t.Parallel()
 		const agentID = "borrower-end-error"
 		runner := &mockRunner{runFunc: func(context.Context, agent.RunRequest) (agent.RunState, error) {
@@ -1444,8 +1444,9 @@ func TestWrapBorrowedExecutePublishesEndFingerprint(t *testing.T) {
 		}}
 		h := newBorrowedRunHarness(t, runner, 1)
 		spec := Spec{AgentID: agentID, AgentType: AgentTypeReview, WorktreeFrom: h.want}
-		previous := &ChildSession{Spec: spec, WorktreeFromEnd: &worktreeFingerprint{Head: "previous-end"}}
+		previous := &ChildSession{Spec: spec}
 		h.store.Save(previous)
+		h.store.SetWorktreeFromEnd(agentID, &worktreeFingerprint{Head: "previous-end"})
 		_, err := wrapBorrowedExecute(h.deps, spec, func(context.Context) (tool.ExecutionResult, error) {
 			// Corrupting the index passes the start read and fails only the end read.
 			pointer, err := os.ReadFile(filepath.Join(h.want.Path, ".git"))
@@ -1464,12 +1465,62 @@ func TestWrapBorrowedExecutePublishesEndFingerprint(t *testing.T) {
 		if err != nil {
 			t.Fatalf("wrapped borrowed run error: %v", err)
 		}
-		session, ok := h.store.Get(agentID)
-		if !ok {
+		if _, ok := h.store.Get(agentID); !ok {
 			t.Fatalf("child session %q not stored", agentID)
 		}
-		if session.WorktreeFromEnd != nil {
-			t.Errorf("WorktreeFromEnd = %+v, want nil after end capture failure", *session.WorktreeFromEnd)
+		if baseline := h.store.WorktreeFromEnd(agentID); baseline.state != worktreeFromEndUnknown {
+			t.Errorf("baseline = %+v, want unknown after end capture failure", baseline)
 		}
 	})
+}
+
+// TestWrapBorrowedExecuteFinishesOnError guards the error path: an inner error
+// still captures the end state and publishes the follow-up baseline, and the
+// error reaches the caller unchanged.
+func TestWrapBorrowedExecuteFinishesOnError(t *testing.T) {
+	t.Parallel()
+	const agentID = "borrower-error"
+	h := newBorrowedRunHarness(t, &mockRunner{}, 1)
+	spec := Spec{AgentID: agentID, AgentType: AgentTypeReview, WorktreeFrom: h.want}
+	runErr := errors.New("child run failed")
+	got, err := wrapBorrowedExecute(h.deps, spec, func(context.Context) (tool.ExecutionResult, error) {
+		h.store.Save(&ChildSession{
+			Spec:         spec,
+			Conversation: []agent.Message{{Role: agent.MessageRoleUser, Content: "saved by the inner run"}},
+		})
+		if writeErr := os.WriteFile(filepath.Join(h.want.Path, "borrowed.txt"), []byte("changed\n"), 0o644); writeErr != nil {
+			t.Fatalf("write borrowed file: %v", writeErr)
+		}
+		return tool.ExecutionResult{}, runErr
+	})(context.Background())
+	if !errors.Is(err, runErr) {
+		t.Fatalf("wrapped error = %v, want %v", err, runErr)
+	}
+	if got != (tool.ExecutionResult{}) {
+		t.Errorf("result = %+v, want the empty error-path result", got)
+	}
+	want, captureErr := captureWorktreeFingerprintHost(context.Background(), h.want.Path, h.deps.HostGitOptions)
+	if captureErr != nil {
+		t.Fatalf("capture expected end fingerprint: %v", captureErr)
+	}
+	baseline := h.store.WorktreeFromEnd(agentID)
+	if baseline.state != worktreeFromEndKnown || !reflect.DeepEqual(baseline.fp, want) {
+		t.Errorf("baseline after failed run = %+v, want known %+v", baseline, want)
+	}
+}
+
+func TestBootstrapRootWorkDirBorrowedOnlyForBorrowerTypes(t *testing.T) {
+	t.Parallel()
+	borrowed := &BorrowedWorktree{SourceAgentID: "src", Path: "/wt/src", Branch: "delegate/src"}
+	root := bootstrapRoot{borrowed: borrowed}
+	for _, agentType := range []AgentType{AgentTypeExplore, AgentTypeEvaluate, AgentTypeReview, AgentTypeSanityCheck} {
+		if got := root.workDir(agentType, "/parent"); got != borrowed.Path {
+			t.Errorf("workDir(%q) = %q, want borrowed %q", agentType, got, borrowed.Path)
+		}
+	}
+	for _, agentType := range []AgentType{AgentTypeCode, AgentTypeDocumentor, AgentTypeResearch, AgentTypeVision} {
+		if got := root.workDir(agentType, "/parent"); got != "/parent" {
+			t.Errorf("workDir(%q) = %q, want the parent root for an ineligible type", agentType, got)
+		}
+	}
 }
