@@ -36,6 +36,9 @@ const (
 	// claudeSubRetiredMax bounds how many completed call ids the host remembers
 	// to answer a repeat tools/call immediately. The oldest id is forgotten first.
 	claudeSubRetiredMax = 1024
+	// claudeSubReplayMax bounds how many claimed results stay replayable for a
+	// repeat tools/call. Older claimed ids keep only their completed marker.
+	claudeSubReplayMax = 16
 )
 
 // claudeSubToolName returns the name the claude CLI publishes for a steiner tool.
@@ -65,6 +68,7 @@ type claudeSubToolResult struct {
 // the result or it is cancelled, so the set stays bounded by in-flight calls.
 type claudeSubCall struct {
 	id         string
+	gen        uint64               // owner generation; advances on every attach
 	waiter     chan struct{}        // non-nil while a tools/call handler blocks
 	result     *claudeSubToolResult // set once by resolve, taken by the handler
 	owner      bool                 // a tools/call handler currently owns the call
@@ -78,8 +82,8 @@ type claudeSubCallState int
 const (
 	// claudeSubCallAcquired means the handler now owns the call.
 	claudeSubCallAcquired claudeSubCallState = iota
-	// claudeSubCallDuplicate means another handler already owns the id.
-	claudeSubCallDuplicate
+	// claudeSubCallReplay means the id already completed with a kept result.
+	claudeSubCallReplay
 	// claudeSubCallRetired means the id already completed and is not reopened.
 	claudeSubCallRetired
 	// claudeSubCallClosed means the host is shutting down.
@@ -113,10 +117,16 @@ type claudeSubMCPHost struct {
 	closed  bool
 	closeCh chan struct{}
 
+	// recovered counts supersede and replay events since takeRecovered.
+	recovered int
+
 	// retired remembers ids whose calls completed, oldest first in retiredOrder,
 	// so a repeat tools/call is answered at once. Bounded by claudeSubRetiredMax.
-	retired      map[string]struct{}
+	retired      map[string]claudeSubRetired
 	retiredOrder []string
+	// replayOrder holds claimed ids whose stored results are still replayable,
+	// oldest first and bounded by claudeSubReplayMax.
+	replayOrder []string
 }
 
 // newClaudeSubMCPHost starts a loopback MCP host with a random bearer token.
@@ -138,7 +148,7 @@ func newClaudeSubMCPHost() (*claudeSubMCPHost, error) {
 		shutdownGrace: claudeSubShutdownGrace,
 		calls:         map[string]*claudeSubCall{},
 		names:         map[string]string{},
-		retired:       map[string]struct{}{},
+		retired:       map[string]claudeSubRetired{},
 		closeCh:       make(chan struct{}),
 	}
 	h.srv = mcp.NewServer(&mcp.Implementation{Name: claudeSubMCPServerName, Version: "1"}, nil)
@@ -214,11 +224,14 @@ func claudeSubPublishedTool(spec ToolSpec) (tool *mcp.Tool, err error) {
 	if err != nil {
 		return nil, err
 	}
+	// IdempotentHint is truthful: tools/call never executes the tool, it only
+	// waits for the result of a tool_use steiner already ran from the stream.
 	tool = &mcp.Tool{
 		Name:        claudeSubToolName(spec.Function.Name),
 		Description: spec.Function.Description,
 		InputSchema: schema,
 		Meta:        mcp.Meta{"anthropic/alwaysLoad": true},
+		Annotations: &mcp.ToolAnnotations{IdempotentHint: true},
 	}
 	defer func() {
 		if r := recover(); r != nil {
@@ -276,22 +289,23 @@ func (h *claudeSubMCPHost) callTool(ctx context.Context, req *mcp.CallToolReques
 		return claudeSubMCPTextResult("missing tool use id", true), nil
 	}
 
-	call, waiter, state := h.openCall(id)
-	switch state {
+	opened := h.openCall(id)
+	switch opened.state {
 	case claudeSubCallClosed:
 		return claudeSubMCPCancelledResult(), nil
-	case claudeSubCallDuplicate:
-		// Another handler still owns this id, either waiting or holding a
-		// resolved result it has not consumed yet; it must not be stolen.
-		return claudeSubMCPTextResult("duplicate tool use id", true), nil
+	case claudeSubCallReplay:
+		// A repeat of a claimed id gets its kept result back at once.
+		return claudeSubMCPResult(*opened.replay), nil
 	case claudeSubCallRetired:
-		// The id already completed. A repeat (CLI retry) is answered now rather
-		// than held open for a result that will never be resolved.
+		// The id completed without a kept result. A repeat (CLI retry) is
+		// answered now rather than held open for a result that will never be
+		// resolved.
 		return claudeSubMCPTextResult("tool call already completed", true), nil
 	}
+	call, waiter, gen := opened.call, opened.waiter, opened.gen
 	if waiter == nil {
 		// resolve ran before this tools/call; hand the stored result back.
-		if r, ok := h.claimResult(call); ok {
+		if r, ok := h.claimResult(call, gen); ok {
 			return claudeSubMCPResult(r), nil
 		}
 		return claudeSubMCPCancelledResult(), nil
@@ -303,15 +317,17 @@ func (h *claudeSubMCPHost) callTool(ctx context.Context, req *mcp.CallToolReques
 	for {
 		select {
 		case <-waiter:
-			if r, ok := h.claimResult(call); ok {
+			// A superseded handler wakes stale and returns cancelled without
+			// touching the call now owned by the newer request.
+			if r, ok := h.claimResult(call, gen); ok {
 				return claudeSubMCPResult(r), nil
 			}
 			return claudeSubMCPCancelledResult(), nil
 		case <-ctx.Done():
-			h.cancelCall(call)
+			h.cancelCall(call, gen)
 			return claudeSubMCPCancelledResult(), nil
 		case <-h.closeCh:
-			h.cancelCall(call)
+			h.cancelCall(call, gen)
 			return claudeSubMCPCancelledResult(), nil
 		case <-timer.C:
 			elapsed += h.heartbeat
@@ -337,6 +353,7 @@ func (h *claudeSubMCPHost) Close() error {
 		return nil
 	}
 	h.closed = true
+	h.clearStoredResultsLocked()
 	h.mu.Unlock()
 	h.cancelAll()
 	close(h.closeCh)

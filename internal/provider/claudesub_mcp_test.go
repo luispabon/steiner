@@ -485,7 +485,7 @@ func claudeSubMCPWantConfig(h *claudeSubMCPHost) string {
 	return fmt.Sprintf(`{"mcpServers":{"steiner":{"type":"http","url":%q,"headers":{"Authorization":"Bearer %s"}}}}`, h.url, h.token)
 }
 
-func TestClaudeSubMCPRejectsDuplicateToolUseIDKeepsOriginal(t *testing.T) {
+func TestClaudeSubMCPSupersedeWhileParkedNewRequestWins(t *testing.T) {
 	h := claudeSubMCPNewHost(t)
 	h.setTools([]ToolSpec{{Function: ToolFunctionSpec{Name: "read", Parameters: claudeSubMCPObjectSchema(nil)}}})
 	cs := claudeSubMCPConnect(t, h, h.token, nil)
@@ -507,44 +507,52 @@ func TestClaudeSubMCPRejectsDuplicateToolUseIDKeepsOriginal(t *testing.T) {
 	}()
 	claudeSubMCPWaitWaiter(t, h, "toolu_dup")
 
-	dupCtx, dupCancel := context.WithTimeout(t.Context(), claudeSubMCPTestTimeout)
-	defer dupCancel()
-	dup, err := cs.CallTool(dupCtx, &mcp.CallToolParams{
-		Name: "read",
-		Meta: mcp.Meta{"claudecode/toolUseId": "toolu_dup"},
-	})
-	if err != nil {
-		t.Fatalf("duplicate CallTool: %v", err)
-	}
-	if !dup.IsError {
-		t.Error("duplicate result IsError = false, want true")
-	}
-	if got := claudeSubMCPText(dup); got != "duplicate tool use id" {
-		t.Errorf("duplicate text = %q, want %q", got, "duplicate tool use id")
-	}
+	second := make(chan *mcp.CallToolResult, 1)
+	secondErr := make(chan error, 1)
+	go func() {
+		res, err := cs.CallTool(ctx, &mcp.CallToolParams{
+			Name: "read",
+			Meta: mcp.Meta{"claudecode/toolUseId": "toolu_dup"},
+		})
+		if err != nil {
+			secondErr <- err
+			return
+		}
+		second <- res
+	}()
 
-	h.mu.Lock()
-	call := h.calls["toolu_dup"]
-	live := call != nil && call.owner
-	h.mu.Unlock()
-	if !live {
-		t.Fatal("original call was clobbered by the duplicate call")
-	}
-
-	h.resolve(h.beginCall("toolu_dup"), claudeSubToolResult{Text: "original"})
+	// The new request supersedes the parked handler, which returns cancelled.
 	select {
 	case res := <-first:
-		if got := claudeSubMCPText(res); got != "original" {
-			t.Errorf("original text = %q, want %q", got, "original")
+		if !res.IsError {
+			t.Error("superseded first result IsError = false, want true")
+		}
+		if got := claudeSubMCPText(res); got != "tool call cancelled" {
+			t.Errorf("superseded first text = %q, want %q", got, "tool call cancelled")
 		}
 	case err := <-firstErr:
-		t.Fatalf("original CallTool: %v", err)
+		t.Fatalf("first CallTool: %v", err)
 	case <-time.After(claudeSubMCPTestTimeout):
-		t.Fatal("resolve did not release the original call after a duplicate")
+		t.Fatal("second request did not supersede the parked call")
+	}
+
+	h.resolve(h.beginCall("toolu_dup"), claudeSubToolResult{Text: "fresh"})
+	select {
+	case res := <-second:
+		if res.IsError {
+			t.Error("new request result IsError = true, want false")
+		}
+		if got := claudeSubMCPText(res); got != "fresh" {
+			t.Errorf("new request text = %q, want %q", got, "fresh")
+		}
+	case err := <-secondErr:
+		t.Fatalf("second CallTool: %v", err)
+	case <-time.After(claudeSubMCPTestTimeout):
+		t.Fatal("resolve did not release the superseding call")
 	}
 }
 
-func TestClaudeSubMCPDuplicateThenCancelAllReleasesOriginal(t *testing.T) {
+func TestClaudeSubMCPSupersedeThenCancelAllReleasesNewHandler(t *testing.T) {
 	h := claudeSubMCPNewHost(t)
 	h.setTools([]ToolSpec{{Function: ToolFunctionSpec{Name: "read", Parameters: claudeSubMCPObjectSchema(nil)}}})
 	cs := claudeSubMCPConnect(t, h, h.token, nil)
@@ -566,32 +574,43 @@ func TestClaudeSubMCPDuplicateThenCancelAllReleasesOriginal(t *testing.T) {
 	}()
 	claudeSubMCPWaitWaiter(t, h, "toolu_dup_cancel")
 
-	dupCtx, dupCancel := context.WithTimeout(t.Context(), claudeSubMCPTestTimeout)
-	defer dupCancel()
-	dup, err := cs.CallTool(dupCtx, &mcp.CallToolParams{
-		Name: "read",
-		Meta: mcp.Meta{"claudecode/toolUseId": "toolu_dup_cancel"},
-	})
-	if err != nil {
-		t.Fatalf("duplicate CallTool: %v", err)
-	}
-	if !dup.IsError {
-		t.Error("duplicate result IsError = false, want true")
+	second := make(chan *mcp.CallToolResult, 1)
+	secondErr := make(chan error, 1)
+	go func() {
+		res, err := cs.CallTool(ctx, &mcp.CallToolParams{
+			Name: "read",
+			Meta: mcp.Meta{"claudecode/toolUseId": "toolu_dup_cancel"},
+		})
+		if err != nil {
+			secondErr <- err
+			return
+		}
+		second <- res
+	}()
+	select {
+	case res := <-first:
+		if got := claudeSubMCPText(res); got != "tool call cancelled" {
+			t.Errorf("superseded first text = %q, want %q", got, "tool call cancelled")
+		}
+	case err := <-firstErr:
+		t.Fatalf("first CallTool: %v", err)
+	case <-time.After(claudeSubMCPTestTimeout):
+		t.Fatal("second request did not supersede the parked call")
 	}
 
 	h.cancelAll()
 	select {
-	case res := <-first:
+	case res := <-second:
 		if !res.IsError {
-			t.Error("cancelled original IsError = false, want true")
+			t.Error("cancelled new result IsError = false, want true")
 		}
 		if got := claudeSubMCPText(res); got != "tool call cancelled" {
-			t.Errorf("cancelled original text = %q, want %q", got, "tool call cancelled")
+			t.Errorf("cancelled new text = %q, want %q", got, "tool call cancelled")
 		}
-	case err := <-firstErr:
-		t.Fatalf("original CallTool: %v", err)
+	case err := <-secondErr:
+		t.Fatalf("second CallTool: %v", err)
 	case <-time.After(claudeSubMCPTestTimeout):
-		t.Fatal("cancelAll did not release the original call after a duplicate")
+		t.Fatal("cancelAll did not release the superseding call")
 	}
 }
 
@@ -630,38 +649,44 @@ func TestClaudeSubMCPLateResolveAfterCancelIsDiscarded(t *testing.T) {
 	}
 }
 
-// TestClaudeSubMCPDuplicateCannotStealResolvedResult pins the exact window the
-// old waiter/result maps left open: resolve has delivered the result and
-// released the waiter, but the original handler has not consumed it yet. It
-// drives the same openCall/claimResult transitions the real handler uses, so the
-// sequencing is deterministic rather than scheduler-dependent.
-func TestClaudeSubMCPDuplicateCannotStealResolvedResult(t *testing.T) {
+// TestClaudeSubMCPSupersedeAfterResolveClaimsOnce pins the window where resolve
+// has stored the result and released the waiter, but the original handler has
+// not consumed it yet: the new request supersedes it, claims the result, and
+// the old handler cannot claim it afterward. It drives the real openCall and
+// claimResult transitions deterministically.
+func TestClaudeSubMCPSupersedeAfterResolveClaimsOnce(t *testing.T) {
 	h := claudeSubMCPNewHost(t)
 
 	call := h.beginCall("toolu_win")
-	original, waiter, state := h.openCall("toolu_win")
-	if state != claudeSubCallAcquired || original != call || waiter == nil {
-		t.Fatalf("original openCall = (%v, %v, %v), want the registered call and a waiter", original, waiter, state)
+	first := h.openCall("toolu_win")
+	if first.state != claudeSubCallAcquired || first.call != call || first.waiter == nil {
+		t.Fatalf("first openCall = %+v, want the registered call and a waiter", first)
 	}
 
-	// resolve stores the result and releases the waiter, but the original has
-	// not called claimResult yet.
+	// resolve stores the result and releases the waiter, but the first handler
+	// has not called claimResult yet.
 	h.resolve(call, claudeSubToolResult{Text: "original"})
 
-	dup, dupWaiter, dupState := h.openCall("toolu_win")
-	if dupState != claudeSubCallDuplicate {
-		t.Fatalf("duplicate openCall state = %v, want duplicate", dupState)
+	second := h.openCall("toolu_win")
+	if second.state != claudeSubCallAcquired || second.call != call || second.waiter != nil {
+		t.Fatalf("second openCall = %+v, want a pre-resolved call with no waiter", second)
 	}
-	if dup != nil || dupWaiter != nil {
-		t.Fatalf("duplicate openCall returned (%v, %v), want nils", dup, dupWaiter)
+	if second.gen == first.gen {
+		t.Fatal("supersede did not advance the generation")
 	}
 
-	got, ok := h.claimResult(original)
+	if r, ok := h.claimResult(call, first.gen); ok {
+		t.Fatalf("stale first handler claimed %+v, want refusal", r)
+	}
+	got, ok := h.claimResult(call, second.gen)
 	if !ok {
-		t.Fatal("original lost its resolved result to the duplicate")
+		t.Fatal("superseding handler lost the resolved result")
 	}
 	if got.Text != "original" {
-		t.Errorf("original text = %q, want %q", got.Text, "original")
+		t.Errorf("claimed text = %q, want %q", got.Text, "original")
+	}
+	if replay := h.openCall("toolu_win"); replay.state != claudeSubCallReplay || replay.replay == nil || replay.replay.Text != "original" {
+		t.Fatalf("replay openCall = %+v, want the kept original result", replay)
 	}
 }
 
@@ -674,10 +699,11 @@ func TestClaudeSubMCPBoundedStateSurvivesCapacityPressure(t *testing.T) {
 	h := claudeSubMCPNewHost(t)
 
 	cancelled := h.beginCall("toolu_reuse")
-	h.cancelCall(cancelled)
+	h.cancelCall(cancelled, cancelled.gen)
 
 	for i := 0; i < 2048; i++ {
-		h.cancelCall(h.beginCall(fmt.Sprintf("toolu_flood_%d", i)))
+		call := h.beginCall(fmt.Sprintf("toolu_flood_%d", i))
+		h.cancelCall(call, call.gen)
 	}
 	h.mu.Lock()
 	live := len(h.calls)
@@ -701,13 +727,13 @@ func TestClaudeSubMCPBoundedStateSurvivesCapacityPressure(t *testing.T) {
 	if reused == cancelled {
 		t.Fatal("reused id returned the retired call")
 	}
-	got, waiter, state := h.openCall("toolu_reuse")
-	if state != claudeSubCallAcquired || got != reused || waiter == nil {
-		t.Fatalf("reused openCall = (%v, %v, %v), want the fresh call and a waiter", got, waiter, state)
+	opened := h.openCall("toolu_reuse")
+	if opened.state != claudeSubCallAcquired || opened.call != reused || opened.waiter == nil {
+		t.Fatalf("reused openCall = %+v, want the fresh call and a waiter", opened)
 	}
 	h.resolve(cancelled, claudeSubToolResult{Text: "still stale"})
 	h.mu.Lock()
-	stale := got.result != nil
+	stale := opened.call.result != nil
 	h.mu.Unlock()
 	if stale {
 		t.Fatal("reused id received a stale result from the retired handle")
@@ -715,7 +741,7 @@ func TestClaudeSubMCPBoundedStateSurvivesCapacityPressure(t *testing.T) {
 
 	// A resolve on the reused handle still works normally.
 	h.resolve(reused, claudeSubToolResult{Text: "fresh"})
-	r, ok := h.claimResult(got)
+	r, ok := h.claimResult(opened.call, opened.gen)
 	if !ok || r.Text != "fresh" {
 		t.Fatalf("reused claimResult = (%q, %v), want (fresh, true)", r.Text, ok)
 	}
@@ -1066,7 +1092,7 @@ func TestClaudeSubMCPSetToolsFailureKeepsPublishedSet(t *testing.T) {
 	}
 }
 
-func TestClaudeSubMCPRepeatedCompletedCallGetsImmediateError(t *testing.T) {
+func TestClaudeSubMCPRepeatedClaimedCallReplaysResult(t *testing.T) {
 	h := claudeSubMCPNewHost(t)
 	if err := h.setTools([]ToolSpec{{Function: ToolFunctionSpec{Name: "read", Parameters: claudeSubMCPObjectSchema(nil)}}}); err != nil {
 		t.Fatalf("setTools: %v", err)
@@ -1106,18 +1132,19 @@ func TestClaudeSubMCPRepeatedCompletedCallGetsImmediateError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("repeat CallTool: %v", err)
 	}
-	if !repeat.IsError {
-		t.Error("repeat result IsError = false, want true")
+	if repeat.IsError {
+		t.Error("repeat result IsError = true, want false (replayed result)")
 	}
-	if got := claudeSubMCPText(repeat); got != "tool call already completed" {
-		t.Errorf("repeat text = %q, want %q", got, "tool call already completed")
+	if got := claudeSubMCPText(repeat); got != "done" {
+		t.Errorf("repeat text = %q, want %q", got, "done")
 	}
 }
 
 func TestClaudeSubMCPRetiredIDsAreBounded(t *testing.T) {
 	h := claudeSubMCPNewHost(t)
 	for i := 0; i <= claudeSubRetiredMax; i++ {
-		h.cancelCall(h.beginCall(fmt.Sprintf("toolu_retired_%d", i)))
+		call := h.beginCall(fmt.Sprintf("toolu_retired_%d", i))
+		h.cancelCall(call, call.gen)
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -1159,13 +1186,14 @@ func TestClaudeSubMCPSettle(t *testing.T) {
 			var (
 				call   *claudeSubCall
 				waiter chan struct{}
+				gen    uint64
 			)
 			open := func() {
-				c, w, state := h.openCall(id)
-				if state != claudeSubCallAcquired {
-					t.Fatalf("openCall state = %v, want acquired", state)
+				opened := h.openCall(id)
+				if opened.state != claudeSubCallAcquired {
+					t.Fatalf("openCall state = %v, want acquired", opened.state)
 				}
-				call, waiter = c, w
+				call, waiter, gen = opened.call, opened.waiter, opened.gen
 			}
 			if tc.callFirst {
 				open()
@@ -1182,17 +1210,17 @@ func TestClaudeSubMCPSettle(t *testing.T) {
 				t.Fatalf("waiter settled = %v, want %v", got, tc.wantFailed)
 			}
 			if tc.wantFailed {
-				r, ok := h.claimResult(call)
+				r, ok := h.claimResult(call, gen)
 				if !ok || !r.IsError {
 					t.Fatalf("claimResult = (%+v, %v), want an error result", r, ok)
 				}
-				if _, _, state := h.openCall(id); state != claudeSubCallRetired {
-					t.Fatalf("openCall after failure = %v, want retired", state)
+				if opened := h.openCall(id); opened.state != claudeSubCallRetired {
+					t.Fatalf("openCall after failure = %v, want retired", opened.state)
 				}
 				return
 			}
 			h.resolve(call, claudeSubToolResult{Text: "ok"})
-			r, ok := h.claimResult(call)
+			r, ok := h.claimResult(call, gen)
 			if !ok || r.Text != "ok" {
 				t.Fatalf("claimResult = (%+v, %v), want (ok, true)", r, ok)
 			}

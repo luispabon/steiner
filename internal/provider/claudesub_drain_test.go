@@ -1236,8 +1236,8 @@ func TestClaudeSubDrainCancelsUnregisteredHostCalls(t *testing.T) {
 	pool.release(seed)
 	// A tools/call opens the call before steiner registered the id, and the
 	// cancel means no tool_use for it is ever decoded.
-	if _, _, state := seed.host.openCall("toolu_queued"); state != claudeSubCallAcquired {
-		t.Fatalf("openCall state = %v, want acquired", state)
+	if opened := seed.host.openCall("toolu_queued"); opened.state != claudeSubCallAcquired {
+		t.Fatalf("openCall state = %v, want acquired", opened.state)
 	}
 	req := claudeSubDrainRequest("child-1", model, claudeSubUserText(claudeSubDrainFirstUser))
 	req.Tools = tools
