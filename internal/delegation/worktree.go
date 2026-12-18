@@ -316,25 +316,30 @@ func dirtyPathsHost(ctx context.Context, projectRoot string, options HostGitOpti
 	if err != nil {
 		return nil, err
 	}
+	return parsePorcelainStatusPaths(out), nil
+}
 
-	var paths []string
-	entries := strings.Split(out, "\x00")
-	for i := 0; i < len(entries); i++ {
-		entry := entries[i]
-		// Do NOT TrimSpace here; porcelain format has status prefix that matters.
-		if len(entry) <= 3 {
+// parsePorcelainStatusPaths returns the paths in `git status --porcelain -z`
+// output. In -z format a rename or copy entry is "XY new\x00old\x00", so both
+// the new and the original path are reported. The status prefix is never
+// trimmed: it decides whether the next record is a path.
+func parsePorcelainStatusPaths(statusOut string) []string {
+	records := strings.Split(statusOut, "\x00")
+	paths := make([]string, 0, len(records))
+	for i := 0; i < len(records); i++ {
+		record := records[i]
+		if len(record) <= 3 {
 			continue
 		}
-		paths = append(paths, entry[3:])
-		// In -z format a rename/copy entry is "XY new\x00old\x00".
-		if entry[0] == 'R' || entry[0] == 'C' || entry[1] == 'R' || entry[1] == 'C' {
+		paths = append(paths, record[3:])
+		if record[0] == 'R' || record[0] == 'C' || record[1] == 'R' || record[1] == 'C' {
 			i++
-			if i < len(entries) && entries[i] != "" {
-				paths = append(paths, entries[i])
+			if i < len(records) && records[i] != "" {
+				paths = append(paths, records[i])
 			}
 		}
 	}
-	return paths, nil
+	return paths
 }
 
 // Internal helpers.
@@ -353,6 +358,25 @@ func verifyCodeWorktreeHost(ctx context.Context, worktreePath, wantBranch string
 	gotBranch := strings.TrimSpace(out)
 	if gotBranch != wantBranch {
 		return fmt.Errorf("verify worktree branch: got %q, want %q", gotBranch, wantBranch)
+	}
+
+	// A plain directory nested inside another checkout reports that checkout as
+	// its toplevel, so the branch check alone would accept the main tree as a
+	// worktree fallback.
+	topOut, err := gitOutputHost(ctx, worktreePath, options, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return err
+	}
+	gotTop, err := worktreeRoot(strings.TrimSpace(topOut))
+	if err != nil {
+		return fmt.Errorf("verify worktree toplevel: %w", err)
+	}
+	wantTop, err := worktreeRoot(worktreePath)
+	if err != nil {
+		return fmt.Errorf("verify worktree toplevel: %w", err)
+	}
+	if !samePath(gotTop, wantTop) {
+		return fmt.Errorf("verify worktree toplevel: got %q, want %q", gotTop, wantTop)
 	}
 
 	return nil

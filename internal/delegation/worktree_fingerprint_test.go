@@ -486,12 +486,85 @@ func TestWorktreeFingerprintSymlinksStayInRoot(t *testing.T) {
 	if err := os.Symlink(outside, dirLink); err != nil {
 		t.Fatalf("create directory symlink: %v", err)
 	}
-	got, err := fingerprintWorktreePath(repo, "linkdir/secret.txt")
+	got, err := fingerprintWorktreePath(repo, "linkdir/secret.txt", nil)
 	if err != nil {
 		t.Fatalf("fingerprint path through directory symlink: %v", err)
 	}
 	if got != worktreeFingerprintUnsafe {
 		t.Fatalf("path through directory symlink = %q, want %q", got, worktreeFingerprintUnsafe)
+	}
+}
+
+func TestWorktreeFingerprintFileByteCap(t *testing.T) {
+	repo := setupTestRepo(t)
+	ctx := context.Background()
+	options := HostGitOptions{Env: testGitEnv()}
+
+	previous := worktreeFingerprintMaxFileBytes
+	worktreeFingerprintMaxFileBytes = 8
+	t.Cleanup(func() { worktreeFingerprintMaxFileBytes = previous })
+
+	writeFingerprintTestFile(t, repo, "small.txt", "12345678")
+	writeFingerprintTestFile(t, repo, "big.txt", "123456789")
+
+	start, err := captureWorktreeFingerprintHost(ctx, repo, options)
+	if err != nil {
+		t.Fatalf("capture byte-capped fingerprint: %v", err)
+	}
+	want := map[string]string{
+		"small.txt": fingerprintTestHash("sha256:", "12345678"),
+		"big.txt":   worktreeFingerprintUnhashed,
+	}
+	if !maps.Equal(start.Files, want) {
+		t.Fatalf("byte-capped files = %v, want %v", start.Files, want)
+	}
+
+	writeFingerprintTestFile(t, repo, "big.txt", "123456789 changed")
+	changedBig, err := captureWorktreeFingerprintHost(ctx, repo, options)
+	if err != nil {
+		t.Fatalf("recapture byte-capped fingerprint: %v", err)
+	}
+	if headMoved, changed := diffWorktreeFingerprints(start, changedBig); headMoved || len(changed) != 0 {
+		t.Fatalf("over-cap diff = (%t, %v), want no change", headMoved, changed)
+	}
+	if got := unhashedWorktreePathCount(start, changedBig); got != 1 {
+		t.Fatalf("over-cap unhashed path count = %d, want 1", got)
+	}
+}
+
+func TestWorktreeFingerprintAncestorCache(t *testing.T) {
+	repo := setupTestRepo(t)
+	writeFingerprintTestFile(t, repo, "shared/a.txt", "a")
+	writeFingerprintTestFile(t, repo, "shared/b.txt", "b")
+
+	cache := make(map[string]worktreeAncestorCheck)
+	for relPath, content := range map[string]string{"shared/a.txt": "a", "shared/b.txt": "b"} {
+		got, err := fingerprintWorktreePath(repo, relPath, cache)
+		if err != nil {
+			t.Fatalf("fingerprint %q: %v", relPath, err)
+		}
+		if want := fingerprintTestHash("sha256:", content); got != want {
+			t.Errorf("fingerprint %q = %q, want %q", relPath, got, want)
+		}
+	}
+	parent := filepath.Join(repo, "shared")
+	if check, ok := cache[parent]; !ok || check.marker != "" || check.err != nil {
+		t.Fatalf("cached ancestor %q = %+v (cached %t), want a real directory", parent, check, ok)
+	}
+
+	outside := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(repo, "linkdir")); err != nil {
+		t.Skipf("create directory symlink: %v", err)
+	}
+	cache = make(map[string]worktreeAncestorCheck)
+	for _, relPath := range []string{"linkdir/one.txt", "linkdir/two.txt"} {
+		got, err := fingerprintWorktreePath(repo, relPath, cache)
+		if err != nil {
+			t.Fatalf("fingerprint %q through symlink: %v", relPath, err)
+		}
+		if got != worktreeFingerprintUnsafe {
+			t.Errorf("fingerprint %q through symlink = %q, want %q", relPath, got, worktreeFingerprintUnsafe)
+		}
 	}
 }
 
@@ -514,7 +587,7 @@ func TestWorktreeFingerprintPathMarkers(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := fingerprintWorktreePath(repo, tt.relPath)
+			got, err := fingerprintWorktreePath(repo, tt.relPath, nil)
 			if err != nil {
 				t.Fatalf("fingerprint %q: %v", tt.relPath, err)
 			}
