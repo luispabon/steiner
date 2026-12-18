@@ -50,10 +50,12 @@ func stubTeaProgram(t *testing.T) {
 	quitTeaProgram = func(*tea.Program) {}
 }
 
-func startShutdownChild(t *testing.T, sup *delegation.Supervisor, id, worktree string, execute func(context.Context) (tool.ExecutionResult, error)) {
+func startShutdownChild(t *testing.T, sup *delegation.Supervisor, id, worktree string, execute func(context.Context) (tool.ExecutionResult, error)) <-chan struct{} {
 	t.Helper()
 	started := make(chan struct{})
+	done := make(chan struct{})
 	go func() {
+		defer close(done)
 		_, _ = sup.SpawnAndWait(context.Background(), delegation.ChildJob{
 			AgentID:   id,
 			AgentType: delegation.AgentTypeCode,
@@ -69,6 +71,24 @@ func startShutdownChild(t *testing.T, sup *delegation.Supervisor, id, worktree s
 	case <-time.After(5 * time.Second):
 		t.Fatal("child did not start")
 	}
+	return done
+}
+
+// stopShutdownChild registers a cleanup that releases a child blocked on release
+// and waits for its job to exit, so the job's worktree-use lock is released
+// before t.TempDir cleanup deletes the worktree. On Windows deleting a file with
+// an open handle fails. Register it after creating the worktree directory,
+// because cleanups run last in, first out.
+func stopShutdownChild(t *testing.T, release chan struct{}, done <-chan struct{}) {
+	t.Helper()
+	t.Cleanup(func() {
+		close(release)
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Error("shutdown child did not exit after release")
+		}
+	})
 }
 
 // shutdownWorktree returns an existing directory for startShutdownChild to
@@ -170,11 +190,11 @@ func TestInteractiveWorktreeCleanupPlanUsesHostPolicyAndProtectedPaths(t *testin
 
 	supervisor := delegation.NewSupervisor(delegation.SupervisorOptions{MaxParallel: 1, JoinTimeout: 10 * time.Millisecond})
 	release := make(chan struct{})
-	t.Cleanup(func() { close(release) })
-	startShutdownChild(t, supervisor, "shutdown-protected", kept.Path, func(context.Context) (tool.ExecutionResult, error) {
+	done := startShutdownChild(t, supervisor, "shutdown-protected", kept.Path, func(context.Context) (tool.ExecutionResult, error) {
 		<-release
 		return tool.ExecutionResult{}, nil
 	})
+	stopShutdownChild(t, release, done)
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
 	_ = supervisor.Shutdown(shutdownCtx, delegation.CancelCauseSystem)
@@ -259,12 +279,12 @@ func gitInvocationLines(t *testing.T, raw []byte) []string {
 func TestSessionQuitSequenceHeadlessWarnsThroughEventsWithoutStderr(t *testing.T) {
 	sup := delegation.NewSupervisor(delegation.SupervisorOptions{MaxParallel: 1, JoinTimeout: 20 * time.Millisecond})
 	release := make(chan struct{})
-	t.Cleanup(func() { close(release) })
 	headless := shutdownWorktree(t, "headless")
-	startShutdownChild(t, sup, "stuck", headless, func(context.Context) (tool.ExecutionResult, error) {
+	done := startShutdownChild(t, sup, "stuck", headless, func(context.Context) (tool.ExecutionResult, error) {
 		<-release
 		return tool.ExecutionResult{}, nil
 	})
+	stopShutdownChild(t, release, done)
 	var notes []string
 	rt := &cliRuntime{
 		events: evt.SinkFunc(func(event evt.Event) {
@@ -294,12 +314,12 @@ func TestSessionQuitSequenceHeadlessWarnsThroughEventsWithoutStderr(t *testing.T
 func TestPruneWorktreesOnExitReportsProtectedWorktrees(t *testing.T) {
 	sup := delegation.NewSupervisor(delegation.SupervisorOptions{MaxParallel: 1, JoinTimeout: 20 * time.Millisecond})
 	release := make(chan struct{})
-	t.Cleanup(func() { close(release) })
 	stuck := shutdownWorktree(t, "stuck")
-	startShutdownChild(t, sup, "stuck", stuck, func(context.Context) (tool.ExecutionResult, error) {
+	done := startShutdownChild(t, sup, "stuck", stuck, func(context.Context) (tool.ExecutionResult, error) {
 		<-release
 		return tool.ExecutionResult{}, nil
 	})
+	stopShutdownChild(t, release, done)
 	var warnings []evt.Event
 	rt := &cliRuntime{
 		events:               evt.SinkFunc(func(e evt.Event) { warnings = append(warnings, e) }),

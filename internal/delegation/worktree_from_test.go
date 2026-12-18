@@ -744,9 +744,13 @@ func TestSpecializedHandler_WorktreeFromRemovedWhileQueuedFails(t *testing.T) {
 	if completion.Status != string(StatusFailed) {
 		t.Fatalf("queued borrow completion status = %q, want failed", completion.Status)
 	}
+	var envelope agent.DelegationResultEnvelope
+	if err := json.Unmarshal([]byte(completion.Body), &envelope); err != nil {
+		t.Fatalf("unmarshal completion body %q: %v", completion.Body, err)
+	}
 	want := fmt.Sprintf("worktree %s no longer exists", h.want.Path)
-	if !strings.Contains(completion.Body, want) {
-		t.Errorf("completion body = %q, want %q", completion.Body, want)
+	if !strings.Contains(envelope.Output, want) {
+		t.Errorf("completion output = %q, want %q", envelope.Output, want)
 	}
 	if runCalled.Load() {
 		t.Fatal("borrowed runner ran after the source worktree vanished while queued")
