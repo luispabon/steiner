@@ -72,6 +72,7 @@ type claudeSubCall struct {
 	waiter     chan struct{}        // non-nil while a tools/call handler blocks
 	result     *claudeSubToolResult // set once by resolve, taken by the handler
 	owner      bool                 // a tools/call handler currently owns the call
+	opened     bool                 // a tools/call handler attached (the CLI called it)
 	done       bool                 // terminal: consumed, cancelled, or host closed
 	registered bool                 // beginCall announced the id (the model issued a tool_use)
 }
@@ -156,7 +157,7 @@ func newClaudeSubMCPHost() (*claudeSubMCPHost, error) {
 	stream := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return h.srv }, &mcp.StreamableHTTPOptions{})
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", h.authorize(stream))
-	h.httpSrv = &http.Server{Handler: mux}
+	h.httpSrv = &http.Server{Handler: mux, ConnState: claudeSubMCPLogConnState}
 	go func() {
 		// Serve returns ErrServerClosed after Shutdown; the error carries no token.
 		_ = h.httpSrv.Serve(ln)
@@ -285,21 +286,32 @@ func (h *claudeSubMCPHost) steinerToolName(cliName string) string {
 // it emits progress heartbeats so the CLI keeps the SSE response open.
 func (h *claudeSubMCPHost) callTool(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	id, _ := req.Params.Meta["claudecode/toolUseId"].(string)
+	sessionID := ""
+	if req.Session != nil {
+		sessionID = req.Session.ID()
+	}
+	claudeSubMCPLogCallArrived(id, req.Params.Name, sessionID)
+	branch := "result"
+	defer func() { claudeSubMCPLogCallExited(id, branch) }()
 	if id == "" {
+		branch = "missing-id"
 		return claudeSubMCPTextResult("missing tool use id", true), nil
 	}
 
 	opened := h.openCall(id)
 	switch opened.state {
 	case claudeSubCallClosed:
+		branch = "closed"
 		return claudeSubMCPCancelledResult(), nil
 	case claudeSubCallReplay:
 		// A repeat of a claimed id gets its kept result back at once.
+		branch = "replay"
 		return claudeSubMCPResult(*opened.replay), nil
 	case claudeSubCallRetired:
 		// The id completed without a kept result. A repeat (CLI retry) is
 		// answered now rather than held open for a result that will never be
 		// resolved.
+		branch = "retired"
 		return claudeSubMCPTextResult("tool call already completed", true), nil
 	}
 	call, waiter, gen := opened.call, opened.waiter, opened.gen
@@ -308,6 +320,7 @@ func (h *claudeSubMCPHost) callTool(ctx context.Context, req *mcp.CallToolReques
 		if r, ok := h.claimResult(call, gen); ok {
 			return claudeSubMCPResult(r), nil
 		}
+		branch = h.callMissBranch(call, gen)
 		return claudeSubMCPCancelledResult(), nil
 	}
 
@@ -322,11 +335,14 @@ func (h *claudeSubMCPHost) callTool(ctx context.Context, req *mcp.CallToolReques
 			if r, ok := h.claimResult(call, gen); ok {
 				return claudeSubMCPResult(r), nil
 			}
+			branch = h.callMissBranch(call, gen)
 			return claudeSubMCPCancelledResult(), nil
 		case <-ctx.Done():
+			branch = "ctx-done"
 			h.cancelCall(call, gen)
 			return claudeSubMCPCancelledResult(), nil
 		case <-h.closeCh:
+			branch = "closed"
 			h.cancelCall(call, gen)
 			return claudeSubMCPCancelledResult(), nil
 		case <-timer.C:
@@ -343,6 +359,19 @@ func (h *claudeSubMCPHost) callTool(ctx context.Context, req *mcp.CallToolReques
 			timer.Reset(h.heartbeat)
 		}
 	}
+}
+
+// callMissBranch names why a handler that woke or arrived pre-resolved got no
+// result: a stale generation was superseded by a newer request, anything else
+// means the call was cancelled or retired before a result reached it.
+func (h *claudeSubMCPHost) callMissBranch(call *claudeSubCall, gen uint64) string {
+	h.mu.Lock()
+	current := call != nil && call.gen == gen
+	h.mu.Unlock()
+	if !current {
+		return "stale-gen"
+	}
+	return "cancelled-waiter"
 }
 
 // Close shuts the HTTP server down and releases every blocked call.

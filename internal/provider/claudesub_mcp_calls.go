@@ -89,6 +89,7 @@ func (h *claudeSubMCPHost) openCallLocked(id string) claudeSubOpenResult {
 		call.gen++
 	}
 	call.owner = true
+	call.opened = true
 	if call.result != nil {
 		return claudeSubOpenResult{state: claudeSubCallAcquired, call: call, gen: call.gen, recoveredKind: kind}
 	}
@@ -138,26 +139,62 @@ func (h *claudeSubMCPHost) retireClaimedLocked(call *claudeSubCall, r claudeSubT
 	}
 }
 
+// claudeSubResolveStatus is whether resolve stored the tool result.
+type claudeSubResolveStatus int
+
+const (
+	// claudeSubResolveStored means the result is now on the live call.
+	claudeSubResolveStored claudeSubResolveStatus = iota
+	// claudeSubResolveDiscarded means the call was not live and took nothing.
+	claudeSubResolveDiscarded
+)
+
 // resolve stores a tool result on the call and wakes a blocked handler, if any.
 // It works whether it runs before or after the CLI's tools/call arrives. Only a
 // call this host currently owns and is live accepts a result: a handle from
 // another host, or one already retired or replaced by a reused id, is ignored
 // without touching its waiter, so a late or foreign result can never be
-// delivered to a cancelled or reused id.
-func (h *claudeSubMCPHost) resolve(call *claudeSubCall, r claudeSubToolResult) {
+// delivered to a cancelled or reused id. A discarded result is logged because
+// its tool output never reaches the model.
+func (h *claudeSubMCPHost) resolve(call *claudeSubCall, r claudeSubToolResult) claudeSubResolveStatus {
 	if call == nil {
-		return
+		claudeSubMCPLogDiscarded("", "no call")
+		return claudeSubResolveDiscarded
 	}
 	h.mu.Lock()
+	reason := ""
+	switch {
+	case call.done:
+		reason = "done"
+	case h.calls[call.id] != call:
+		reason = "not live"
+	case call.result != nil:
+		reason = "already resolved"
+	}
+	if reason == "" {
+		call.result = &r
+		if call.waiter != nil {
+			close(call.waiter)
+			call.waiter = nil
+		}
+		h.mu.Unlock()
+		return claudeSubResolveStored
+	}
+	h.mu.Unlock()
+	claudeSubMCPLogDiscarded(call.id, reason)
+	return claudeSubResolveDiscarded
+}
+
+// openCallIDs returns the ids of every call the host still holds live, so an
+// interrupt can mark them as intentionally interrupted for the delivery audit.
+func (h *claudeSubMCPHost) openCallIDs() []string {
+	h.mu.Lock()
 	defer h.mu.Unlock()
-	if call.done || h.calls[call.id] != call || call.result != nil {
-		return
+	ids := make([]string, 0, len(h.calls))
+	for id := range h.calls {
+		ids = append(ids, id)
 	}
-	call.result = &r
-	if call.waiter != nil {
-		close(call.waiter)
-		call.waiter = nil
-	}
+	return ids
 }
 
 // cancelAll releases every live call as cancelled and drops stored results.
