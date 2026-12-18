@@ -82,8 +82,8 @@ Every type except `vision` receives `AGENTS.md`. Project context `extra_files` g
 
 With delegation enabled, the orchestrator gets two tools. The model fills them in; you never call them directly.
 
-- **`sub_agent`** dispatches a sub-agent. Its `type` picks the kind of sub-agent; the brief has `objective`, `context`, `deliverable`, `constraints`, `success_criteria`, and `checks`. `vision` also needs `image_id`. An optional `group` delivers results from the same batch together. An optional `context_from` lists earlier sub-agents whose results the child should receive; see [Reusing earlier sub-agent results](#reusing-earlier-sub-agent-results).
-- **`follow_up`** sends a new message to an existing child by `agent_id`, keeping its conversation history. It also takes the optional `context_from` list.
+- **`sub_agent`** dispatches a sub-agent. Its `type` picks the kind of sub-agent; the brief has `objective`, `context`, `deliverable`, `constraints`, `success_criteria`, and `checks`. `vision` also needs `image_id`. An optional `group` delivers results from the same batch together. An optional `context_from` lists earlier sub-agents whose results the child should receive; see [Reusing earlier sub-agent results](#reusing-earlier-sub-agent-results). An optional `worktree_from` names a `code` or `documentor` child whose delivered worktree the new child examines; only `explore`, `evaluate`, `review`, and `sanity_check` accept it. See [Examining a worktree](#examining-a-worktree-worktree_from).
+- **`follow_up`** sends a new message to an existing child by `agent_id`, keeping its conversation history. It also takes the optional `context_from` list. It has no `worktree_from` input; a resumed borrower keeps its stored source.
 
 ### Reusing earlier sub-agent results
 
@@ -104,7 +104,7 @@ The inherited text is untrusted reference material: the section tells the child 
 
 ## Results and follow-ups
 
-A child returns its `output`, a `status`, and a `reason` on failure or cancellation. `code` and `documentor` results also carry `worktree_path`, a project-relative path such as `.steiner/worktrees/<process>/<branch>/<agent-id>-wt-<sequence>`, so the orchestrator can read the worktree directly.
+A child returns its `output`, a `status`, and a `reason` on failure or cancellation. `code` and `documentor` results also carry `worktree_path`, a project-relative path such as `.steiner/worktrees/<process>/<branch>/<agent-id>-wt-<sequence>`, so the orchestrator can read the worktree directly. A child started with `worktree_from` carries a `worktree_from` object and no `worktree_path`: it names the source and reports what the run observed. See [Examining a worktree](#examining-a-worktree-worktree_from).
 
 When a child's session was saved, the result also carries its saved session identifier (`continuation.agent_id`). The identifier is not a guarantee of resumption: `follow_up` still needs a remaining follow-up budget, the workspace available, its worktree, if applicable, still present, and the execution mode allowing further work.
 
@@ -117,6 +117,7 @@ A child that stops because the same tool error repeats also returns `failed`. Wh
 - Each follow-up runs with a fresh `max_turns` and token budget.
 - A single child accepts at most `sub_agent.max_follow_ups` follow-ups.
 - A follow-up to a `code` or `documentor` child fails if its worktree has been removed or is on a different branch.
+- A `follow_up` to a borrower has no `worktree_from` input: it keeps the stored source, revalidates the source's worktree and branch, and can prefix the child's message with a note when the source tree changed since the previous run.
 - A follow-up fails when the child's initial delegation never ran, for example because it was cancelled before dispatch; the error tells the orchestrator to request a fresh sub-agent.
 - A follow-up fails while the target is running, queued, or has an undelivered result.
 - `follow_up` only resumes an agent that this Steiner process started in the current conversation. A forked conversation shares its parent's child sessions; a child from another conversation or an earlier process is refused.
@@ -142,6 +143,7 @@ While an `explore`, `research`, `evaluate`, or `review` child is pending, the or
 
 - Each child has a card in the transcript; grouped cards share a frame. A "sub-agent(s) finished" row marks each delivery: `✓` complete, `✗` failed, `?` lost on restart.
 - A follow-up card's expanded prompt shows the message under **Message** and, when the call has a non-empty valid `context_from` list, the referenced IDs under **Context From**. Collapsed, the prompt is the message alone; the prompt never shows the target `agent_id` or `group`.
+- A `sub_agent` card whose call has a non-empty string `worktree_from` shows that source ID under **Worktree From** in the expanded brief, between **Context From** and **Context**. `follow_up` cards never show this row.
 - The sidebar lists running, queued, and finished children. Click a row to jump to its card.
 - `/agents` or `alt+a` opens a filterable picker of all sub-agent cards. `alt+.` and `alt+,` cycle through running children. Within 10 seconds of a jump, `alt+/` expands or collapses the card you jumped to. On macOS, the terminal must send Option as Alt.
 - The status bar shows finished and total children, the queued count, and failures.
@@ -186,6 +188,19 @@ steiner worktrees --prune-all      # remove every delegation worktree
 ```
 
 Pass exactly one flag. Pruning force-removes the worktree and deletes its `delegate/...` branch, so uncommitted and unmerged work is lost. Only worktrees on `delegate/` branches are touched; oneshot worktrees are not.
+
+### Examining a worktree (`worktree_from`)
+
+`worktree_from` lets a child without `mutate` examine a `code` or `documentor` child's existing worktree instead of creating its own. It is an optional input on `sub_agent`, not `follow_up`, and only `explore`, `evaluate`, `review`, and `sanity_check` accept it. Borrowing creates no worktree and gives no ownership of the source's worktree.
+
+- **Source**: the source must be a `code` or `documentor` sub-agent in the same conversation and current Steiner process, with a result you have received and a live session. Its latest run may have ended in any final status. Its worktree must still exist and be checked out on its expected branch. A source that is running, queued, or has a result not yet delivered is refused, as is a source whose worktree is gone or has moved to another branch. Steiner rechecks the worktree and branch when the child starts; a failure there fails the run and does not fall back to another root.
+- **Tools and root**: the borrower keeps the normal allowlist for its type. It uses the orchestrator's tool definitions, with its prompt project root and executor working directory set to the borrowed worktree, so relative paths in its tools and `bash` resolve inside it. Search exclusions stay anchored at the orchestrator's project root: a configured slashless `paths.exclude_patterns` entry `.steiner` or `worktrees` matches the borrowed worktree's own ancestor components and hides every file from grep and glob there. Built-in exclusions do not cause this because they match relative to the search root.
+- **Output artifacts**: host-side output artifacts, such as over-limit `bash` output, are still saved under the orchestrator's project root, not the borrowed worktree. Their reported `file_path` is relative to that parent root, so a path such as `.steiner/tmp/bash-output/<id>.log` does not exist inside the borrowed worktree. To read such an artifact back from a worktree-rooted child, use its absolute path under the parent project root; `worktree_from` does not change save routing or which root relative tool paths resolve against.
+- **Lease**: an in-process lease ties a borrowed worktree to its queued or running borrower. While it is held, a `follow_up` to the source is refused and names the borrower or borrowers. Several borrowers may share one worktree concurrently; the lease does not serialize them. Exit cleanup protects a borrowed path while it is in use and skips pruning it. The lease is not a filesystem lock: the orchestrator's `bash` tool and `steiner worktrees --prune` do not check it ([issue #1181](https://github.com/luispabon/steiner/issues/1181)). Do not modify or remove a worktree while a child is borrowing it; removal before the child starts fails the start check, removal during a run can cause tool failures and an end-read warning without automatically failing the run, and a later `follow_up` to the borrower still fails. External edits can still happen, so reported changes are observations, not attribution.
+- **Result**: a borrowed run's result carries a `worktree_from` object and no `worktree_path`. Asynchronous acknowledgements and cancellations before a child starts carry only `agent_id` and the project-relative `path`; they do not claim a revision or changes. Once a run starts, the report includes `agent_id` (the source) and `path` (project-relative) and adds `revision` (the worktree HEAD at the start), `dirty` (true only when uncommitted changes were already present at the start), `tree_changed` (true when the end snapshot differs from the start, or when the end snapshot could not be read), `end_revision` (present only when HEAD moved), and `changed_paths` (up to 20 differing paths, with `changed_paths_omitted` counting the rest). A failed end read leaves the report with `tree_changed: true`, no `changed_paths` or `end_revision`, and appends a warning naming the source and the error to the output.
+
+  Snapshots read HEAD and dirty paths from `git status` (untracked files included, ignored files omitted) and hash contents for up to 2000 paths. Paths beyond that cap are not content-compared; when a path is present in both snapshots and unhashed in either one, the output warns how many such paths were not checked. Directories and other non-file entries are compared by marker only, without recursing. Reported changes are observed start to end differences, not causation: another borrower, the orchestrator's `bash`, or another process can produce them. Inspect the worktree before merging.
+- **Follow-up**: `follow_up` has no `worktree_from` parameter. A follow-up to a borrower keeps the stored binding, revalidates the source's path and branch, and runs in the same borrowed worktree. A first follow-up, with no snapshot from an earlier run, adds no note. When the previous run's end snapshot could not be read, the note says the worktree state after that run is unknown. Otherwise, when the tree has changed, Steiner prefixes the child's message with a short note naming the source, listing up to five changed paths with a count of the rest, and adding the old and new HEAD only when HEAD moved; an unchanged tree adds no note. The note describes the tree when the follow-up was prepared; the run's own report records the revision it started from. If the source's path or branch no longer matches the stored binding, `follow_up` fails and directs you to a fresh `sub_agent`.
 
 ## `documentor` type
 

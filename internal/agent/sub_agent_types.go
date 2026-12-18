@@ -38,6 +38,8 @@ type SubAgentLedgerEntry struct {
 	Group        string `json:"group,omitempty"`
 	BatchID      string `json:"batch_id,omitempty"`
 	WorktreePath string `json:"worktree_path,omitempty"`
+	// WorktreeFrom is the source agent ID whose worktree this one borrowed.
+	WorktreeFrom string `json:"worktree_from,omitempty"`
 }
 
 // SubAgentCompletion is one finished sub-agent result ready for delivery.

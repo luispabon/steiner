@@ -270,6 +270,9 @@ func (r Result) ProjectToolResult() agent.DelegationResultEnvelope {
 	if r.providerWorktreePath != "" {
 		envelope.WorktreePath = r.providerWorktreePath
 	}
+	if r.worktreeFrom != nil {
+		envelope.WorktreeFrom = r.worktreeFrom
+	}
 	switch r.Status {
 	case StatusComplete:
 	case StatusPartial:

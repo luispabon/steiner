@@ -841,3 +841,75 @@ func TestBuildResultIgnoresEarlierRuns(t *testing.T) {
 		})
 	}
 }
+
+func TestWorktreeFromReportJSONShape(t *testing.T) {
+	t.Parallel()
+	t.Run("all report fields use snake_case keys", func(t *testing.T) {
+		t.Parallel()
+		keys, data := marshalKeys(t, agent.WorktreeFromReport{
+			AgentID:             "agent-src",
+			Path:                ".steiner/worktrees/main/agent-src",
+			Revision:            "1111111",
+			Dirty:               true,
+			TreeChanged:         true,
+			EndRevision:         "2222222",
+			ChangedPaths:        []string{"src/main.go"},
+			ChangedPathsOmitted: 3,
+		})
+		assertKeys(t, keys, data, []string{
+			"agent_id",
+			"path",
+			"revision",
+			"dirty",
+			"tree_changed",
+			"end_revision",
+			"changed_paths",
+			"changed_paths_omitted",
+		}, nil)
+	})
+	t.Run("optional report fields are omitted when zero", func(t *testing.T) {
+		t.Parallel()
+		keys, data := marshalKeys(t, agent.WorktreeFromReport{
+			AgentID: "agent-src",
+			Path:    ".steiner/worktrees/main/agent-src",
+		})
+		assertKeys(t, keys, data, []string{"agent_id", "path"}, []string{
+			"revision",
+			"dirty",
+			"tree_changed",
+			"end_revision",
+			"changed_paths",
+			"changed_paths_omitted",
+		})
+	})
+}
+
+func TestProjectToolResultWorktreeFromProjection(t *testing.T) {
+	t.Parallel()
+	report := &agent.WorktreeFromReport{AgentID: "agent-src", Path: ".steiner/worktrees/main/agent-src"}
+	t.Run("nil report is omitted from envelope and JSON", func(t *testing.T) {
+		t.Parallel()
+		envelope := Result{Output: "done", Status: StatusComplete}.ProjectToolResult()
+		if envelope.WorktreeFrom != nil {
+			t.Fatalf("WorktreeFrom = %+v, want nil", envelope.WorktreeFrom)
+		}
+		keys, data := marshalKeys(t, envelope)
+		if _, ok := keys["worktree_from"]; ok {
+			t.Errorf("envelope JSON should omit worktree_from: %s", data)
+		}
+	})
+	t.Run("populated report is copied to envelope", func(t *testing.T) {
+		t.Parallel()
+		envelope := Result{Output: "done", Status: StatusComplete, worktreeFrom: report}.ProjectToolResult()
+		if envelope.WorktreeFrom != report {
+			t.Fatalf("WorktreeFrom = %+v, want %+v", envelope.WorktreeFrom, report)
+		}
+		keys, data := marshalKeys(t, envelope)
+		if _, ok := keys["worktree_from"]; !ok {
+			t.Errorf("envelope JSON missing worktree_from: %s", data)
+		}
+		if _, ok := keys["worktree_path"]; ok {
+			t.Errorf("borrower envelope must not carry an owned worktree_path: %s", data)
+		}
+	})
+}

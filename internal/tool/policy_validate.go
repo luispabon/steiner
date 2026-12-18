@@ -3,6 +3,7 @@ package tool
 import (
 	"errors"
 	"runtime"
+	"strings"
 )
 
 // maxCollectedOutsidePaths bounds how many distinct outside paths one approval
@@ -22,20 +23,39 @@ func (p PathPolicy) ValidateToolInput(toolName string, input map[string]any) (ma
 	case "bash":
 		return p.validateBashToolInput(normalized)
 	}
+	if strings.HasPrefix(toolName, "lsp_") {
+		return p.validateLSPToolInput(normalized)
+	}
 	return normalized, nil
 }
 
+// validateLSPToolInput normalizes the optional file argument of the lsp_* tools
+// with read policy: blocked paths are enforced, project-root containment is not.
+func (p PathPolicy) validateLSPToolInput(input map[string]any) (map[string]any, error) {
+	return p.normalizeReadPathInput(input, "file", "")
+}
+
 func (p PathPolicy) validateReadOnlyToolInput(input map[string]any) (map[string]any, error) {
-	path := stringInput(input["path"])
-	if path == "" {
-		path = "."
-		input["path"] = "."
+	return p.normalizeReadPathInput(input, "path", ".")
+}
+
+// normalizeReadPathInput resolves input[key] with read policy and writes the
+// result back. When defaultPath is set, an empty value is first written and
+// resolved as that path; otherwise blank values stay as the caller sent them.
+func (p PathPolicy) normalizeReadPathInput(input map[string]any, key, defaultPath string) (map[string]any, error) {
+	raw := stringInput(input[key])
+	if raw == "" && defaultPath != "" {
+		raw = defaultPath
+		input[key] = defaultPath
 	}
-	resolved, err := p.ResolveReadPath(path)
+	if raw == "" || (defaultPath == "" && strings.TrimSpace(raw) == "") {
+		return input, nil
+	}
+	resolved, err := p.ResolveReadPath(raw)
 	if err != nil {
 		return nil, err
 	}
-	input["path"] = resolved
+	input[key] = resolved
 	return input, nil
 }
 

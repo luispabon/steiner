@@ -17,6 +17,9 @@ type AckResult struct {
 	AgentID string `json:"agent_id"`
 	// Queued is true when the child is waiting for a running slot.
 	Queued bool `json:"queued,omitempty"`
+	// WorktreeFrom reports the borrowed worktree a borrower runs in. It carries
+	// no owned worktree path.
+	WorktreeFrom *agent.WorktreeFromReport `json:"worktree_from,omitempty"`
 }
 
 func (a AckResult) status() string {
@@ -32,11 +35,12 @@ func (a AckResult) ProjectToolResult() agent.DelegationResultEnvelope {
 		Output:       ackOutput,
 		Status:       a.status(),
 		Continuation: &agent.DelegationContinuation{AgentID: a.AgentID},
+		WorktreeFrom: a.WorktreeFrom,
 	}
 }
 
-func ackExecutionResult(ticket SpawnTicket) tool.ExecutionResult {
-	ack := AckResult(ticket)
+func ackExecutionResult(ticket SpawnTicket, worktreeFrom *agent.WorktreeFromReport) tool.ExecutionResult {
+	ack := AckResult{AgentID: ticket.AgentID, Queued: ticket.Queued, WorktreeFrom: worktreeFrom}
 	return tool.ExecutionResult{
 		Value: ack,
 		Retention: &tool.ToolRetention{

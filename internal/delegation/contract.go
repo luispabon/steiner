@@ -65,6 +65,10 @@ type Spec struct {
 	// AgentType identifies the specialized child type for this delegation.
 	AgentType AgentType `json:"agent_type"`
 
+	// WorktreeFrom names another agent's worktree this delegation borrows
+	// instead of provisioning its own.
+	WorktreeFrom *BorrowedWorktree `json:"worktree_from,omitempty"`
+
 	// PriorTokenUsage carries the child agent's cumulative input, cache, and output
 	// tokens from runs before this spawn and prior follow-ups. The
 	// follow_up handler seeds it from the stored ChildSession so reported token
@@ -211,6 +215,10 @@ type Result struct {
 	// computed from WorktreePath. It is unexported and sent only to the provider
 	// via ProjectToolResult, never exposed in JSON or stored in the session.
 	providerWorktreePath string
+	// worktreeFrom is the borrowed-worktree report for a borrower. It is
+	// unexported and sent only to the provider via ProjectToolResult, never
+	// exposed in JSON or stored in the session.
+	worktreeFrom *agent.WorktreeFromReport
 	// truncationNotice explains that Output is the partial assistant message
 	// committed when the child's model call ended mid-message. It is unexported
 	// and reaches the parent only as a suffix on the partial projection's reason.

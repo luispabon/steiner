@@ -91,6 +91,9 @@ func superviseDelegate(
 	cancelledBeforeStart func() tool.ExecutionResult,
 	setupFailed func(),
 ) (tool.ExecutionResult, error) {
+	if spec.WorktreeFrom != nil {
+		execute = wrapBorrowedExecute(SpecializedToolDeps{SubAgentHandlerDeps: deps}, spec, execute)
+	}
 	var began atomic.Bool
 	job := ChildJob{
 		AgentID:      spec.AgentID,
@@ -111,6 +114,7 @@ func superviseDelegate(
 		},
 		ObjectivePreview: truncateTaskPreview(spec.Task, 120),
 		Worktree:         worktree,
+		Borrowed:         spec.WorktreeFrom,
 		Prepare:          prepare,
 		Execute: func(childCtx context.Context) (tool.ExecutionResult, error) {
 			began.Store(true)
@@ -118,13 +122,13 @@ func superviseDelegate(
 		},
 		OnCancelledBeforeStart: func() tool.ExecutionResult {
 			began.Store(true)
-			return cancelledBeforeStart()
+			return stampBorrowedWorktreeIdentity(cancelledBeforeStart(), spec.WorktreeFrom, deps.WorkDir)
 		},
 	}
 	if deps.AsyncSubAgents {
 		ticket, admission, err := deps.Supervisor.Spawn(ctx, job)
 		if err == nil {
-			result := ackExecutionResult(ticket)
+			result := ackExecutionResult(ticket, ackWorktreeFromReport(spec.WorktreeFrom, deps.WorkDir))
 			result.DelegationAdmission = admission.Clone()
 			return result, nil
 		}

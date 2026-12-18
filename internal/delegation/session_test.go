@@ -2,6 +2,7 @@ package delegation
 
 import (
 	"fmt"
+	"maps"
 	"sync"
 	"testing"
 
@@ -205,6 +206,121 @@ func TestSessionStoreInvalidateTombstone(t *testing.T) {
 	})
 	if got, ok := store.Get("child-1"); ok || got != nil {
 		t.Fatalf("Get(child-1) after tombstoned Update and Save = %#v, %t, want nil, false", got, ok)
+	}
+}
+
+func TestSessionStoreWorktreeFromEnd(t *testing.T) {
+	t.Parallel()
+
+	t.Run("set preserve across update and clear", func(t *testing.T) {
+		t.Parallel()
+		store := NewSessionStore()
+		store.Save(&ChildSession{Spec: Spec{AgentID: "child-1"}})
+
+		fp := &worktreeFingerprint{Head: "abc123", Files: map[string]string{"a.txt": "deadbeef"}}
+		store.SetWorktreeFromEnd("child-1", fp)
+		got := store.WorktreeFromEnd("child-1")
+		if got.state != worktreeFromEndKnown || got.fp.Head != fp.Head || !maps.Equal(got.fp.Files, fp.Files) {
+			t.Fatalf("WorktreeFromEnd = %+v, want the stored fingerprint %+v", got, *fp)
+		}
+
+		store.Update("child-1", SessionUpdateParams{TurnCount: 1})
+		if got := store.WorktreeFromEnd("child-1"); got.state != worktreeFromEndKnown || got.fp.Head != fp.Head {
+			t.Fatalf("WorktreeFromEnd after Update = %+v, want preserved %+v", got, *fp)
+		}
+
+		store.SetWorktreeFromEnd("child-1", nil)
+		if got := store.WorktreeFromEnd("child-1"); got.state != worktreeFromEndUnknown {
+			t.Fatalf("WorktreeFromEnd after nil clear = %+v, want an unknown baseline", got)
+		}
+	})
+
+	t.Run("missing session keeps no state", func(t *testing.T) {
+		t.Parallel()
+		store := NewSessionStore()
+
+		store.SetWorktreeFromEnd("missing", &worktreeFingerprint{Head: "abc123"})
+		store.Save(&ChildSession{Spec: Spec{AgentID: "missing"}})
+		if _, ok := store.Get("missing"); !ok {
+			t.Fatal("Get(missing) after Save returned false, want true")
+		}
+		if baseline := store.WorktreeFromEnd("missing"); baseline.state != worktreeFromEndNone {
+			t.Fatalf("WorktreeFromEnd for previously missing session = %+v, want no baseline", baseline)
+		}
+	})
+
+	t.Run("tombstoned session keeps no state", func(t *testing.T) {
+		t.Parallel()
+		store := NewSessionStore()
+		store.Save(&ChildSession{Spec: Spec{AgentID: "child-1"}})
+		store.Invalidate("child-1")
+
+		store.SetWorktreeFromEnd("child-1", &worktreeFingerprint{Head: "abc123"})
+		if got, ok := store.Get("child-1"); ok || got != nil {
+			t.Fatalf("Get(child-1) after tombstoned SetWorktreeFromEnd = %#v, %t, want nil, false", got, ok)
+		}
+		if baseline := store.WorktreeFromEnd("child-1"); baseline.state != worktreeFromEndNone {
+			t.Fatalf("WorktreeFromEnd for tombstoned session = %+v, want no baseline", baseline)
+		}
+		if store.Save(&ChildSession{Spec: Spec{AgentID: "child-1"}}) {
+			t.Fatal("Save(child-1) after Invalidate returned true, want false")
+		}
+		if got, ok := store.Get("child-1"); ok || got != nil {
+			t.Fatalf("Get(child-1) after resurrected Save = %#v, %t, want nil, false", got, ok)
+		}
+	})
+}
+
+// TestSessionStoreWorktreeFromEndConcurrentAccess guards the locked accessor:
+// a follow-up reader must never race a run publishing its end baseline.
+func TestSessionStoreWorktreeFromEndConcurrentAccess(t *testing.T) {
+	t.Parallel()
+	store := NewSessionStore()
+	store.Save(&ChildSession{Spec: Spec{AgentID: "child-1"}})
+	store.SetWorktreeFromEnd("child-1", &worktreeFingerprint{Head: "head-initial"})
+
+	const workers = 4
+	const iterations = 200
+	var wg sync.WaitGroup
+	for w := range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range iterations {
+				if i%2 == 0 {
+					store.SetWorktreeFromEnd("child-1", &worktreeFingerprint{
+						Head:  fmt.Sprintf("head-%d-%d", w, i),
+						Files: map[string]string{"a.txt": fmt.Sprintf("digest-%d-%d", w, i)},
+					})
+					continue
+				}
+				store.SetWorktreeFromEnd("child-1", nil)
+			}
+		}()
+	}
+	for r := range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range iterations {
+				baseline := store.WorktreeFromEnd("child-1")
+				switch baseline.state {
+				case worktreeFromEndUnknown:
+				case worktreeFromEndKnown:
+					if baseline.fp.Head == "" {
+						t.Errorf("reader %d saw a known baseline with an empty head", r)
+					}
+				default:
+					t.Errorf("reader %d saw baseline state %d, want known or unknown", r, baseline.state)
+				}
+			}
+		}()
+	}
+	wg.Wait()
+
+	store.SetWorktreeFromEnd("child-1", &worktreeFingerprint{Head: "final"})
+	if got := store.WorktreeFromEnd("child-1"); got.state != worktreeFromEndKnown || got.fp.Head != "final" {
+		t.Fatalf("final baseline = %+v, want known head final", got)
 	}
 }
 

@@ -74,7 +74,7 @@ func contextFromSchema() map[string]any {
 // SubAgentToolDef returns a unified ToolDef for all sub-agent types with a type enum parameter.
 // It accepts structured task fields: type, objective, context, deliverable, constraints,
 // success_criteria, and checks, an optional context_from list of earlier sub-agent IDs,
-// and optionally image_id. Vision requires image_id.
+// an optional worktree_from source agent ID, and optionally image_id. Vision requires image_id.
 func SubAgentToolDef(deps SpecializedToolDeps, excludeTypes []AgentType) tool.ToolDef {
 	excluded := make(map[AgentType]bool, len(excludeTypes))
 	for _, t := range excludeTypes {
@@ -129,7 +129,8 @@ func SubAgentToolDef(deps SpecializedToolDeps, excludeTypes []AgentType) tool.To
 			"type":        "string",
 			"description": "Required when type is \"vision\". The image ID to examine (e.g. 'img-1'). Shown in the image placeholder in the conversation.",
 		},
-		"context_from": contextFromSchema(),
+		"context_from":  contextFromSchema(),
+		"worktree_from": worktreeFromSchema(),
 	}
 	properties["group"] = map[string]any{
 		"type":        "string",
@@ -310,8 +311,8 @@ func resolveToolsAndModel(agentType AgentType, agentID string, deps SpecializedT
 }
 
 // buildSpecializedRun bootstraps the child request for a specialized agent.
-func buildSpecializedRun(ctx context.Context, spec Spec, deps SpecializedToolDeps, resolvedProvider provider.Provider, resolvedModel provider.ResolvedModel, allowedTools []string, worktree CodeWorktree) (agent.RunRequest, Limits, error) {
-	handlerDeps, override := specializedBootstrapDeps(spec.AgentType, deps, resolvedProvider, resolvedModel, allowedTools, worktree)
+func buildSpecializedRun(ctx context.Context, spec Spec, deps SpecializedToolDeps, resolvedProvider provider.Provider, resolvedModel provider.ResolvedModel, allowedTools []string, root bootstrapRoot) (agent.RunRequest, Limits, error) {
+	handlerDeps, override := specializedBootstrapDeps(spec.AgentType, deps, resolvedProvider, resolvedModel, allowedTools, root)
 	req, limits, err := BuildChildRun(ctx, handlerDeps, override, spec)
 	if err != nil {
 		return agent.RunRequest{}, Limits{}, fmt.Errorf("%s: build child run: %w", spec.AgentType, err)
@@ -326,19 +327,26 @@ func markResultPersisted(result *tool.ExecutionResult) {
 	}
 }
 
-func specializedBootstrapDeps(agentType AgentType, deps SpecializedToolDeps, resolvedProvider provider.Provider, resolvedModel provider.ResolvedModel, allowedTools []string, worktree CodeWorktree) (SubAgentHandlerDeps, ChildBootstrapOverrides) {
+func specializedBootstrapDeps(agentType AgentType, deps SpecializedToolDeps, resolvedProvider provider.Provider, resolvedModel provider.ResolvedModel, allowedTools []string, root bootstrapRoot) (SubAgentHandlerDeps, ChildBootstrapOverrides) {
 	handlerDeps := deps.SubAgentHandlerDeps
-	projectRoot := handlerDeps.WorkDir
-	if UsesWorktree(agentType) && worktree.Path != "" {
-		handlerDeps.WorkDir = worktree.Path
-	}
+	traceRoot := handlerDeps.WorkDir
+	handlerDeps.WorkDir = root.workDir(agentType, handlerDeps.WorkDir)
 	return handlerDeps, ChildBootstrapOverrides{
 		AgentType:     agentType,
 		AllowedTools:  allowedTools,
 		Provider:      resolvedProvider,
 		ResolvedModel: resolvedModel,
-		ProjectRoot:   projectRoot,
+		ProjectRoot:   traceRoot,
 	}
+}
+
+// applySpecializedSuffix sets the child's system suffix and advisor budget from
+// the optional tools its allowlist grants.
+func applySpecializedSuffix(spec *Spec, agentType AgentType, allowedTools []string, deps SpecializedToolDeps) {
+	advisorAvailable := slices.Contains(allowedTools, advisor.ToolName) && deps.AdvisorForChild != nil
+	lspAvailable := deps.LSPEnabled && slices.Contains(allowedTools, "lsp_definitions")
+	spec.SystemSuffix = AgentSystemSuffix(agentType, advisorAvailable, lspAvailable)
+	spec.AdvisorBudget = effectiveAdvisorBudget(advisorAvailable, deps.AdvisorSubAgentBudget)
 }
 
 // newSpecializedHandler returns a handler for the given agent type.
@@ -357,6 +365,10 @@ func newSpecializedHandler(agentType AgentType, deps SpecializedToolDeps) func(c
 		brief, err := parseStructuredBrief(string(agentType), input)
 		if err != nil {
 			return nil, tool.WithModelGuidance(err)
+		}
+		worktreeFrom, err := resolveWorktreeFrom(ctx, deps, agentType, input)
+		if err != nil {
+			return nil, err
 		}
 
 		task := assembleTaskContent(brief)
@@ -377,6 +389,7 @@ func newSpecializedHandler(agentType AgentType, deps SpecializedToolDeps) func(c
 			ParentCallID: callID,
 			BatchID:      agent.ToolBatchIDFrom(ctx),
 			AgentID:      agentID,
+			WorktreeFrom: worktreeFrom,
 		}
 
 		allowedTools, resolvedProvider, resolvedModel, err := resolveToolsAndModel(agentType, agentID, deps)
@@ -400,10 +413,7 @@ func newSpecializedHandler(agentType AgentType, deps SpecializedToolDeps) func(c
 		spec.RunContextFrom = contextFrom
 		spec.inherited = inheritedDispatch{delivered: delivery}
 
-		advisorAvailable := slices.Contains(allowedTools, advisor.ToolName) && deps.AdvisorForChild != nil
-		lspAvailable := deps.LSPEnabled && slices.Contains(allowedTools, "lsp_definitions")
-		spec.SystemSuffix = AgentSystemSuffix(agentType, advisorAvailable, lspAvailable)
-		spec.AdvisorBudget = effectiveAdvisorBudget(advisorAvailable, deps.AdvisorSubAgentBudget)
+		applySpecializedSuffix(&spec, agentType, allowedTools, deps)
 
 		plan := &delegatePlan{}
 		if UsesWorktree(agentType) {
@@ -417,7 +427,7 @@ func newSpecializedHandler(agentType AgentType, deps SpecializedToolDeps) func(c
 			}
 		} else {
 			plan.provision = func(childCtx context.Context, plan *delegatePlan) error {
-				req, limits, err := buildSpecializedRun(childCtx, spec, deps, resolvedProvider, resolvedModel, allowedTools, CodeWorktree{})
+				req, limits, err := buildSpecializedRun(childCtx, spec, deps, resolvedProvider, resolvedModel, allowedTools, bootstrapRoot{borrowed: spec.WorktreeFrom})
 				if err != nil {
 					return err
 				}

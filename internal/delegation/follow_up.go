@@ -125,7 +125,16 @@ func runFollowUp(ctx context.Context, input map[string]any, deps SubAgentHandler
 	if err != nil {
 		return nil, err
 	}
-	req := buildContinuationRequestWithInherited(session.Request, conversation, session.LastMainRequest, message, inherited, followUpImages(session), session.TurnCount, freshLimits)
+	// The caller's message stays verbatim for the run record; only the child
+	// continuation request carries the borrowed-worktree note.
+	requestMessage := message
+	if session.Spec.WorktreeFrom != nil {
+		requestMessage, err = prepareFollowUpBorrow(ctx, deps, session, message)
+		if err != nil {
+			return nil, err
+		}
+	}
+	req := buildContinuationRequestWithInherited(session.Request, conversation, session.LastMainRequest, requestMessage, inherited, followUpImages(session), session.TurnCount, freshLimits)
 	// The segment policy is read per request from the handler deps, not reused
 	// from the request the session was spawned with.
 	req.SegmentedCompaction = deps.ContextManagement.CompactionSegments

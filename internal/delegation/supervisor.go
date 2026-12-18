@@ -58,6 +58,9 @@ type ChildJob struct {
 	// ObjectivePreview is the short task preview carried on the completion.
 	ObjectivePreview string
 	Worktree         CodeWorktree
+	// Borrowed names another agent's worktree this job uses instead of owning
+	// one; the enqueue lease keys on its source agent ID.
+	Borrowed *BorrowedWorktree
 	// Prepare, when set, runs on the child goroutine at dequeue time, before the
 	// job is registered as active. The worktree it returns replaces Worktree. A
 	// failure yields the job's final result without calling Execute.
@@ -83,6 +86,12 @@ const (
 
 // finishing reports whether the job will never run again.
 func (p jobPhase) finishing() bool { return p >= phaseCancelling }
+
+// holdsWorktreeLease reports whether a job at this phase still holds the
+// worktree identity it owns or borrows. The lease is derived from the phase,
+// never refcounted: a job holds until it reaches phaseDone, whether or not its
+// result has been delivered.
+func (p jobPhase) holdsWorktreeLease() bool { return p != phaseDone }
 
 // completionRoute tracks where a job's completion is on its way to the sink.
 type completionRoute uint8
@@ -433,14 +442,8 @@ func (s *Supervisor) Closed() bool {
 	return s.closed
 }
 
-// ProtectedWorktrees returns worktree paths of unjoined children, which must not be pruned.
+// ProtectedWorktrees returns worktree paths of unjoined children and of
+// borrowed worktrees live children still use, which must not be pruned.
 func (s *Supervisor) ProtectedWorktrees() []string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	paths := make([]string, 0, len(s.protected))
-	for path := range s.protected {
-		paths = append(paths, path)
-	}
-	return paths
+	return s.protectedWorktrees()
 }

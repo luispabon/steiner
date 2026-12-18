@@ -170,6 +170,20 @@ func (dd *delegationDisplayState) applyStructuredBrief(b delegation.StructuredDe
 	dd.briefSuccessCriteria = b.SuccessCriteria
 	dd.briefChecks = b.Checks
 	dd.briefContextFrom = b.ContextFrom
+	dd.briefWorktreeFrom = b.WorktreeFrom
+}
+
+// clearBrief zeroes every structured brief field on the card so a reused
+// display state cannot render brief sections or label the prompt Objective.
+func (dd *delegationDisplayState) clearBrief() {
+	dd.briefObjective = ""
+	dd.briefContext = ""
+	dd.briefDeliverable = ""
+	dd.briefConstraints = nil
+	dd.briefSuccessCriteria = nil
+	dd.briefChecks = nil
+	dd.briefContextFrom = nil
+	dd.briefWorktreeFrom = ""
 }
 
 // applyFollowUpDisplay applies a follow_up call's display fields, clearing any
@@ -180,13 +194,7 @@ func (dd *delegationDisplayState) applyFollowUpDisplay(display delegation.Follow
 	dd.followUpAgentID = agentID
 	dd.followUpFrom = display.ContextFrom
 	dd.promptText = display.Message
-	dd.briefObjective = ""
-	dd.briefContext = ""
-	dd.briefDeliverable = ""
-	dd.briefConstraints = nil
-	dd.briefSuccessCriteria = nil
-	dd.briefChecks = nil
-	dd.briefContextFrom = nil
+	dd.clearBrief()
 }
 
 // promptPreviewText returns previewDelegationText(dd.promptText), cached by the

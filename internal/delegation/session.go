@@ -152,6 +152,13 @@ type ChildSession struct {
 	// remediation seed their runs with it so compaction fallback sees the prior
 	// cache warmth.
 	LastMainRequest agent.LastMainRequest
+	// worktreeFromEnd is the borrowed-worktree baseline recorded when the last
+	// delegation targeting this session ended, so a follow-up handler can report
+	// worktree changes made outside delegation. It is transient process state
+	// owned by SessionStore.SetWorktreeFromEnd and read through
+	// SessionStore.WorktreeFromEnd; the zero value means no borrowed run has
+	// ended on this session.
+	worktreeFromEnd worktreeFromBaseline
 	// inheritedSeen is the context_from cursor for this recipient: per source
 	// agent ID, the runs and cancelled-before-start count it has already been
 	// shown. It is transient process state, so a restart re-sends full
@@ -260,7 +267,47 @@ func (s *SessionStore) Update(id string, params SessionUpdateParams) bool {
 	session.ToolCallCount += params.ToolCallCount
 	session.TokenUsage = session.TokenUsage.Add(params.TokenUsage)
 	session.FollowUpCount++
+	// worktreeFromEnd is owned by SetWorktreeFromEnd and preserved here.
 	return true
+}
+
+// SetWorktreeFromEnd records the borrowed-worktree baseline for id when its
+// last borrowed delegation ended: a captured fingerprint, or an unknown
+// baseline when the end read failed (fp nil). It is the sole writer of the
+// field. Only an existing, non-tombstoned session is updated; a missing or
+// invalidated session keeps no state, so a later Save cannot resurrect the
+// baseline.
+func (s *SessionStore) SetWorktreeFromEnd(agentID string, fp *worktreeFingerprint) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if _, ok := s.tombstones[agentID]; ok {
+		return
+	}
+	session, ok := s.sessions[agentID]
+	if !ok {
+		return
+	}
+	if fp == nil {
+		session.worktreeFromEnd = worktreeFromBaseline{state: worktreeFromEndUnknown}
+		return
+	}
+	session.worktreeFromEnd = worktreeFromBaseline{fp: *fp, state: worktreeFromEndKnown}
+}
+
+// WorktreeFromEnd returns a value copy of the borrowed-worktree baseline
+// recorded for id, readable without holding the store lock. The zero value
+// means the session is missing or invalidated, or no borrowed run has ended
+// on it yet.
+func (s *SessionStore) WorktreeFromEnd(agentID string) worktreeFromBaseline {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	session, ok := s.sessions[agentID]
+	if !ok {
+		return worktreeFromBaseline{}
+	}
+	return session.worktreeFromEnd
 }
 
 // StartRun allocates the next run sequence for id at actual start and reports

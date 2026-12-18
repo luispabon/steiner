@@ -122,14 +122,18 @@ func (s *Supervisor) Ledger() []agent.SubAgentLedgerEntry {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, state := range pending {
-		out = append(out, agent.SubAgentLedgerEntry{
+		entry := agent.SubAgentLedgerEntry{
 			AgentID:      state.job.AgentID,
 			AgentType:    string(state.job.AgentType),
 			ParentCallID: state.job.ParentCallID,
 			Group:        state.job.Group,
 			BatchID:      state.job.BatchID,
 			WorktreePath: state.worktree.Path,
-		})
+		}
+		if state.job.Borrowed != nil {
+			entry.WorktreeFrom = state.job.Borrowed.SourceAgentID
+		}
+		out = append(out, entry)
 	}
 	return out
 }

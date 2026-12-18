@@ -65,7 +65,7 @@ func provisionCodePlan(ctx context.Context, plan *delegatePlan, spec Spec, deps 
 	}
 	plan.worktree = worktree
 	plan.warnings = warnings
-	req, limits, err := buildSpecializedRun(ctx, spec, deps, resolvedProvider, resolvedModel, allowedTools, worktree)
+	req, limits, err := buildSpecializedRun(ctx, spec, deps, resolvedProvider, resolvedModel, allowedTools, bootstrapRoot{owned: worktree})
 	if err != nil {
 		return err
 	}

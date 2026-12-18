@@ -16,6 +16,12 @@ Steiner can connect to language servers so the model can navigate code and read 
 
 The position tools (`lsp_definitions`, `lsp_implementations`, `lsp_type_definitions`, `lsp_references`, `lsp_hover`) take either a 1-based `line` and `column`, or a `symbol` name optionally narrowed by `line`. Without `line`, an ambiguous symbol returns the candidate lines.
 
+A relative `file` argument resolves against the calling agent's project root: the top-level run's workspace for the top-level agent, or the worktree root for a sub-agent running in an owned or borrowed worktree. A leading `~` expands to your home directory. Absolute paths are cleaned and otherwise used as given, without resolving symlinks; when the sandbox is active, `/tmp` paths point at the sandbox tmp directory instead. Paths under `paths.blocked_paths` and device, pipe, or socket files are rejected; paths outside the project root are allowed, as with the other read-only tools.
+
+Result paths are shown relative to the top-level run's workspace, the workspace the LSP manager was started with. A query from a sub-agent worktree therefore shows paths relative to that workspace (for example `.steiner/worktrees/...`), and a file outside it is shown as an absolute path.
+
+A file's server session is rooted at the nearest ancestor directory containing one of the server's `root_markers`, with the top-level run's workspace as the fallback root when no marker is found. A worktree that carries its own markers therefore gets a separate server session. Pruning or removing the worktree does not stop that session; it closes on the idle timeout or when steiner exits.
+
 The tools are registered whenever `lsp.enabled` is true. Results are capped by `lsp.max_results` and can be incomplete while a server is still indexing. When no server handles a file, a server failed to start, or a server does not support a request, the tool returns an explanatory message instead of failing.
 
 Some sub-agent types also get these tools when at least one server is configured; see [Sub-agent delegation](sub-agent-delegation.md).

@@ -822,6 +822,26 @@ func TestSubAgentToolDef_Schema(t *testing.T) {
 		}
 	}
 
+	worktreeFrom, ok := props["worktree_from"].(map[string]any)
+	if !ok {
+		t.Fatal("schema missing 'worktree_from'")
+	}
+	if worktreeFrom["type"] != "string" {
+		t.Errorf("worktree_from type = %v, want string", worktreeFrom["type"])
+	}
+	worktreeFromDescription, _ := worktreeFrom["description"].(string)
+	for _, want := range []string{
+		"Optional ID of a code or documentor agent whose result you received",
+		"supported types run with that worktree as project root: explore, evaluate, review, sanity_check",
+		"source follow_up is rejected while the borrower runs or queues",
+		"reports revision and tree changes",
+		"no worktree_path to merge",
+	} {
+		if !strings.Contains(worktreeFromDescription, want) {
+			t.Errorf("worktree_from description is missing %q: %s", want, worktreeFromDescription)
+		}
+	}
+
 	required, ok := def.ParameterSchema["required"].([]any)
 	if !ok {
 		t.Fatal("required missing from schema")
@@ -924,6 +944,11 @@ func TestSubAgentToolDef_SchemaIsDeterministic(t *testing.T) {
 			}
 			if !bytes.Equal(b1, b2) {
 				t.Errorf("schema marshal not deterministic:\n%s\nvs\n%s", b1, b2)
+			}
+			props1, _ := def1.ParameterSchema["properties"].(map[string]any)
+			props2, _ := def2.ParameterSchema["properties"].(map[string]any)
+			if !reflect.DeepEqual(props1["worktree_from"], props2["worktree_from"]) {
+				t.Errorf("worktree_from schema differs between builds:\n%v\nvs\n%v", props1["worktree_from"], props2["worktree_from"])
 			}
 		})
 	}
@@ -3257,5 +3282,248 @@ func TestSpecializedHandler_WorktreeChildContextFromFailureCreatesNoWorktree(t *
 	}
 	if s.HasPending() {
 		t.Fatal("context_from rejection enqueued a child")
+	}
+}
+
+func TestSpecializedHandler_WorktreeFromAssignsBorrowedContract(t *testing.T) {
+	t.Parallel()
+	repo := setupTestRepo(t)
+	wt := plantWorktree(t, repo, "src")
+	runner := &mockRunner{runFunc: func(_ context.Context, _ agent.RunRequest) (agent.RunState, error) {
+		return successRunState(), nil
+	}}
+	deps := minimalDeps(runner)
+	store := NewSessionStore()
+	store.Save(newBorrowTestSession(AgentTypeCode, &RemediationConfig{WorktreePath: wt.Path, ExpectedBranch: wt.Branch}))
+	s := NewSupervisor(SupervisorOptions{MaxParallel: 4})
+	scope := openTestScope(t, s)
+	seedOwnedFollowUpOutput(t, s, scope, "src")
+	deps.WorkDir = repo
+	deps.SessionStore = store
+	deps.Supervisor = s
+	deps.GroupScope = scope
+
+	input := subAgentTask(AgentTypeExplore, "inspect the borrowed tree")
+	input["worktree_from"] = "  src \t"
+	raw, err := SubAgentToolDef(deps, nil).Handler(batchCtx(testBatchID(1)), input)
+	if err != nil {
+		t.Fatalf("handler error: %v", err)
+	}
+	result, ok := raw.(tool.ExecutionResult)
+	if !ok {
+		t.Fatalf("result type = %T, want tool.ExecutionResult", raw)
+	}
+	delegated, ok := result.Value.(Result)
+	if !ok {
+		t.Fatalf("result value = %T, want delegation.Result", result.Value)
+	}
+	session, ok := store.Get(delegated.AgentID)
+	if !ok {
+		t.Fatalf("child session %q not saved", delegated.AgentID)
+	}
+	want := &BorrowedWorktree{SourceAgentID: "src", Path: canonicalWorktreePath(wt.Path), Branch: wt.Branch}
+	if !reflect.DeepEqual(session.Spec.WorktreeFrom, want) {
+		t.Fatalf("Spec.WorktreeFrom = %+v, want %+v", session.Spec.WorktreeFrom, want)
+	}
+}
+
+func TestSpecializedHandler_WorktreeFromRequiresExplicitInput(t *testing.T) {
+	t.Parallel()
+	repo := setupTestRepo(t)
+	wt := plantWorktree(t, repo, "src")
+	runner := &mockRunner{runFunc: func(_ context.Context, _ agent.RunRequest) (agent.RunState, error) {
+		return successRunState(), nil
+	}}
+	deps := minimalDeps(runner)
+	store := NewSessionStore()
+	store.Save(newBorrowTestSession(AgentTypeCode, &RemediationConfig{WorktreePath: wt.Path, ExpectedBranch: wt.Branch}))
+	s := NewSupervisor(SupervisorOptions{MaxParallel: 4})
+	scope := openTestScope(t, s)
+	seedFollowUpOutput(t, s, scope, agent.SubAgentOutput{
+		AgentID: "src", AgentType: string(AgentTypeCode), Status: string(StatusComplete), BatchID: testBatchID(1), Output: "source result", Origin: s.origin,
+	})
+	deps.WorkDir = repo
+	deps.SessionStore = store
+	deps.Supervisor = s
+	deps.GroupScope = scope
+
+	input := subAgentTask(AgentTypeExplore, "inspect without borrowing")
+	input["context_from"] = []any{"src"}
+	raw, err := SubAgentToolDef(deps, nil).Handler(batchCtx(testBatchID(2)), input)
+	if err != nil {
+		t.Fatalf("handler error: %v", err)
+	}
+	delegated := raw.(tool.ExecutionResult).Value.(Result)
+	session, ok := store.Get(delegated.AgentID)
+	if !ok {
+		t.Fatalf("child session %q not saved", delegated.AgentID)
+	}
+	if session.Spec.WorktreeFrom != nil {
+		t.Fatalf("Spec.WorktreeFrom = %+v, want nil without explicit worktree_from", session.Spec.WorktreeFrom)
+	}
+}
+
+func TestSpecializedHandler_WorktreeFromRejectionsSkipDispatch(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		prepare func(t *testing.T, deps *SpecializedToolDeps, input map[string]any) context.Context
+		wantErr string
+	}{
+		{
+			name: "invalid source",
+			prepare: func(t *testing.T, deps *SpecializedToolDeps, input map[string]any) context.Context {
+				s := NewSupervisor(SupervisorOptions{MaxParallel: 4})
+				deps.Supervisor = s
+				deps.GroupScope = openTestScope(t, s)
+				deps.SessionStore = NewSessionStore()
+				input["worktree_from"] = "ghost"
+				return context.Background()
+			},
+			wantErr: "not an agent in this conversation",
+		},
+		{
+			name: "plan mode precedence",
+			prepare: func(_ *testing.T, _ *SpecializedToolDeps, input map[string]any) context.Context {
+				input["type"] = string(AgentTypeCode)
+				input["worktree_from"] = "ghost"
+				return context.WithValue(context.Background(), tool.ExecutionModeKey{}, config.ExecutionModePlan)
+			},
+			wantErr: "plan mode is active",
+		},
+		{
+			name: "group scope precedence",
+			prepare: func(_ *testing.T, _ *SpecializedToolDeps, input map[string]any) context.Context {
+				input["group"] = "g"
+				input["worktree_from"] = "ghost"
+				return context.Background()
+			},
+			wantErr: `group "g" rejected`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var runCalled atomic.Bool
+			runner := &mockRunner{runFunc: func(context.Context, agent.RunRequest) (agent.RunState, error) {
+				runCalled.Store(true)
+				return successRunState(), nil
+			}}
+			deps := minimalDeps(runner)
+			input := subAgentTask(AgentTypeExplore, "inspect")
+			ctx := tt.prepare(t, &deps, input)
+			if _, err := SubAgentToolDef(deps, nil).Handler(ctx, input); err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("handler error = %v, want substring %q", err, tt.wantErr)
+			} else if deps.Supervisor != nil && deps.Supervisor.HasPending() {
+				t.Fatal("rejected worktree_from enqueued a child")
+			}
+			if runCalled.Load() {
+				t.Fatal("runner called after worktree_from rejection")
+			}
+			if deps.SessionStore != nil && deps.SessionStore.Count() != 0 {
+				t.Fatalf("session store count = %d, want 0 after rejection", deps.SessionStore.Count())
+			}
+		})
+	}
+}
+
+func TestSpecializedHandler_WorktreeFromInvalidTypeSkipsProvisioning(t *testing.T) {
+	t.Parallel()
+	repo := setupTestRepo(t)
+	wt := plantWorktree(t, repo, "src")
+	before, err := ListCodeWorktrees(context.Background(), repo)
+	if err != nil {
+		t.Fatalf("list worktrees before: %v", err)
+	}
+	var runCalled atomic.Bool
+	runner := &mockRunner{runFunc: func(context.Context, agent.RunRequest) (agent.RunState, error) {
+		runCalled.Store(true)
+		return successRunState(), nil
+	}}
+	deps := minimalDeps(runner)
+	store := NewSessionStore()
+	store.Save(newBorrowTestSession(AgentTypeCode, &RemediationConfig{WorktreePath: wt.Path, ExpectedBranch: wt.Branch}))
+	s := NewSupervisor(SupervisorOptions{MaxParallel: 4})
+	scope := openTestScope(t, s)
+	seedOwnedFollowUpOutput(t, s, scope, "src")
+	deps.WorkDir = repo
+	deps.SessionStore = store
+	deps.Supervisor = s
+	deps.GroupScope = scope
+
+	input := subAgentTask(AgentTypeCode, "implement with the borrowed tree")
+	input["worktree_from"] = "src"
+	_, err = SubAgentToolDef(deps, nil).Handler(batchCtx(testBatchID(1)), input)
+	if err == nil || !strings.Contains(err.Error(), "worktree_from is not supported for the code sub-agent") {
+		t.Fatalf("handler error = %v, want unsupported borrower rejection", err)
+	}
+	if !tool.IsModelGuidance(err) {
+		t.Error("unsupported borrower rejection is not model guidance")
+	}
+	if runCalled.Load() {
+		t.Fatal("runner called after unsupported worktree_from")
+	}
+	after, err := ListCodeWorktrees(context.Background(), repo)
+	if err != nil {
+		t.Fatalf("list worktrees after: %v", err)
+	}
+	if len(after) != len(before) {
+		t.Fatalf("worktree count changed from %d to %d after rejected borrow", len(before), len(after))
+	}
+	if store.Count() != 1 {
+		t.Fatalf("session store count = %d, want only the source session", store.Count())
+	}
+}
+
+func TestVisionHandler_WorktreeFromRejected(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		value   any
+		wantErr []string
+	}{
+		{
+			name:  "source ID",
+			value: "child-1",
+			wantErr: []string{
+				"vision: worktree_from is not supported for the vision sub-agent",
+				"explore, evaluate, review, sanity_check",
+			},
+		},
+		{
+			name:    "number",
+			value:   42,
+			wantErr: []string{"vision: worktree_from must be a sub-agent ID string"},
+		},
+		{
+			name:    "empty string",
+			value:   "   ",
+			wantErr: []string{"vision: worktree_from must be a sub-agent ID string"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var runCalled atomic.Bool
+			runner := &mockRunner{runFunc: func(context.Context, agent.RunRequest) (agent.RunState, error) {
+				runCalled.Store(true)
+				return successRunState(), nil
+			}}
+			input := subAgentTaskWithImageID("describe", "img-1")
+			input["worktree_from"] = tt.value
+			_, err := SubAgentToolDef(minimalDeps(runner), nil).Handler(context.Background(), input)
+			if err == nil {
+				t.Fatal("expected vision worktree_from rejection, got nil")
+			}
+			if !tool.IsModelGuidance(err) {
+				t.Error("vision worktree_from error is not model guidance")
+			}
+			for _, want := range tt.wantErr {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error %q missing %q", err.Error(), want)
+				}
+			}
+			if runCalled.Load() {
+				t.Fatal("runner called after vision worktree_from rejection")
+			}
+		})
 	}
 }
