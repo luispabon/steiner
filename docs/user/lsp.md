@@ -16,7 +16,7 @@ Steiner can connect to language servers so the model can navigate code and read 
 
 The position tools (`lsp_definitions`, `lsp_implementations`, `lsp_type_definitions`, `lsp_references`, `lsp_hover`) take either a 1-based `line` and `column`, or a `symbol` name optionally narrowed by `line`. Without `line`, an ambiguous symbol returns the candidate lines.
 
-A relative `file` argument resolves against the calling agent's project root: the top-level run's workspace for the top-level agent, or the worktree root for a sub-agent running in an owned or borrowed worktree. Absolute paths are used as given. Paths under `paths.blocked_paths` are rejected; paths outside the project root are allowed, as with the other read-only tools.
+A relative `file` argument resolves against the calling agent's project root: the top-level run's workspace for the top-level agent, or the worktree root for a sub-agent running in an owned or borrowed worktree. A leading `~` expands to your home directory. Absolute paths are cleaned and otherwise used as given, without resolving symlinks; when the sandbox is active, `/tmp` paths point at the sandbox tmp directory instead. Paths under `paths.blocked_paths` and device, pipe, or socket files are rejected; paths outside the project root are allowed, as with the other read-only tools.
 
 Result paths are shown relative to the top-level run's workspace, the workspace the LSP manager was started with. A query from a sub-agent worktree therefore shows paths relative to that workspace (for example `.steiner/worktrees/...`), and a file outside it is shown as an absolute path.
 

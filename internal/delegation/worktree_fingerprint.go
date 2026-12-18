@@ -16,6 +16,11 @@ import (
 // worktreeFingerprintMaxPaths caps how many dirty paths capture hashes.
 const worktreeFingerprintMaxPaths = 2000
 
+// worktreeFingerprintMaxFileBytes caps how much of one file capture hashes.
+// Larger files are recorded as unhashed rather than read past the cap. Tests
+// lower it to exercise the cap without a multi-megabyte fixture.
+var worktreeFingerprintMaxFileBytes int64 = 64 << 20
+
 const (
 	worktreeFingerprintAbsent    = "absent"
 	worktreeFingerprintDirectory = "directory"
@@ -47,11 +52,14 @@ func captureWorktreeFingerprintHostWithLimit(ctx context.Context, worktreePath s
 		return worktreeFingerprint{}, fmt.Errorf("capture worktree fingerprint status: %w", err)
 	}
 
-	paths := dedupeSortedPaths(parseWorktreeStatusPaths(statusOut))
+	paths := dedupeSortedPaths(parsePorcelainStatusPaths(statusOut))
 	fingerprint := worktreeFingerprint{
 		Head:  strings.TrimSpace(headOut),
 		Files: make(map[string]string, len(paths)),
 	}
+	// One ancestor cache per capture spares dirty paths that share a parent
+	// directory the same Lstat checks.
+	ancestors := make(map[string]worktreeAncestorCheck)
 	for i, relPath := range paths {
 		if err := ctx.Err(); err != nil {
 			return worktreeFingerprint{}, err
@@ -60,32 +68,13 @@ func captureWorktreeFingerprintHostWithLimit(ctx context.Context, worktreePath s
 			fingerprint.Files[relPath] = worktreeFingerprintUnhashed
 			continue
 		}
-		digest, err := fingerprintWorktreePath(worktreePath, relPath)
+		digest, err := fingerprintWorktreePath(worktreePath, relPath, ancestors)
 		if err != nil {
 			return worktreeFingerprint{}, err
 		}
 		fingerprint.Files[relPath] = digest
 	}
 	return fingerprint, nil
-}
-
-func parseWorktreeStatusPaths(statusOut string) []string {
-	records := strings.Split(statusOut, "\x00")
-	paths := make([]string, 0, len(records))
-	for i := 0; i < len(records); i++ {
-		record := records[i]
-		if len(record) <= 3 {
-			continue
-		}
-		paths = append(paths, record[3:])
-		if record[0] == 'R' || record[0] == 'C' || record[1] == 'R' || record[1] == 'C' {
-			i++
-			if i < len(records) && records[i] != "" {
-				paths = append(paths, records[i])
-			}
-		}
-	}
-	return paths
 }
 
 func dedupeSortedPaths(paths []string) []string {
@@ -105,7 +94,10 @@ func dedupeSortedPaths(paths []string) []string {
 	return unique
 }
 
-func fingerprintWorktreePath(worktreePath, relPath string) (string, error) {
+// fingerprintWorktreePath fingerprints relPath under worktreePath. ancestors
+// memoizes the Lstat of ancestor directories across the dirty paths of one
+// capture; a nil map is valid for a single-path check.
+func fingerprintWorktreePath(worktreePath, relPath string, ancestors map[string]worktreeAncestorCheck) (string, error) {
 	clean := filepath.Clean(filepath.FromSlash(relPath))
 	if clean == "." || filepath.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
 		return worktreeFingerprintUnsafe, nil
@@ -115,22 +107,49 @@ func fingerprintWorktreePath(worktreePath, relPath string) (string, error) {
 	parent := worktreePath
 	for _, part := range parts[:len(parts)-1] {
 		parent = filepath.Join(parent, part)
-		info, err := os.Lstat(parent)
-		if err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				return worktreeFingerprintAbsent, nil
+		check, cached := ancestors[parent]
+		if !cached {
+			check = checkWorktreeAncestor(parent)
+			if ancestors != nil {
+				ancestors[parent] = check
 			}
-			return "", fmt.Errorf("fingerprint worktree path %q: %w", relPath, err)
 		}
-		if info.Mode()&os.ModeSymlink != 0 {
-			return worktreeFingerprintUnsafe, nil
+		if check.err != nil {
+			return "", fmt.Errorf("fingerprint worktree path %q: %w", relPath, check.err)
 		}
-		if !info.IsDir() {
-			return worktreeFingerprintAbsent, nil
+		if check.marker != "" {
+			return check.marker, nil
 		}
 	}
 
 	return fingerprintWorktreeTarget(filepath.Join(worktreePath, clean), relPath)
+}
+
+// worktreeAncestorCheck is the memoized Lstat outcome for one ancestor
+// directory. An empty marker means a real directory; otherwise the marker ends
+// the walk for every path through it.
+type worktreeAncestorCheck struct {
+	marker string
+	err    error
+}
+
+// checkWorktreeAncestor accepts only a real directory: a symlink is unsafe, and
+// a missing or non-directory path is absent.
+func checkWorktreeAncestor(path string) worktreeAncestorCheck {
+	info, err := os.Lstat(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return worktreeAncestorCheck{marker: worktreeFingerprintAbsent}
+		}
+		return worktreeAncestorCheck{err: err}
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return worktreeAncestorCheck{marker: worktreeFingerprintUnsafe}
+	}
+	if !info.IsDir() {
+		return worktreeAncestorCheck{marker: worktreeFingerprintAbsent}
+	}
+	return worktreeAncestorCheck{}
 }
 
 func fingerprintWorktreeTarget(target, relPath string) (string, error) {
@@ -169,10 +188,15 @@ func fingerprintWorktreeFile(path string) (string, error) {
 		}
 		return "", fmt.Errorf("open worktree file %q: %w", path, err)
 	}
+	// The handle is read-only, so a close failure cannot lose data.
 	defer func() { _ = file.Close() }()
 	hash := sha256.New()
-	if _, err := io.Copy(hash, file); err != nil {
+	n, err := io.Copy(hash, io.LimitReader(file, worktreeFingerprintMaxFileBytes+1))
+	if err != nil {
 		return "", fmt.Errorf("hash worktree file %q: %w", path, err)
+	}
+	if n > worktreeFingerprintMaxFileBytes {
+		return worktreeFingerprintUnhashed, nil
 	}
 	return "sha256:" + hex.EncodeToString(hash.Sum(nil)), nil
 }

@@ -347,6 +347,29 @@ func TestDirtyPaths_ModifiedAndUntracked(t *testing.T) {
 	}
 }
 
+func TestVerifyCodeWorktreeHostChecksToplevel(t *testing.T) {
+	ctx := context.Background()
+	repo := setupTestRepo(t)
+	runCmd(t, repo, "git", "checkout", "-b", "delegate/nested")
+
+	nested := filepath.Join(repo, "nested")
+	if err := os.Mkdir(nested, 0o755); err != nil {
+		t.Fatalf("create nested directory: %v", err)
+	}
+	err := verifyCodeWorktreeHost(ctx, nested, "delegate/nested", HostGitOptions{})
+	if err == nil {
+		t.Fatal("verifyCodeWorktreeHost accepted a plain directory nested in the main checkout")
+	}
+	if !strings.Contains(err.Error(), "verify worktree toplevel") {
+		t.Fatalf("nested directory error = %v, want a toplevel mismatch", err)
+	}
+
+	wt := plantWorktree(t, repo, "child-wt")
+	if err := verifyCodeWorktreeHost(ctx, wt.Path, wt.Branch, HostGitOptions{}); err != nil {
+		t.Fatalf("verifyCodeWorktreeHost(planted worktree) error = %v", err)
+	}
+}
+
 func TestListCodeWorktrees_Empty(t *testing.T) {
 	repo := setupTestRepo(t)
 
