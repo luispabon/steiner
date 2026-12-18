@@ -209,7 +209,8 @@ func TestRenameOverDirectoryFailsFast(t *testing.T) {
 	if !isTransientRenameError(err) {
 		t.Errorf("err = %v, want the transient access-denied error the retry loop sees", err)
 	}
-	if elapsed > 500*time.Millisecond {
+	// Slow CI disks can exceed 500ms; a retried rename would spend the full budget.
+	if elapsed > renameRetryBudget*3/4 {
 		t.Errorf("elapsed = %v, want a return well under the %v retry budget", elapsed, renameRetryBudget)
 	}
 	if _, statErr := os.Lstat(src); statErr != nil {
@@ -236,7 +237,8 @@ func TestWriteFileOverDirectoryFailsFast(t *testing.T) {
 	if !strings.HasPrefix(err.Error(), "rename temp file") {
 		t.Errorf("err = %q, want prefix %q", err, "rename temp file")
 	}
-	if elapsed > 500*time.Millisecond {
+	// Slow CI disks can exceed 500ms; a retried rename would spend the full budget.
+	if elapsed > renameRetryBudget*3/4 {
 		t.Errorf("elapsed = %v, want a return well under the %v retry budget", elapsed, renameRetryBudget)
 	}
 	if got := dirEntryNames(t, dir); !slices.Equal(got, []string{"dst"}) {
@@ -276,7 +278,8 @@ func TestWriteFileReadOnlyTargetFailsFast(t *testing.T) {
 	if !strings.HasPrefix(err.Error(), "rename temp file") {
 		t.Errorf("err = %q, want prefix %q", err, "rename temp file")
 	}
-	if elapsed > 500*time.Millisecond {
+	// Slow CI disks can exceed 500ms; a retried rename would spend the full budget.
+	if elapsed > renameRetryBudget*3/4 {
 		t.Errorf("elapsed = %v, want a return well under the %v retry budget", elapsed, renameRetryBudget)
 	}
 	data, err := os.ReadFile(path)

@@ -99,7 +99,7 @@ func dedupeSortedPaths(paths []string) []string {
 // capture; a nil map is valid for a single-path check.
 func fingerprintWorktreePath(worktreePath, relPath string, ancestors map[string]worktreeAncestorCheck) (string, error) {
 	clean := filepath.Clean(filepath.FromSlash(relPath))
-	if clean == "." || filepath.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
+	if clean == "." || filepath.IsAbs(clean) || filepath.VolumeName(clean) != "" || strings.HasPrefix(clean, string(filepath.Separator)) || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
 		return worktreeFingerprintUnsafe, nil
 	}
 
