@@ -85,7 +85,7 @@ func claudeSubProbePlannedInvocations(cliPath, model string) []claudeSubProbePla
 		}
 	}
 	return []claudeSubProbePlannedArgv{
-		invocation("E1-E4 and E6 sub-agent process", subAgent),
+		invocation("E1-E4, E6 and D3 sub-agent process", subAgent),
 		invocation("E5 parent persisted process", parent),
 		invocation("E5 resume at an assistant uuid", resume),
 		invocation("E5 and E7 fork resume", fork),
@@ -116,7 +116,7 @@ func claudeSubProbeExperimentTable(cfg claudeSubProbeConfig) []claudeSubProbeExp
 	for _, invocation := range claudeSubProbePlannedInvocations(cfg.CLIPath, cfg.Model) {
 		planned[invocation.Name] = invocation.Argv
 	}
-	subAgent := planned["E1-E4 and E6 sub-agent process"]
+	subAgent := planned["E1-E4, E6 and D3 sub-agent process"]
 	parent := planned["E5 parent persisted process"]
 	crashFork := planned["E5 and E7 fork resume"]
 	crashPlan := claudeSubProbeE7Steps(claudeSubProbeCrashTrials)
@@ -223,6 +223,48 @@ func claudeSubProbeExperimentTable(cfg claudeSubProbeConfig) []claudeSubProbeExp
 			timeout: crashPlan.plan(),
 			steps:   crashPlan,
 			run:     claudeSubProbeE7,
+		},
+		{
+			name:    "E-drop-mcp-sever",
+			summary: "sever the proxied MCP connections while a tool call is parked, then resolve late and record the CLI's tool_result and retry",
+			argv:    subAgent,
+			timeout: 190 * time.Second,
+			steps: steps(
+				1,
+				[]time.Duration{
+					claudeSubProbeReadyTimeout, claudeSubProbeReadyTimeout, claudeSubProbeSSEStart,
+					claudeSubProbeMCPDropWait, claudeSubProbeResultTimeout,
+				},
+				nil,
+			),
+			run: claudeSubProbeEDrop,
+		},
+		{
+			name:    "E-long-mcp-hold",
+			summary: "hold one MCP tool call for 90 s with heartbeats running and report whether the CLI kept waiting or failed at about 60 s",
+			argv:    subAgent,
+			timeout: 220 * time.Second,
+			steps: steps(
+				1,
+				[]time.Duration{
+					claudeSubProbeReadyTimeout, claudeSubProbeReadyTimeout, claudeSubProbeMCPLongHold,
+					claudeSubProbeResultTimeout,
+				},
+				nil,
+			),
+			run: claudeSubProbeELong,
+		},
+		{
+			name:    "E-debug-cli-logs",
+			summary: "run one turn with DEBUG=1 and a private debug log directory and report whether a debug file was written and stdout stayed JSON",
+			argv:    subAgent,
+			timeout: 90 * time.Second,
+			steps: steps(
+				1,
+				[]time.Duration{claudeSubProbeResultTimeout},
+				nil,
+			),
+			run: claudeSubProbeEDebug,
 		},
 	}
 }
