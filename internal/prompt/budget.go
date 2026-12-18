@@ -5,7 +5,7 @@ import "errors"
 const (
 	// defaultSkillBudgetBytes must hold the framing block plus every bundled
 	// skill body.
-	defaultSkillBudgetBytes = 108 * 1024
+	defaultSkillBudgetBytes = 112 * 1024
 )
 
 // DefaultAssemblyPolicy returns the default prompt assembly policy.

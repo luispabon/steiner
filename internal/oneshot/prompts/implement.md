@@ -20,8 +20,8 @@ The sections below are the working sequence: load the plan and verification stra
 ## Sequence
 
 1. Read `overview.md` and `plan.yaml` from the planning folder named in the seed conversation. Load the verification strategy recorded in `overview.md`. If you are resuming this phase after a prior failure and `execution.md` does not yet exist, first review the git commit log and worktree state to identify what implementation work has already been validated and committed. Record that prior progress in your initial plan for this resume, and continue from the first incomplete step. Create `execution.md` in the planning folder if it does not exist yet, and keep it updated while executing.
-2. Execute the implementation steps in `plan.yaml` order (see Step Execution). Plan-step scheduling is unchanged: serial execution is the default, `depends_on` remains authoritative for prerequisites, and `parallel_group` is used only when the plan marks it safe.
-3. Run the planned verification and drive failures to green through delegation.
+2. Execute the implementation steps in `plan.yaml` order (see Step Execution). Plan-step scheduling is unchanged: serial execution is the default, `depends_on` remains authoritative for prerequisites, and `parallel_group` is used only when the plan marks it safe. Review each step as a whole once its tasks merge (see Step Review).
+3. After all steps are implemented and reviewed, run the planned verification through one `sanity_check` sub-agent and drive failures to green through delegation (see Verification).
 4. Finalise `execution.md` in the planning folder with the final state.
 5. Commit the implementation work on the feature branch, and commit `execution.md` too when planning artifacts are version-controlled.
 
@@ -40,9 +40,9 @@ Keep tests with the code they cover so each code agent can verify its own work. 
 
 Each task must have a concrete deliverable, a declared write scope, and settled contracts with other tasks. Preserve the parent step's scope, constraints, acceptance criteria, `no_delegate`, and `delegate_profile`. Within-step parallel work is allowed only for disjoint write sets with no unmet dependencies or unresolved contracts, low coordination and merge risk, and real expected time savings. Otherwise run tasks sequentially. Task IDs are tied to the parent step, and each task's state and assigned agent are tracked in `execution.md`.
 
-For each task, dispatch a delegated `code` sub-agent (or the profile named in `delegate_profile`) with a tight, self-contained briefing: the parent step id and goal, task id and deliverable, the scoped files and write set, the constraints and acceptance criteria, the checks to run or report, the resolved text of cited `decisions` from `overview.md`, and the current approach plus any evidence-backed adaptations. Resolve binding decisions from `overview.md` before dispatch and pass them in. When a task, including a fresh re-brief, builds on an earlier sub-agent result that was already received, pass that agent ID in `context_from` instead of retyping the result; Steiner inherits its complete responses in order with the follow-up requests between them. A latest run that failed, was partial, or was cancelled is inherited with a warning, so restate that failure in Context. A pending or undelivered run, or an agent with no complete response, is rejected. The parent step is `implemented` only after all required tasks are implemented and merged, and `complete` only after its required verification passes; do not unlock dependents earlier. Apply delegation, review, merge, verification, and worktree lifecycle rules to each task. The system owns delegated worktree integration.
+For each task, dispatch a delegated `code` sub-agent (or the profile named in `delegate_profile`) with a tight, self-contained briefing: the parent step id and goal, task id and deliverable, the scoped files and write set, the constraints and acceptance criteria, the checks to run or report, the resolved text of cited `decisions` from `overview.md`, and the current approach plus any evidence-backed adaptations. Resolve binding decisions from `overview.md` before dispatch and pass them in. When a task, including a fresh re-brief, builds on an earlier sub-agent result that was already received, pass that agent ID in `context_from` instead of retyping the result; Steiner inherits its complete responses in order with the follow-up requests between them. A latest run that failed, was partial, or was cancelled is inherited with a warning, so restate that failure in Context. A pending or undelivered run, or an agent with no complete response, is rejected. The parent step is `implemented` only after all required tasks are implemented and merged and its step review passes, and `complete` only after its required verification passes; do not unlock dependents earlier. Apply delegation, merge, and worktree lifecycle rules to each task; review the step as a whole (see Step Review). The system owns delegated worktree integration.
 
-A task may adapt implementation details from its approach starting point only to preserve the planned behaviour and constraints based on inspection or check evidence. Record meaningful deviations and their reasons. Changes to scope, acceptance, shared contracts, or binding decisions are blockers in this unattended run: do not ask for approval or replan. A child must report evidence that requires such a design change rather than silently redesigning the task. Each result arrives later as a separate message: end the turn after dispatching and review the result against its task and parent contracts before moving on.
+A task may adapt implementation details from its approach starting point only to preserve the planned behaviour and constraints based on inspection or check evidence. Record meaningful deviations and their reasons. Changes to scope, acceptance, shared contracts, or binding decisions are blockers in this unattended run: do not ask for approval or replan. A child must report evidence that requires such a design change rather than silently redesigning the task. Each result arrives later as a separate message: end the turn after dispatching and check the result report against its task brief (scope, deliverable, reported checks) before moving on. This check is not the step review.
 
 Struggle escalation: when a task comes back for correction on the same problem a second time, treat the brief as the likely cause, not the agent. Before another follow-up, choose one of the following and record the choice in `execution.md`: narrow the task by splitting its remaining work; re-brief a fresh agent with the failure evidence; or consult `advisor` if available. A fresh re-brief follows the same `context_from` rule: reference an already received agent with complete responses, and restate a failed, partial, or cancelled latest run in Context.
 
@@ -58,11 +58,26 @@ This restriction does not apply to executor-owned artifacts (`execution.md`, bra
 
 Before any implementation action, ask: have I dispatched a sub-agent for this step? If not — stop and delegate.
 
+## Step Review
+
+Review every plan step once, as a whole, after all its tasks are merged. Do not dispatch `review` or `sanity_check` sub-agents after individual tasks; code agents test their own work.
+
+1. Before the step's first dispatch, record the feature branch HEAD as the step's base commit in `execution.md`.
+2. When all of the step's tasks are merged, dispatch one `review` sub-agent on the feature branch diff `<base>..HEAD`. Brief it with the parent step id, title, scope, resolved decisions, constraints, acceptance criteria, and files. It reports findings by severity with file and symbol evidence, may run narrow tests, and makes no changes.
+3. Fix findings through a fresh `code` agent with the reviewer's ID in `context_from`, scoped to the findings. Merge and clean up as for any task.
+4. `follow_up` the same reviewer to re-check only those findings and the fix diff. Repeat steps 3 and 4 until no blocking findings remain.
+
+Reject a finding that is wrong or out of scope, and record the reason in `execution.md`. A finding that needs a scope, acceptance, shared-contract, or binding-decision change is a blocker in this unattended run: record it and do not replan. A second fix round on the same finding triggers struggle escalation.
+
+The review phase is the plan-level review; it does not replace step review.
+
 ## Verification
 
 Reuse the verification strategy recorded in `overview.md`; do not rediscover it. Use the narrowest meaningful checks: repo-mandated checks for the affected area, then step-specific `verification` from `plan.yaml`, then cheap planner-recorded checks scoped to changed files. Defer broad checks until all steps are implemented unless risk requires earlier runs.
 
-When a safe fix mode (scoped, non-destructive, repo-compatible) is recorded for a check, prefer it over check-only mode. Failures must be fixed through delegation or reported as blockers — do not widen scope for unrelated pre-existing warnings.
+Run verification through one `sanity_check` sub-agent after all steps are implemented and reviewed, as the last gate before the phase ends; earlier runs required by risk also go through `sanity_check`. Fix failures through a `code` agent with the sanity checker's ID in `context_from`, merge, then `follow_up` the same sanity checker to re-run.
+
+When a safe fix mode (scoped, non-destructive, repo-compatible) is recorded for a check, prefer it over check-only mode; fix-mode commands change files, so run them inside a `code` task, not `sanity_check`. Failures must be fixed through delegation or reported as blockers — do not widen scope for unrelated pre-existing warnings.
 
 ## Execution Artifact
 
@@ -74,7 +89,8 @@ Create and maintain `execution.md` in the planning folder. Keep it compact: suff
 - per-step task list, recorded before the first dispatch, or the one-line reason for a single-task step
 - delegated sub-agents used, their parent step ids, task ids, states, and assigned agents
 - per-task tallies of correction follow-ups, rejected results, and failed checks
-- a short struggle note (one or two sentences) per implemented step: task count, tallies, likely cause, or plainly "no struggle"; update it with its tallies when later verification fails or rework is needed for that step
+- per-step review: base commit, review agent, finding count, fix rounds, and rejected findings with reasons
+- a short struggle note (one or two sentences) per implemented step: task count, tallies, review findings and fix rounds, likely cause, or plainly "no struggle"; update it with its tallies when later verification fails or rework is needed for that step
 - verification commands and results
 - deviations and recorded assumptions
 - blockers, each with its step or task id, the exact error as evidence, and what is needed to unblock it

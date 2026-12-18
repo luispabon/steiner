@@ -30,9 +30,10 @@ Follow this sequence:
 3. Load verification strategy from `overview.md`.
 4. Before consulting `advisor`, decomposing steps, or dispatching work, read the planning folder's `execution.md` if present. Resume from recorded progress at the first ready unfinished step or task, or continue to verification or handoff if all steps are implemented. Create the file only for a fresh run. If it is unreadable, conflicts with prior work, or is missing despite evidence of prior work, report a blocker without writing it.
 5. Execute ready steps through delegation, decomposing each into tasks first (see Splitting Steps into Sub-Agent Tasks); end the turn and act when results arrive. Implement directly only for `no_delegate` steps, stating why. Report progress as described in Progress Reporting.
-6. Run planned verification and fix failures.
-7. Ask for manual verification only when the plan or risk requires it.
-8. If planning artifacts are version-controlled, commit final executor state. Hand off to review.
+6. When all of a step's tasks are merged, run Step Review. The step becomes `implemented` only after it passes.
+7. After all steps are implemented, run planned verification through one `sanity_check` sub-agent and fix failures (see Verification Policy).
+8. Ask for manual verification only when the plan or risk requires it.
+9. If planning artifacts are version-controlled, commit final executor state. Hand off to review.
 
 Stop and report blockers instead of widening scope (see Blocker Report).
 
@@ -46,6 +47,7 @@ Stop and report blockers instead of widening scope (see Blocker Report).
 - verification commands and results
 - deviations and manual verification notes
 - task list per step (or a one-line reason for a single task), and each task's parent-linked id, state, agent, correction follow-ups, rejected results, and failed checks
+- per step review: base commit, review agent, finding count, fix rounds, and rejected findings with reasons
 - a short struggle note (one or two sentences) per implemented step, updated with its tallies when later verification fails or rework is needed for that step
 - blockers and what is needed to unblock them
 - final reviewer handoff status
@@ -127,11 +129,24 @@ Serial tasks are normal. Dispatch the next task after the previous one merges so
 
 Before the first dispatch, record the step's task list in `execution.md`, or a one-line reason if it stays one task (for example, "single function in one file").
 
-Track each task's parent-linked id, state, agent, and tallies of correction follow-ups, rejected results, and failed checks in `execution.md`. Apply delegation, review, merge, verification, and worktree rules per task. Mark the parent `implemented` only after all required tasks are implemented and merged; unlock dependents then, not earlier. Mark it `complete` only after required parent verification passes.
+Track each task's parent-linked id, state, agent, and tallies of correction follow-ups, rejected results, and failed checks in `execution.md`. Apply delegation, merge, and worktree rules per task; review the step as a whole (see Step Review). Mark the parent `implemented` only after all required tasks are implemented and merged and its Step Review passes; unlock dependents then, not earlier. Mark it `complete` only after required parent verification passes.
 
 ### Struggle Escalation
 
 When a task needs correction on the same problem a second time, suspect the brief before the agent. Before another follow-up, choose one option and record it in `execution.md`: narrow the task by splitting the remaining work, re-brief a fresh agent with the failure evidence, or consult `advisor` if available. A fresh re-brief follows the `context_from` rule in Delegation Model: reference an already received agent with complete responses, and restate a failed, partial, or cancelled latest run in Context. There is no numeric loop cap.
+
+## Step Review
+
+Review every plan step once, as a whole, after all its tasks are merged. Do not dispatch `review` or `sanity_check` sub-agents after individual tasks; code agents test their own work.
+
+1. Before the step's first dispatch, record the feature branch HEAD as the step's base commit in `execution.md`.
+2. When all of the step's tasks are merged, dispatch one `review` sub-agent on the feature branch diff `<base>..HEAD`. Brief it with the parent step id, title, scope, resolved decisions, constraints, acceptance criteria, and files. It reports findings by severity with file and symbol evidence, may run narrow tests, and makes no changes.
+3. Fix findings through a fresh `code` agent with the reviewer's ID in `context_from`, scoped to the findings. Merge and clean up as for any task.
+4. `follow_up` the same reviewer to re-check only those findings and the fix diff. Repeat steps 3 and 4 until no blocking findings remain.
+
+Reject a finding that is wrong or out of scope, and record the reason in `execution.md`. A finding that needs a scope, acceptance, shared-contract, or binding-decision change is a blocker (see Blocker Report). A second fix round on the same finding triggers Struggle Escalation.
+
+The `/review` handoff is the plan-level review; it does not replace Step Review.
 
 ## Progress Reporting
 
@@ -142,14 +157,14 @@ Print a report at the start of execution (after loading the plan, or after `exec
 
 Labels: `pending` for pending and ready; `in progress` for running; `done` for implemented and complete; `blocked`.
 
-After a step becomes `implemented`, print its short struggle note (one or two sentences) below the report as the per-step summary: task count, correction follow-ups, rejected results, failed checks, and their causes, or state plainly that there was no struggle. Save the same text as that step's struggle note in `execution.md`. Print no commentary between report lines, and keep the report short. The progress report is not handoff prose: the final step's report prints when that step is implemented, before verification and handoff. Example:
+After a step becomes `implemented`, print its short struggle note (one or two sentences) below the report as the per-step summary: task count, correction follow-ups, rejected results, failed checks, review findings and fix rounds, and their causes, or state plainly that there was no struggle. Save the same text as that step's struggle note in `execution.md`. Print no commentary between report lines, and keep the report short. The progress report is not handoff prose: the final step's report prints when that step is implemented, before verification and handoff. Example:
 
 ```
 Progress: 1/3 steps done
 - done         step-1  Config field and validation
 - in progress  step-2  Parser support
 - pending      step-3  Wire into loader
-step-1: 3 tasks, 1 correction follow-up (config task missed a nil check), no rejected results or failed checks.
+step-1: 3 tasks, 1 correction follow-up (config task missed a nil check), review found 2 issues fixed in 1 round, no rejected results or failed checks.
 ```
 
 ### Blocker Report
@@ -164,7 +179,7 @@ The executor performs these actions directly using the native tool for each:
 - `execution.md` creation and updates — `mutate`
 - branch checkout, merge/conflict handling, cleanup — `bash` for git operations
 - step scheduling and sub-agent dispatch
-- verification orchestration — `bash` for running checks; `read` to inspect results
+- verification orchestration: dispatch `sanity_check` and read its result
 - reviewer handoff
 
 Everything else is delegated.
@@ -207,12 +222,13 @@ Every `code` or `documentor` sub-agent runs in its own runtime-provisioned and r
 
 1. dispatch the scoped task to a `code` or `documentor` sub-agent
 2. read the arrived result: `worktree_path`
-3. review the result against the step contract
+3. check the result report against the task brief (scope, deliverable, reported checks); this is not the Step Review
 4. merge the returned branch into the feature branch
-5. run required verification for that point in the flow
+5. run early verification only when the plan or risk requires it (see Verification Policy)
 6. update `execution.md`
-7. close the delegated agent
-8. remove the worktree and delete the merged branch (see Worktree Handling above)
+7. remove the worktree and delete the merged branch (see Worktree Handling above)
+
+After the step's last task merges, run Step Review.
 
 Sub-agents must not merge, rebase, clean up executor-owned git state, or commit directly to the feature branch.
 
@@ -231,7 +247,7 @@ Consult `advisor` if available, only after Execution Flow step 4 and before sett
 
 ## Verification Policy
 
-Before running `make check` or `golangci-lint run`, run `golangci-lint cache clean` to avoid false positives from stale cache entries pointing at deleted worktree paths.
+Run final verification through one `sanity_check` sub-agent after all steps are implemented and reviewed, as the last gate before handoff. Its brief lists the planned commands and requires `golangci-lint cache clean` before `make check` or `golangci-lint run`, to avoid false positives from stale cache entries pointing at deleted worktree paths.
 
 Use the narrowest meaningful verification that gives sufficient confidence.
 
@@ -242,13 +258,13 @@ Prefer:
 3. cheap planner-recorded checks scoped to changed files or subsystem
 4. broader checks only when risk or repo policy requires them
 
-By default, defer automated verification until all implementation steps are implemented. Run earlier verification only when the plan, repo policy, or risk requires it.
+By default, defer automated verification until all implementation steps are implemented. Run earlier verification only when the plan, repo policy, or risk requires it, also through `sanity_check`.
 
-When safe fix mode is available and appropriate, prefer fix mode over check-only mode.
+When safe fix mode is available and appropriate, prefer fix mode over check-only mode. Fix-mode commands change files, so run them inside a `code` task, not `sanity_check`.
 
 Fix mode is safe only when it is scoped to touched or relevant files, non-destructive, compatible with repo policy and approval requirements, and its changes can be reviewed before commit.
 
-Failures must be fixed or reported as blockers. Do not widen scope for unrelated pre-existing warnings.
+Fix failures through a `code` agent with the sanity checker's ID in `context_from`, merge, then `follow_up` the same sanity checker to re-run. Report failures you cannot fix as blockers. Do not widen scope for unrelated pre-existing warnings.
 
 ## Handoff
 
