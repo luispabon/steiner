@@ -10,56 +10,60 @@ import (
 
 // PruneCodeWorktree removes the worktree identified by relID (relative path
 // under .steiner/worktrees/) if and only if it is owned by delegation
-// (branch starts with "delegate/"). Returns (removed, error) where removed is true
-// once git deregistered the worktree (including when it was already gone), and false
-// if nothing was found. After a successful git removal, the stale path, admin dir,
-// and branch cleanup runs best-effort: any failures there are aggregated and returned
-// alongside removed=true.
-// It tolerates "not a working tree" errors (already-removed paths) and missing branches
-// as idempotent no-ops, but refuses to remove worktrees not owned by delegation.
-func PruneCodeWorktree(ctx context.Context, projectRoot, relID string) (bool, error) {
+// (branch starts with "delegate/"). It skips a worktree a live steiner process
+// holds, returning ErrWorktreeInUse, and one whose use lock cannot be checked,
+// returning ErrWorktreeLockCheck. Removed is true once git deregistered the
+// worktree (including when it was already gone), and false if nothing was
+// found. After a successful git removal, the stale path, admin dir, and branch
+// cleanup runs best-effort: any failures there are aggregated and returned
+// alongside Removed=true. It tolerates "not a working tree" errors
+// (already-removed paths) and missing branches as idempotent no-ops, but
+// refuses to remove worktrees not owned by delegation.
+func PruneCodeWorktree(ctx context.Context, projectRoot, relID string) (PruneResult, error) {
 	return PruneCodeWorktreeWithHostGit(ctx, projectRoot, relID, HostGitOptions{})
 }
 
-// PruneCodeWorktreeWithHostGit removes an owned worktree using the supplied host Git options.
-func PruneCodeWorktreeWithHostGit(ctx context.Context, projectRoot, relID string, options HostGitOptions) (bool, error) {
+// PruneCodeWorktreeWithHostGit removes an owned worktree using the supplied
+// host Git options. It takes the non-blocking exclusive worktree-use lock for
+// an existing worktree, so a worktree a live steiner process runs a child in is
+// skipped instead of removed.
+func PruneCodeWorktreeWithHostGit(ctx context.Context, projectRoot, relID string, options HostGitOptions) (PruneResult, error) {
 	worktreeMu.Lock()
 	defer worktreeMu.Unlock()
-	return pruneCodeWorktreeLockedHost(ctx, projectRoot, relID, options)
+	return pruneCodeWorktreeWithUseLock(ctx, projectRoot, relID, options)
 }
 
-// pruneCodeWorktreeLocked implements PruneCodeWorktree's removal logic and
-// requires the caller to hold worktreeMu. The public wrapper takes the mutex;
-// the prune-all helpers hold it across their whole sweep and call this directly
-// so they never re-enter a non-reentrant mutex through the public helper.
-func pruneCodeWorktreeLocked(ctx context.Context, projectRoot, relID string) (bool, error) {
-	return pruneCodeWorktreeLockedHost(ctx, projectRoot, relID, HostGitOptions{})
+// pruneTarget is a delegation worktree a prune validated and may remove.
+type pruneTarget struct {
+	path            string
+	entry           CodeWorktree
+	newlineFallback bool
 }
 
-func pruneCodeWorktreeLockedHost(ctx context.Context, projectRoot, relID string, options HostGitOptions) (bool, error) {
-	root, err := worktreeRoot(projectRoot)
-	if err != nil {
-		return false, err
-	}
+// resolvePruneTarget validates relID under the delegation base and finds the
+// registered delegation worktree it names. A nil target with a nil error is the
+// idempotent no-op case: git lists no matching worktree. It never touches the
+// filesystem, so no lock file exists for a worktree that is not there.
+func resolvePruneTarget(ctx context.Context, root, relID string, options HostGitOptions) (*pruneTarget, error) {
 	delegationBase := canonicalDelegationWorktreeBase(root)
 	worktreePath := filepath.Clean(filepath.Join(delegationBase, relID))
 
 	// The delegation base is never a worktree of its own. Removing it would take
 	// every sibling checkout, and their uncommitted work, with it.
 	if samePath(worktreePath, delegationBase) {
-		return false, fmt.Errorf("prune worktree: %w: %q is the delegation base", ErrWorktreePathEscape, relID)
+		return nil, fmt.Errorf("prune worktree: %w: %q is the delegation base", ErrWorktreePathEscape, relID)
 	}
 
 	// Verify the resolved path is strictly inside the delegation base directory.
 	// Reject path traversal attempts (e.g., relID containing ".." segments).
 	if !hasPathPrefix(worktreePath, delegationBase+string(filepath.Separator)) {
-		return false, fmt.Errorf("prune worktree: %w", ErrWorktreePathEscape)
+		return nil, fmt.Errorf("prune worktree: %w", ErrWorktreePathEscape)
 	}
 
 	// Check if the worktree is known to git and what branch it has.
 	listing, err := listWorktreeListingHost(ctx, root, options)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 
 	// Look for a matching worktree in the list. Entry paths are normalized at
@@ -71,12 +75,12 @@ func pruneCodeWorktreeLockedHost(ctx context.Context, projectRoot, relID string,
 	if foundEntry == nil {
 		// Worktree not found in git list: either already-removed or unrecognized path.
 		// Treat as idempotent no-op (nothing to remove).
-		return false, nil
+		return nil, nil
 	}
 
 	// Verify it's delegation-owned (branch starts with "delegate/").
 	if !strings.HasPrefix(foundEntry.Branch, "delegate/") {
-		return false, fmt.Errorf("prune worktree: %w: branch %q does not start with \"delegate/\"",
+		return nil, fmt.Errorf("prune worktree: %w: branch %q does not start with \"delegate/\"",
 			ErrWorktreeNotDelegation, foundEntry.Branch)
 	}
 
@@ -85,37 +89,63 @@ func pruneCodeWorktreeLockedHost(ctx context.Context, projectRoot, relID string,
 	// branch with Git itself before touching the worktree or its branch.
 	if listing.newlineFallback {
 		if err := verifyFallbackWorktreeEntry(ctx, *foundEntry, options); err != nil {
-			return false, err
+			return nil, err
 		}
 	}
 
+	return &pruneTarget{path: worktreePath, entry: *foundEntry, newlineFallback: listing.newlineFallback}, nil
+}
+
+// removePruneTarget removes a validated target's worktree and cleans up after
+// it. Removed is true once git deregistered the worktree; the remaining stale
+// path and branch cleanup is best-effort and its failures are joined alongside
+// Removed=true. It leaves the worktree-use lock file to its caller.
+func removePruneTarget(ctx context.Context, root string, target *pruneTarget, options HostGitOptions) (bool, error) {
 	// Attempt to remove via git worktree remove. A fallback entry passes
 	// verification only as a directory identity, not as a registered worktree,
 	// so any removal error there fails closed before cleanup.
-	err = runHostGit(ctx, root, options, "worktree", "remove", "--force", worktreePath)
-	if err := removalError(listing.newlineFallback, err); err != nil {
+	err := runHostGit(ctx, root, options, "worktree", "remove", "--force", target.path)
+	if err := removalError(target.newlineFallback, err); err != nil {
 		return false, err
 	}
 
-	// Git removal succeeded, so the worktree is considered removed. The
-	// remaining stale path/admin/branch cleanup is best-effort: attempt each
-	// step even if an earlier one fails, aggregate the errors, and still report
-	// removed=true.
+	// Git removal succeeded, so the worktree is considered removed.
 	var cleanupErrs []error
 
 	// Remove stale checkout path.
-	if err := removeAll(worktreePath); err != nil {
+	if err := removeAll(target.path); err != nil {
 		cleanupErrs = append(cleanupErrs, fmt.Errorf("remove worktree path: %w", err))
 	}
 
 	// Delete the branch ref if it exists and is non-empty.
-	if foundEntry.Branch != "" {
-		if err := runHostGit(ctx, root, options, "branch", "-D", foundEntry.Branch); err != nil && !isGitBranchNotFound(err) {
+	if target.entry.Branch != "" {
+		if err := runHostGit(ctx, root, options, "branch", "-D", target.entry.Branch); err != nil && !isGitBranchNotFound(err) {
 			cleanupErrs = append(cleanupErrs, err)
 		}
 	}
 
 	return true, errors.Join(cleanupErrs...)
+}
+
+// pruneCodeWorktreeLockedHost removes one worktree for an in-process caller.
+// It requires the caller to hold worktreeMu and never takes the CLI exclusive
+// worktree-use check: in-process paths rely on the Supervisor's shared lock, so
+// a job's own lock cannot block its discard. A removed worktree still drops its
+// lock file best-effort.
+func pruneCodeWorktreeLockedHost(ctx context.Context, projectRoot, relID string, options HostGitOptions) (bool, error) {
+	root, err := worktreeRoot(projectRoot)
+	if err != nil {
+		return false, err
+	}
+	target, err := resolvePruneTarget(ctx, root, relID, options)
+	if err != nil || target == nil {
+		return false, err
+	}
+	removed, err := removePruneTarget(ctx, root, target, options)
+	if removed && err == nil {
+		removeWorktreeUseLockFile(target.path)
+	}
+	return removed, err
 }
 
 // removalError reports the error that must stop the prune before checkout and
@@ -209,54 +239,6 @@ func canonicalWorktreePath(path string) string {
 		return filepath.Clean(path)
 	}
 	return resolved
-}
-
-// PruneAllCodeWorktrees prunes all delegation-owned worktrees under projectRoot/.steiner/worktrees,
-// collecting errors with errors.Join rather than stopping at the first failure.
-// Returns (removedCount, error) where removedCount is the number of worktrees git deregistered,
-// counted even when a worktree's post-removal cleanup failed and err != nil
-// (accurate under partial progress).
-// Only prunes worktrees known to git with branches starting with "delegate/".
-func PruneAllCodeWorktrees(ctx context.Context, projectRoot string) (int, error) {
-	worktreeMu.Lock()
-	defer worktreeMu.Unlock()
-
-	root, err := worktreeRoot(projectRoot)
-	if err != nil {
-		return 0, err
-	}
-
-	worktrees, err := ListCodeWorktrees(ctx, root)
-	if err != nil {
-		return 0, err
-	}
-
-	delegationBase := canonicalDelegationWorktreeBase(root)
-	var errs []error
-	removedCount := 0
-	for _, wt := range worktrees {
-		// Extract the relative ID (path suffix under .steiner/worktrees/).
-		relID, err := filepath.Rel(delegationBase, wt.Path)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("extract relative worktree ID: %w", err))
-			continue
-		}
-		if relID == "." {
-			continue
-		}
-		removed, err := pruneCodeWorktreeLocked(ctx, root, relID)
-		if removed {
-			removedCount++
-		}
-		if err != nil {
-			errs = append(errs, err)
-		}
-	}
-
-	if len(errs) > 0 {
-		return removedCount, errors.Join(errs...)
-	}
-	return removedCount, nil
 }
 
 // PruneProcessCodeWorktrees prunes delegation-owned worktrees created by this process.

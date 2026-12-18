@@ -3,10 +3,16 @@ package delegation
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/luispabon/steiner/internal/metadata"
 )
+
+// testWorktreesRoot holds the existing directories supervisor tests name as
+// owned or borrowed worktrees. TestMain creates it under the temp dir it
+// removes.
+var testWorktreesRoot string
 
 // seedModelsDevCacheDir seeds an empty-but-fresh models.dev cache in the
 // metadata cache dir derived from the current XDG_CACHE_HOME, so metadata
@@ -49,6 +55,7 @@ func TestMain(m *testing.M) {
 		fmt.Fprintf(os.Stderr, "failed to create temp dir: %v\n", err)
 		os.Exit(1)
 	}
+	testWorktreesRoot = filepath.Join(tmp, "worktrees")
 	old, had := os.LookupEnv("XDG_CACHE_HOME")
 	if err := os.Setenv("XDG_CACHE_HOME", tmp); err != nil {
 		fmt.Fprintf(os.Stderr, "failed to set XDG_CACHE_HOME: %v\n", err)

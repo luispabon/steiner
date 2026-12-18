@@ -2,10 +2,22 @@ package delegation
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 )
+
+// testWorktreeDir returns an existing directory under testWorktreesRoot for
+// name, creating it on first use. Supervisor jobs check their worktree
+// directory after taking the use lock, so a fake job names a real directory.
+func testWorktreeDir(name string) string {
+	path := filepath.Join(testWorktreesRoot, filepath.FromSlash(name))
+	if err := os.MkdirAll(path, 0o755); err != nil {
+		panic(fmt.Sprintf("create test worktree %q: %v", path, err))
+	}
+	return path
+}
 
 // plantedBranchSegment keeps a planted worktree path delegation-shaped without
 // deriving the parent branch name: listing and pruning filter on the delegate/

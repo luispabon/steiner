@@ -50,10 +50,12 @@ func stubTeaProgram(t *testing.T) {
 	quitTeaProgram = func(*tea.Program) {}
 }
 
-func startShutdownChild(t *testing.T, sup *delegation.Supervisor, id, worktree string, execute func(context.Context) (tool.ExecutionResult, error)) {
+func startShutdownChild(t *testing.T, sup *delegation.Supervisor, id, worktree string, execute func(context.Context) (tool.ExecutionResult, error)) <-chan struct{} {
 	t.Helper()
 	started := make(chan struct{})
+	done := make(chan struct{})
 	go func() {
+		defer close(done)
 		_, _ = sup.SpawnAndWait(context.Background(), delegation.ChildJob{
 			AgentID:   id,
 			AgentType: delegation.AgentTypeCode,
@@ -69,13 +71,42 @@ func startShutdownChild(t *testing.T, sup *delegation.Supervisor, id, worktree s
 	case <-time.After(5 * time.Second):
 		t.Fatal("child did not start")
 	}
+	return done
+}
+
+// stopShutdownChild registers a cleanup that releases a child blocked on release
+// and waits for its job to exit, so the job's worktree-use lock is released
+// before t.TempDir cleanup deletes the worktree. On Windows deleting a file with
+// an open handle fails. Register it after creating the worktree directory,
+// because cleanups run last in, first out.
+func stopShutdownChild(t *testing.T, release chan struct{}, done <-chan struct{}) {
+	t.Helper()
+	t.Cleanup(func() {
+		close(release)
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Error("shutdown child did not exit after release")
+		}
+	})
+}
+
+// shutdownWorktree returns an existing directory for startShutdownChild to
+// name as its worktree, so the supervisor's worktree existence check passes.
+func shutdownWorktree(t *testing.T, name string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
+	if err := os.MkdirAll(path, 0o755); err != nil {
+		t.Fatalf("create shutdown test worktree: %v", err)
+	}
+	return path
 }
 
 func TestRunInteractiveSessionShutsDownSupervisorBeforePruneAndClose(t *testing.T) {
 	stubTeaProgram(t)
 	var order orderLog
 	sup := delegation.NewSupervisor(delegation.SupervisorOptions{MaxParallel: 1})
-	startShutdownChild(t, sup, "child-1", "/wt/child-1", func(ctx context.Context) (tool.ExecutionResult, error) {
+	startShutdownChild(t, sup, "child-1", shutdownWorktree(t, "child-1"), func(ctx context.Context) (tool.ExecutionResult, error) {
 		<-ctx.Done()
 		order.add("child-stopped")
 		return tool.ExecutionResult{}, nil
@@ -159,11 +190,11 @@ func TestInteractiveWorktreeCleanupPlanUsesHostPolicyAndProtectedPaths(t *testin
 
 	supervisor := delegation.NewSupervisor(delegation.SupervisorOptions{MaxParallel: 1, JoinTimeout: 10 * time.Millisecond})
 	release := make(chan struct{})
-	t.Cleanup(func() { close(release) })
-	startShutdownChild(t, supervisor, "shutdown-protected", kept.Path, func(context.Context) (tool.ExecutionResult, error) {
+	done := startShutdownChild(t, supervisor, "shutdown-protected", kept.Path, func(context.Context) (tool.ExecutionResult, error) {
 		<-release
 		return tool.ExecutionResult{}, nil
 	})
+	stopShutdownChild(t, release, done)
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
 	_ = supervisor.Shutdown(shutdownCtx, delegation.CancelCauseSystem)
@@ -248,11 +279,12 @@ func gitInvocationLines(t *testing.T, raw []byte) []string {
 func TestSessionQuitSequenceHeadlessWarnsThroughEventsWithoutStderr(t *testing.T) {
 	sup := delegation.NewSupervisor(delegation.SupervisorOptions{MaxParallel: 1, JoinTimeout: 20 * time.Millisecond})
 	release := make(chan struct{})
-	t.Cleanup(func() { close(release) })
-	startShutdownChild(t, sup, "stuck", "/wt/headless", func(context.Context) (tool.ExecutionResult, error) {
+	headless := shutdownWorktree(t, "headless")
+	done := startShutdownChild(t, sup, "stuck", headless, func(context.Context) (tool.ExecutionResult, error) {
 		<-release
 		return tool.ExecutionResult{}, nil
 	})
+	stopShutdownChild(t, release, done)
 	var notes []string
 	rt := &cliRuntime{
 		events: evt.SinkFunc(func(event evt.Event) {
@@ -270,7 +302,7 @@ func TestSessionQuitSequenceHeadlessWarnsThroughEventsWithoutStderr(t *testing.T
 
 	found := false
 	for _, note := range notes {
-		if strings.Contains(note, "kept /wt/headless: sub-agent did not stop in time") {
+		if strings.Contains(note, "kept "+headless+": sub-agent did not stop in time") {
 			found = true
 		}
 	}
@@ -282,11 +314,12 @@ func TestSessionQuitSequenceHeadlessWarnsThroughEventsWithoutStderr(t *testing.T
 func TestPruneWorktreesOnExitReportsProtectedWorktrees(t *testing.T) {
 	sup := delegation.NewSupervisor(delegation.SupervisorOptions{MaxParallel: 1, JoinTimeout: 20 * time.Millisecond})
 	release := make(chan struct{})
-	t.Cleanup(func() { close(release) })
-	startShutdownChild(t, sup, "stuck", "/wt/stuck", func(context.Context) (tool.ExecutionResult, error) {
+	stuck := shutdownWorktree(t, "stuck")
+	done := startShutdownChild(t, sup, "stuck", stuck, func(context.Context) (tool.ExecutionResult, error) {
 		<-release
 		return tool.ExecutionResult{}, nil
 	})
+	stopShutdownChild(t, release, done)
 	var warnings []evt.Event
 	rt := &cliRuntime{
 		events:               evt.SinkFunc(func(e evt.Event) { warnings = append(warnings, e) }),
@@ -297,8 +330,8 @@ func TestPruneWorktreesOnExitReportsProtectedWorktrees(t *testing.T) {
 	rt.worktreeCleanup = plan
 
 	shutdownDelegation(context.Background(), rt, delegation.CancelCauseUser)
-	if got := protectedWorktrees(sup); !slices.Equal(got, []string{"/wt/stuck"}) {
-		t.Fatalf("protectedWorktrees() = %v, want [/wt/stuck]", got)
+	if got := protectedWorktrees(sup); !slices.Equal(got, []string{stuck}) {
+		t.Fatalf("protectedWorktrees() = %v, want [%s]", got, stuck)
 	}
 	if len(warnings) != 1 {
 		t.Fatalf("shutdown emitted %d warnings, want 1", len(warnings))
@@ -308,7 +341,7 @@ func TestPruneWorktreesOnExitReportsProtectedWorktrees(t *testing.T) {
 	cmd := &cobra.Command{}
 	cmd.SetErr(&stderr)
 	pruneWorktreesOnExitWith(context.Background(), cmd.ErrOrStderr(), nil, rt)
-	if want := "Kept /wt/stuck: sub-agent did not stop in time."; !strings.Contains(stderr.String(), want) {
+	if want := "Kept " + stuck + ": sub-agent did not stop in time."; !strings.Contains(stderr.String(), want) {
 		t.Fatalf("stderr = %q, want it to contain %q", stderr.String(), want)
 	}
 

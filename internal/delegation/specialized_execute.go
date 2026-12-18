@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"sync/atomic"
 
 	"github.com/luispabon/steiner/internal/agent"
@@ -124,6 +125,7 @@ func superviseDelegate(
 			began.Store(true)
 			return stampBorrowedWorktreeIdentity(cancelledBeforeStart(), spec.WorktreeFrom, deps.WorkDir)
 		},
+		OnExecuteSkipped: setupFailed,
 	}
 	if deps.AsyncSubAgents {
 		ticket, admission, err := deps.Supervisor.Spawn(ctx, job)
@@ -176,6 +178,13 @@ func runRegisteredDelegate(
 			return plan.worktree, nil
 		}
 	}
+	var setupOnce sync.Once
+	setupFailed := func() {
+		setupOnce.Do(func() {
+			sub.traceStore().removeAndClose(spec.AgentID)
+			cleanupRegistrationWorktreeHost(spec.AgentType, sub.WorkDir, plan.worktree, sub.HostGitOptions)
+		})
+	}
 	return superviseDelegate(ctx, sub, spec, plan.group, plan.worktree, prepare,
 		func(childCtx context.Context) (tool.ExecutionResult, error) {
 			return executeRegisteredDelegate(childCtx, sub, spec, plan, failureLabel, decorate)
@@ -184,10 +193,7 @@ func runRegisteredDelegate(
 			emitDelegateStarted(sub.Events, spec, plan.modelAlias, spec.AgentType)
 			return finishCancelledBeforeDispatch(sub, spec, plan, decorate)
 		},
-		func() {
-			sub.traceStore().removeAndClose(spec.AgentID)
-			cleanupRegistrationWorktreeHost(spec.AgentType, sub.WorkDir, plan.worktree, sub.HostGitOptions)
-		},
+		setupFailed,
 	)
 }
 
@@ -235,6 +241,7 @@ func executeRegisteredDelegate(
 
 	result = decorate(result)
 	result = applySpecializedWorktreeResult(spec.AgentType, result, worktree, plan.warnings, deps.WorkDir)
+	deps.Supervisor.releaseWorktreeUse(spec.AgentID)
 	applyFinalizeCancellationHost(deps.Events, deps.SessionStore, deps.ActiveController, deps.WorkDir, spec.AgentID, &result, deps.HostGitOptions)
 	return result, nil
 }
@@ -259,6 +266,7 @@ func finishCancelledBeforeDispatch(
 	if plan.ready() && deps.SessionStore != nil && deps.SessionStore.Save(&ChildSession{Spec: spec, Request: plan.req, Remediation: plan.remediation, RunSeq: 1}) {
 		markResultPersisted(&result)
 	}
+	deps.Supervisor.releaseWorktreeUse(spec.AgentID)
 	applyFinalizeCancellationHost(deps.Events, deps.SessionStore, deps.ActiveController, deps.WorkDir, spec.AgentID, &result, deps.HostGitOptions)
 	emitDelegateCancelled(deps.Events, spec, spec.AgentType)
 	return result

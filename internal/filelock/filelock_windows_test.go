@@ -19,18 +19,27 @@ import (
 )
 
 const helperEnv = "STEINER_FILELOCK_HELPER"
+const helperModeEnv = "STEINER_FILELOCK_HELPER_MODE"
 
 func TestWindowsLockHelper(t *testing.T) {
 	path := os.Getenv(helperEnv)
 	if path == "" {
 		return
 	}
-	lock, err := Acquire(context.Background(), path)
+	var (
+		lock *Lock
+		err  error
+	)
+	if os.Getenv(helperModeEnv) == "shared" {
+		lock, err = AcquireShared(context.Background(), path)
+	} else {
+		lock, err = Acquire(context.Background(), path)
+	}
 	if err != nil {
-		t.Fatalf("Acquire() error = %v", err)
+		t.Fatalf("helper acquire error = %v", err)
 	}
 	if lock.Unsupported() {
-		t.Fatal("Acquire() returned unsupported lock")
+		t.Fatal("helper acquire returned unsupported lock")
 	}
 	if _, err := io.WriteString(os.Stdout, "locked\n"); err != nil {
 		t.Fatal(err)
@@ -83,7 +92,7 @@ func TestWindowsUnsupportedLockClosesFile(t *testing.T) {
 
 	t.Run("unsupported result releases the file", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "index.json.lock")
-		lock, err := acquireWindows(context.Background(), path, func(windows.Handle, uint32, uint32, uint32, uint32, *windows.Overlapped) error {
+		lock, err := acquireWindows(context.Background(), path, lockExclusive, func(windows.Handle, uint32, uint32, uint32, uint32, *windows.Overlapped) error {
 			return windows.ERROR_NOT_SUPPORTED
 		})
 		if err != nil {
@@ -149,7 +158,7 @@ func TestWindowsAcquireLockErrorMapping(t *testing.T) {
 				ctx = expired
 			}
 			calls := 0
-			lock, err := acquireWindows(ctx, path, func(h windows.Handle, flags, reserved, low, high uint32, overlapped *windows.Overlapped) error {
+			lock, err := acquireWindows(ctx, path, lockExclusive, func(h windows.Handle, flags, reserved, low, high uint32, overlapped *windows.Overlapped) error {
 				calls++
 				if test.lockErr != nil {
 					return test.lockErr
@@ -344,7 +353,7 @@ func TestWindowsTryAcquireExistingLockErrorMapping(t *testing.T) {
 // lock another process holds, then takes it once that process releases.
 func TestWindowsTryAcquireExistingSeesSubprocessHolder(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "index.json.lock")
-	_, stdin, lines, done := startWindowsHolder(t, path)
+	_, stdin, lines, done := startWindowsHolder(t, path, "exclusive")
 
 	lock, err := TryAcquireExisting(path)
 	if !errors.Is(err, ErrLocked) {
@@ -394,12 +403,12 @@ func TestWindowsTryAcquireExistingSeesSubprocessHolder(t *testing.T) {
 	}
 }
 
-func startWindowsHolder(t *testing.T, path string) (*exec.Cmd, io.WriteCloser, <-chan string, <-chan error) {
+func startWindowsHolder(t *testing.T, path, mode string) (*exec.Cmd, io.WriteCloser, <-chan string, <-chan error) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestWindowsLockHelper$")
-	cmd.Env = append(os.Environ(), helperEnv+"="+path)
+	cmd.Env = append(os.Environ(), helperEnv+"="+path, helperModeEnv+"="+mode)
 	stdout, stdoutWriter, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
@@ -460,7 +469,7 @@ func startWindowsHolder(t *testing.T, path string) (*exec.Cmd, io.WriteCloser, <
 
 func TestWindowsSubprocessExclusionCancellationHandoffAndTermination(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "index.json.lock")
-	_, stdin, lines, done := startWindowsHolder(t, path)
+	_, stdin, lines, done := startWindowsHolder(t, path, "exclusive")
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
 	if _, err := Acquire(ctx, path); err == nil {
@@ -473,7 +482,7 @@ func TestWindowsSubprocessExclusionCancellationHandoffAndTermination(t *testing.
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		lock, err := acquireWindows(ctx, path, func(h windows.Handle, flags, reserved, low, high uint32, overlapped *windows.Overlapped) error {
+		lock, err := acquireWindows(ctx, path, lockExclusive, func(h windows.Handle, flags, reserved, low, high uint32, overlapped *windows.Overlapped) error {
 			err := windows.LockFileEx(h, flags, reserved, low, high, overlapped)
 			if errors.Is(err, windows.ERROR_LOCK_VIOLATION) {
 				select {
@@ -525,7 +534,7 @@ func TestWindowsSubprocessExclusionCancellationHandoffAndTermination(t *testing.
 		t.Fatal("holder process did not finish")
 	}
 
-	terminated, termIn, _, termDone := startWindowsHolder(t, path)
+	terminated, termIn, _, termDone := startWindowsHolder(t, path, "exclusive")
 	if err := terminated.Process.Kill(); err != nil {
 		t.Fatal(err)
 	}

@@ -136,12 +136,12 @@ func TestPruneCodeWorktree_CaseVariantPath(t *testing.T) {
 		t.Fatalf("test invariant: upper-cased relID %q equals original", relID)
 	}
 
-	removed, err := PruneCodeWorktreeWithHostGit(ctx, repo, upperRelID, HostGitOptions{Env: os.Environ()})
+	result, err := PruneCodeWorktreeWithHostGit(ctx, repo, upperRelID, HostGitOptions{Env: os.Environ()})
 	if runtime.GOOS == "windows" {
 		if err != nil {
 			t.Fatalf("prune with case-variant relID: %v", err)
 		}
-		if !removed {
+		if !result.Removed {
 			t.Fatal("prune with case-variant relID reported removed=false")
 		}
 		if _, err := os.Stat(wt.Path); !os.IsNotExist(err) {
@@ -153,7 +153,7 @@ func TestPruneCodeWorktree_CaseVariantPath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("prune with case-variant relID: %v", err)
 	}
-	if removed {
+	if result.Removed {
 		t.Fatal("prune matched a case-variant relID on a case-sensitive host")
 	}
 	if _, err := os.Stat(wt.Path); err != nil {

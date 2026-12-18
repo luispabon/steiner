@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/luispabon/steiner/internal/delegation"
+	"github.com/luispabon/steiner/internal/filelock"
 )
 
 func TestWorktreesCommandHelpCoversDocumentorWorktrees(t *testing.T) {
@@ -183,6 +184,196 @@ func TestWorktreesPruneSingle(t *testing.T) {
 
 	if len(remainingWorktrees) > 0 && !strings.Contains(remainingWorktrees[0].Path, "test-agent-2") {
 		t.Errorf("expected test-agent-2 to remain, got: %s", remainingWorktrees[0].Path)
+	}
+}
+
+func TestWorktreesPruneSkipsInUseWorktree(t *testing.T) {
+	repo, cleanup := setupTestRepo(t)
+	defer cleanup()
+	wt := plantWorktree(t, repo, filepath.Join(plantedBranchSegment, "busy-agent"))
+	base, err := delegation.WorktreeBase(repo)
+	if err != nil {
+		t.Fatalf("resolve worktree base: %v", err)
+	}
+	relID, err := filepath.Rel(base, wt.Path)
+	if err != nil {
+		t.Fatalf("extract relID: %v", err)
+	}
+	lock, err := filelock.AcquireShared(context.Background(), wt.Path+".lock")
+	if err != nil {
+		t.Fatalf("hold shared use lock: %v", err)
+	}
+	defer func() { _ = lock.Release() }()
+
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("get current directory: %v", err)
+	}
+	defer func() { _ = os.Chdir(cwd) }()
+	if err := os.Chdir(repo); err != nil {
+		t.Fatalf("chdir to repo: %v", err)
+	}
+
+	cmd := newWorktreesCommand(&cliFlags{})
+	cmd.SetArgs([]string{"--prune", relID})
+	var out, errOut bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&errOut)
+	if err := cmd.Execute(); err == nil {
+		t.Fatal("prune of an in-use worktree succeeded, want non-zero error")
+	}
+	wantErr := fmt.Sprintf("skipped worktree %s: in use by a running steiner session", relID)
+	if !strings.Contains(errOut.String(), wantErr) {
+		t.Errorf("stderr = %q, want %q", errOut.String(), wantErr)
+	}
+	if out.Len() != 0 {
+		t.Errorf("stdout = %q, want empty", out.String())
+	}
+	if _, err := os.Stat(wt.Path); err != nil {
+		t.Errorf("in-use worktree was removed: %v", err)
+	}
+}
+
+func TestWorktreesPruneAllReportsSkippedInUseWorktree(t *testing.T) {
+	repo, cleanup := setupTestRepo(t)
+	defer cleanup()
+	locked := plantWorktree(t, repo, filepath.Join(plantedBranchSegment, "locked-agent"))
+	plantWorktree(t, repo, filepath.Join(plantedBranchSegment, "free-agent"))
+	base, err := delegation.WorktreeBase(repo)
+	if err != nil {
+		t.Fatalf("resolve worktree base: %v", err)
+	}
+	lockedRelID, err := filepath.Rel(base, locked.Path)
+	if err != nil {
+		t.Fatalf("extract relID: %v", err)
+	}
+	lock, err := filelock.AcquireShared(context.Background(), locked.Path+".lock")
+	if err != nil {
+		t.Fatalf("hold shared use lock: %v", err)
+	}
+	defer func() { _ = lock.Release() }()
+
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("get current directory: %v", err)
+	}
+	defer func() { _ = os.Chdir(cwd) }()
+	if err := os.Chdir(repo); err != nil {
+		t.Fatalf("chdir to repo: %v", err)
+	}
+
+	cmd := newWorktreesCommand(&cliFlags{})
+	cmd.SetArgs([]string{"--prune-all"})
+	var out, errOut bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&errOut)
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("prune-all with skips failed: %v", err)
+	}
+	if !strings.Contains(out.String(), "removed 1 worktree(s)") {
+		t.Errorf("stdout = %q, want 'removed 1 worktree(s)'", out.String())
+	}
+	wantErr := fmt.Sprintf("skipped %s: in use by a running steiner session", lockedRelID)
+	if !strings.Contains(errOut.String(), wantErr) {
+		t.Errorf("stderr = %q, want %q", errOut.String(), wantErr)
+	}
+	if _, err := os.Stat(locked.Path); err != nil {
+		t.Errorf("in-use worktree was removed: %v", err)
+	}
+}
+
+func TestWorktreesPruneReportsLockCheckFailure(t *testing.T) {
+	repo, cleanup := setupTestRepo(t)
+	defer cleanup()
+	wt := plantWorktree(t, repo, filepath.Join(plantedBranchSegment, "unverified-agent"))
+	base, err := delegation.WorktreeBase(repo)
+	if err != nil {
+		t.Fatalf("resolve worktree base: %v", err)
+	}
+	relID, err := filepath.Rel(base, wt.Path)
+	if err != nil {
+		t.Fatalf("extract relID: %v", err)
+	}
+	if err := os.Mkdir(wt.Path+".lock", 0o755); err != nil {
+		t.Fatalf("create lock-path directory: %v", err)
+	}
+
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("get current directory: %v", err)
+	}
+	defer func() { _ = os.Chdir(cwd) }()
+	if err := os.Chdir(repo); err != nil {
+		t.Fatalf("chdir to repo: %v", err)
+	}
+
+	cmd := newWorktreesCommand(&cliFlags{})
+	cmd.SetArgs([]string{"--prune", relID})
+	var out, errOut bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&errOut)
+	if err := cmd.Execute(); err == nil {
+		t.Fatal("prune whose lock check failed succeeded, want non-zero error")
+	}
+	wantErr := fmt.Sprintf("skipped worktree %s: could not check whether it is in use: ", relID)
+	if !strings.Contains(errOut.String(), wantErr) {
+		t.Errorf("stderr = %q, want prefix %q", errOut.String(), wantErr)
+	}
+	if out.Len() != 0 {
+		t.Errorf("stdout = %q, want empty", out.String())
+	}
+	if _, err := os.Stat(wt.Path); err != nil {
+		t.Errorf("unverified worktree was removed: %v", err)
+	}
+}
+
+func TestWorktreesPruneWarnsWhenProtectionUnavailable(t *testing.T) {
+	original := pruneCodeWorktree
+	t.Cleanup(func() { pruneCodeWorktree = original })
+	pruneCodeWorktree = func(context.Context, string, string) (delegation.PruneResult, error) {
+		return delegation.PruneResult{Removed: true, Unprotected: true}, nil
+	}
+
+	cmd := newWorktreesCommand(&cliFlags{})
+	cmd.SetArgs([]string{"--prune", "unprotected-id"})
+	var out, errOut bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&errOut)
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("prune with degraded locking failed: %v", err)
+	}
+	wantWarn := "warning: in-use protection unavailable on this filesystem; removing anyway"
+	if !strings.Contains(errOut.String(), wantWarn) {
+		t.Errorf("stderr = %q, want %q", errOut.String(), wantWarn)
+	}
+	if !strings.Contains(out.String(), "removed worktree: unprotected-id") {
+		t.Errorf("stdout = %q, want the removal message", out.String())
+	}
+}
+
+func TestWorktreesPruneAllReportsUnverifiedWorktree(t *testing.T) {
+	original := pruneAllCodeWorktrees
+	t.Cleanup(func() { pruneAllCodeWorktrees = original })
+	pruneAllCodeWorktrees = func(context.Context, string) (delegation.PruneAllResult, error) {
+		return delegation.PruneAllResult{
+			Removed:    1,
+			Unverified: []string{"unverified-id"},
+		}, nil
+	}
+
+	cmd := newWorktreesCommand(&cliFlags{})
+	cmd.SetArgs([]string{"--prune-all"})
+	var out, errOut bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&errOut)
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("prune-all with an unverified skip failed: %v", err)
+	}
+	if !strings.Contains(out.String(), "removed 1 worktree(s)") {
+		t.Errorf("stdout = %q, want 'removed 1 worktree(s)'", out.String())
+	}
+	if want := "skipped unverified-id: could not check whether it is in use"; !strings.Contains(errOut.String(), want) {
+		t.Errorf("stderr = %q, want %q", errOut.String(), want)
 	}
 }
 

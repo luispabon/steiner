@@ -67,6 +67,11 @@ type ChildJob struct {
 	Prepare                func(childCtx context.Context) (CodeWorktree, error)
 	Execute                func(childCtx context.Context) (tool.ExecutionResult, error)
 	OnCancelledBeforeStart func() tool.ExecutionResult
+	// OnExecuteSkipped, when set, runs when Prepare succeeded but the
+	// supervisor cannot start Execute (for example the worktree vanished or is
+	// being removed). It releases resources Prepare opened, such as the
+	// tool-call trace writer, before the job result is delivered.
+	OnExecuteSkipped func()
 }
 
 type jobPhase uint8
@@ -127,6 +132,9 @@ type jobState struct {
 	group       *jobGroup
 	completion  *agent.SubAgentCompletion
 	finalOutput string
+	// releaseWorktreeUse drops this job's shared worktree-use lock; nil until
+	// the job holds one. Guarded by Supervisor.mu.
+	releaseWorktreeUse func()
 	// outputRun is the run generation of this job's output record; zero when
 	// the job recorded none. runSeq is the child session's run sequence, set
 	// when the job starts.
@@ -308,10 +316,41 @@ func (s *Supervisor) execute(state *jobState) (tool.ExecutionResult, error) {
 		state.registered = err == nil
 		s.mu.Unlock()
 		if err != nil {
+			s.notifyExecuteSkipped(state)
 			return tool.ExecutionResult{}, err
 		}
 	}
+	if err := s.holdWorktreeUse(state); err != nil {
+		if s.jobCancelled(state) && state.job.OnCancelledBeforeStart != nil {
+			// A job cancelled while waiting for its use lock never reached its
+			// own cancel path; run it so discard cleanup and the cancelled
+			// result match a cancel during Execute.
+			return state.job.OnCancelledBeforeStart(), nil
+		}
+		s.notifyExecuteSkipped(state)
+		return tool.ExecutionResult{}, err
+	}
+	defer s.releaseJobWorktreeUse(state)
 	return state.job.Execute(state.childCtx)
+}
+
+// notifyExecuteSkipped runs the job's cleanup for a run that never reached
+// Execute, synchronously before the result is delivered, so resources Prepare
+// opened (such as the tool-call trace writer) are not left open.
+func (s *Supervisor) notifyExecuteSkipped(state *jobState) {
+	if state.job.OnExecuteSkipped != nil {
+		state.job.OnExecuteSkipped()
+	}
+}
+
+// jobCancelled reports whether cancellation was requested for state.
+func (s *Supervisor) jobCancelled(state *jobState) bool {
+	if state.childCtx.Err() != nil {
+		return true
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return state.cause != CancelCauseNone
 }
 
 // finishCancelled completes a job that was cancelled while queued. The caller

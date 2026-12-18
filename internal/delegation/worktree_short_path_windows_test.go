@@ -148,11 +148,11 @@ func TestWorktreeShortPathRoot_Prune(t *testing.T) {
 	if err != nil {
 		t.Fatalf("provision worktree under short root: %v", err)
 	}
-	removed, err := PruneCodeWorktree(ctx, shortRoot, worktreeRelID(t, longRoot, provisioned.Path))
+	result, err := PruneCodeWorktree(ctx, shortRoot, worktreeRelID(t, longRoot, provisioned.Path))
 	if err != nil {
 		t.Fatalf("prune worktree via short root: %v", err)
 	}
-	if !removed {
+	if !result.Removed {
 		t.Fatal("prune via short root reported removed=false")
 	}
 	if _, err := os.Stat(provisioned.Path); !os.IsNotExist(err) {

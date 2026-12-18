@@ -30,7 +30,12 @@ func pruneCodeWorktreeWithHostGit(projectRoot string, worktree CodeWorktree, opt
 
 	cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), cancellationCleanupTimeout)
 	defer cleanupCancel()
-	return PruneCodeWorktreeWithHostGit(cleanupCtx, root, relID, options)
+	worktreeMu.Lock()
+	defer worktreeMu.Unlock()
+	// In-process discard relies on the Supervisor's shared worktree-use lock
+	// instead of the CLI exclusive check, so the job's own lock cannot block
+	// its discard; the prune core still deletes the lock file after removal.
+	return pruneCodeWorktreeLockedHost(cleanupCtx, root, relID, options)
 }
 
 func applyFinalizeCancellationHost(events evt.EventSink, store *SessionStore, controller *ActiveController, projectRoot, agentID string, result *tool.ExecutionResult, options HostGitOptions) {

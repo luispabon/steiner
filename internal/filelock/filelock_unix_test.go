@@ -143,7 +143,7 @@ func TestAcquireDegradesWhenLockingUnsupported(t *testing.T) {
 			flock := func(int, int) error { return tt.err }
 
 			for attempt := 1; attempt <= 2; attempt++ {
-				lock, err := acquire(context.Background(), path, flock)
+				lock, err := acquire(context.Background(), path, lockExclusive, flock)
 				if err != nil {
 					t.Fatalf("acquire() attempt %d error = %v, want no error for an unsupported lock", attempt, err)
 				}
@@ -170,7 +170,7 @@ func TestWarningSurvivesAnUnreadUnsupportedLock(t *testing.T) {
 	flock := func(int, int) error { return unix.EOPNOTSUPP }
 
 	// First caller acquires an unsupported lock and cannot surface it.
-	first, err := acquire(context.Background(), path, flock)
+	first, err := acquire(context.Background(), path, lockExclusive, flock)
 	if err != nil {
 		t.Fatalf("first acquire() error = %v", err)
 	}
@@ -178,7 +178,7 @@ func TestWarningSurvivesAnUnreadUnsupportedLock(t *testing.T) {
 		t.Errorf("first Release() error = %v", err)
 	}
 
-	second, err := acquire(context.Background(), path, flock)
+	second, err := acquire(context.Background(), path, lockExclusive, flock)
 	if err != nil {
 		t.Fatalf("second acquire() error = %v", err)
 	}
@@ -212,7 +212,7 @@ func TestWarningEmptyForHeldLock(t *testing.T) {
 
 func TestAcquireReturnsOtherLockErrors(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "index.json.lock")
-	lock, err := acquire(context.Background(), path, func(int, int) error { return unix.EIO })
+	lock, err := acquire(context.Background(), path, lockExclusive, func(int, int) error { return unix.EIO })
 	if !errors.Is(err, unix.EIO) {
 		t.Fatalf("acquire() error = %v, want it to wrap EIO", err)
 	}

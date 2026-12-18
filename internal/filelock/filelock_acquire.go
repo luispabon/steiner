@@ -17,9 +17,9 @@ const retryInterval = 10 * time.Millisecond
 // platform attempt until it acquires the lock, fails, degrades, or ctx is done.
 // It closes the file on every path that returns no Lock.
 func acquireWith(ctx context.Context, path string, attempt func(*os.File) (lockOutcome, func() error, error)) (*Lock, error) {
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	file, err := openLockFile(path, true)
 	if err != nil {
-		return nil, fmt.Errorf("open lock file: %w", err)
+		return nil, err
 	}
 	for {
 		outcome, unlock, lockErr := attempt(file)

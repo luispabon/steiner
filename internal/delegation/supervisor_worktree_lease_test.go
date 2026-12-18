@@ -58,7 +58,7 @@ func (c *leaseTestChild) spawn(t *testing.T, s *Supervisor) SpawnTicket {
 }
 
 func borrowSrc() *BorrowedWorktree {
-	return &BorrowedWorktree{SourceAgentID: "src", Path: "/wt/src", Branch: "delegate/src"}
+	return &BorrowedWorktree{SourceAgentID: "src", Path: testWorktreeDir("src"), Branch: "delegate/src"}
 }
 
 func assertBorrowRejected(t *testing.T, s *Supervisor, job ChildJob, wantMsg string) {
@@ -405,7 +405,11 @@ func TestSupervisorWorktreeLeaseProtectsBorrowedPaths(t *testing.T) {
 	s, _ := newTestSupervisor(3, 0)
 	defer s.Shutdown(context.Background(), CancelCauseSystem)
 	owned := newLeaseTestChild("owner", nil)
-	owned.job.Worktree = CodeWorktree{Path: filepath.Join(root, "wt-owner"), Branch: "delegate/owner"}
+	ownedPath := filepath.Join(root, "wt-owner")
+	if err := os.MkdirAll(ownedPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	owned.job.Worktree = CodeWorktree{Path: ownedPath, Branch: "delegate/owner"}
 	c1 := newLeaseTestChild("borrow-1", &BorrowedWorktree{SourceAgentID: "src-1", Path: borrowedPath, Branch: "delegate/src"})
 	c2 := newLeaseTestChild("borrow-2", &BorrowedWorktree{SourceAgentID: "src-2", Path: alias, Branch: "delegate/src"})
 	owned.spawn(t, s)
