@@ -1206,6 +1206,18 @@ func TestClaudeSubFingerprintLaunchProfile(t *testing.T) {
 	if legacy := hex.EncodeToString(sum[:]); got == legacy {
 		t.Errorf("fingerprint = legacy digest %q, want launch profile included", got)
 	}
+	rawProfile1, err := json.Marshal(struct {
+		SystemPrompt  string     `json:"system_prompt"`
+		Tools         []ToolSpec `json:"tools"`
+		LaunchProfile int        `json:"launch_profile"`
+	}{prompt, tools, 1})
+	if err != nil {
+		t.Fatalf("marshal profile-1 fingerprint: %v", err)
+	}
+	sumProfile1 := sha256.Sum256(rawProfile1)
+	if profile1 := hex.EncodeToString(sumProfile1[:]); got == profile1 {
+		t.Errorf("fingerprint = launch profile 1 digest %q, want current launch profile %d included", got, claudeSubLaunchProfile)
+	}
 }
 
 func TestClaudeSubSyncUserBlocks(t *testing.T) {

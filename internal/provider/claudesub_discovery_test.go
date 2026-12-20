@@ -28,7 +28,7 @@ func claudeSubStubDiscovery(t *testing.T, conn claudeSubConn) {
 	oldLocate := claudeSubDiscoveryLocate
 	oldSpawn := claudeSubDiscoverySpawn
 	claudeSubDiscoveryLocate = func(context.Context) (claudeSubCLI, error) {
-		return claudeSubCLI{Path: "/fake/claude", Version: "2.1.294"}, nil
+		return claudeSubCLI{Path: "/fake/claude", Version: "2.1.299"}, nil
 	}
 	claudeSubDiscoverySpawn = func(context.Context, string, []string, []string, string) (claudeSubConn, error) {
 		return conn, nil

@@ -28,9 +28,10 @@ func TestClaudeSubSessionEnvLaunchOverrides(t *testing.T) {
 		"CLAUDE_CODE_TOTAL_TOKENS_REMINDER=off",
 		"CLAUDE_CODE_TODO_REMINDER_MODE=off",
 		"CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS=1",
+		"CLAUDE_CODE_DISABLE_FILE_MENTIONS=1",
 	}
-	stale := []string{"CLAUDE_CODE_DISABLE_AUTO_MEMORY=0", "CLAUDE_CODE_TODO_REMINDER_MODE=on"}
-	base := []string{"HOME=/h", stale[0], stale[1]}
+	stale := []string{"CLAUDE_CODE_DISABLE_AUTO_MEMORY=0", "CLAUDE_CODE_TODO_REMINDER_MODE=on", "CLAUDE_CODE_DISABLE_FILE_MENTIONS=0"}
+	base := append([]string{"HOME=/h"}, stale...)
 	for _, tc := range []struct {
 		name   string
 		bytes  int
