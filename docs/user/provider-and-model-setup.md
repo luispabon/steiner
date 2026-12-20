@@ -263,7 +263,7 @@ See the [usage dashboard](usage.md#usage-dashboard) for Codex quota information.
 
 #### Claude subscription
 
-Steiner runs your signed-in `claude` CLI as a subprocess, using your Claude Code login rather than an API key. Install Claude Code with `claude` version `2.1.294` or later on `PATH`, and sign in with `claude auth login --claudeai`. Steiner accepts a first-party claude.ai login.
+Steiner runs your signed-in `claude` CLI as a subprocess, using your Claude Code login rather than an API key. Install Claude Code with `claude` version `2.1.299` or later on `PATH`, and sign in with `claude auth login --claudeai`. Steiner accepts a first-party claude.ai login.
 
 Configure the provider:
 

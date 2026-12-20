@@ -36,26 +36,27 @@ func TestClaudeSubLocateCLI(t *testing.T) {
 		wantVer  string
 	}{
 		{name: "missing CLI", lookPath: func(string) (string, error) { return "", errors.New("executable file not found in $PATH") }, wantErr: "claude CLI not found on PATH: install Claude Code, then run `claude auth login`"},
-		{name: "version below minimum", version: "2.1.200 (Claude Code)", wantErr: "claude CLI 2.1.200 is too old: claude_subscription needs 2.1.294 or newer (run `claude update`)"},
-		{name: "version equal to minimum", version: "2.1.294 (Claude Code)", auth: authOK, wantPath: "/usr/local/bin/claude", wantVer: "2.1.294"},
+		{name: "version below minimum", version: "2.1.200 (Claude Code)", wantErr: "claude CLI 2.1.200 is too old: claude_subscription needs 2.1.299 or newer (run `claude update`)"},
+		{name: "version just below minimum", version: "2.1.298 (Claude Code)", wantErr: "claude CLI 2.1.298 is too old: claude_subscription needs 2.1.299 or newer (run `claude update`)"},
+		{name: "version equal to minimum", version: "2.1.299 (Claude Code)", auth: authOK, wantPath: "/usr/local/bin/claude", wantVer: "2.1.299"},
 		{name: "version above minimum", version: "2.2.0", auth: authOK, wantPath: "/usr/local/bin/claude", wantVer: "2.2.0"},
 		{name: "version unparsable", version: "unknown build", wantErr: "could not parse claude CLI version"},
 		{name: "version command fails", run: func(context.Context, string, ...string) ([]byte, error) { return nil, errors.New("boom") }, wantErr: "run claude --version"},
 		{name: "auth status command fails", run: func(_ context.Context, _ string, args ...string) ([]byte, error) {
 			if args[0] == "--version" {
-				return []byte("2.1.294"), nil
+				return []byte("2.1.299"), nil
 			}
 			return nil, errors.New("auth boom")
 		}, wantErr: "run claude auth status"},
-		{name: "not signed in", version: "2.1.294", run: func(_ context.Context, _ string, args ...string) ([]byte, error) {
+		{name: "not signed in", version: "2.1.299", run: func(_ context.Context, _ string, args ...string) ([]byte, error) {
 			if args[0] == "--version" {
-				return []byte("2.1.294"), nil
+				return []byte("2.1.299"), nil
 			}
 			return []byte(`{"loggedIn":false}`), claudeSubTestExitError{code: 1}
 		}, wantErr: "claude CLI is signed out: run `claude auth login --claudeai` in a terminal"},
-		{name: "API key auth", version: "2.1.294", auth: `{"loggedIn":true,"authMethod":"api_key","apiProvider":"firstParty"}`, wantErr: "claude CLI is signed in with api_key/firstParty, not a Claude subscription: use the anthropic provider with an API key instead, or run `claude auth login --claudeai`"},
-		{name: "bedrock api provider", version: "2.1.294", auth: `{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"bedrock"}`, wantErr: "claude CLI is signed in with claude.ai/bedrock, not a Claude subscription: use the anthropic provider with an API key instead, or run `claude auth login --claudeai`"},
-		{name: "auth status not json", version: "2.1.294", auth: "not json", wantErr: "parse claude auth status"},
+		{name: "API key auth", version: "2.1.299", auth: `{"loggedIn":true,"authMethod":"api_key","apiProvider":"firstParty"}`, wantErr: "claude CLI is signed in with api_key/firstParty, not a Claude subscription: use the anthropic provider with an API key instead, or run `claude auth login --claudeai`"},
+		{name: "bedrock api provider", version: "2.1.299", auth: `{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"bedrock"}`, wantErr: "claude CLI is signed in with claude.ai/bedrock, not a Claude subscription: use the anthropic provider with an API key instead, or run `claude auth login --claudeai`"},
+		{name: "auth status not json", version: "2.1.299", auth: "not json", wantErr: "parse claude auth status"},
 		{name: "valid claude.ai firstParty login", version: "2.3.10", auth: authOK, wantPath: "/usr/local/bin/claude", wantVer: "2.3.10"},
 	}
 	for _, tc := range tests {
@@ -97,7 +98,7 @@ func TestClaudeSubSignedOutExitOneKeepsStdout(t *testing.T) {
 	const signedOut = `{"loggedIn":false}`
 	run := func(_ context.Context, _ string, args ...string) ([]byte, error) {
 		if len(args) == 1 {
-			return []byte("2.1.294"), nil
+			return []byte("2.1.299"), nil
 		}
 		return []byte(signedOut), claudeSubTestExitError{code: 1}
 	}
@@ -144,7 +145,7 @@ func TestClaudeSubFreshAuthStatusExitZeroFalseIsSignedOut(t *testing.T) {
 
 func TestClaudeSubChildEnv(t *testing.T) {
 	base := []string{"PATH=/usr/bin:/bin", "ANTHROPIC_API_KEY=sk-secret", "ANTHROPIC_AUTH_TOKEN=auth-token", "CLAUDE_CODE_OAUTH_TOKEN=oauth-token", "CLAUDE_CODE_ENTRYPOINT=cli", "HOME=/home/user"}
-	want := []string{"PATH=/usr/bin:/bin", "HOME=/home/user", "CLAUDE_CODE_DISABLE_FAST_MODE=1", "CLAUDE_CODE_RETRY_WATCHDOG=0", "MAX_MCP_OUTPUT_TOKENS=32768", "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1", "CLAUDE_CODE_DISABLE_CLAUDE_MDS=1", "CLAUDE_CODE_SILENT_TURN_REMINDER=0", "CLAUDE_CODE_TOTAL_TOKENS_REMINDER=off", "CLAUDE_CODE_TODO_REMINDER_MODE=off", "CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS=1"}
+	want := []string{"PATH=/usr/bin:/bin", "HOME=/home/user", "CLAUDE_CODE_DISABLE_FAST_MODE=1", "CLAUDE_CODE_RETRY_WATCHDOG=0", "MAX_MCP_OUTPUT_TOKENS=32768", "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1", "CLAUDE_CODE_DISABLE_CLAUDE_MDS=1", "CLAUDE_CODE_SILENT_TURN_REMINDER=0", "CLAUDE_CODE_TOTAL_TOKENS_REMINDER=off", "CLAUDE_CODE_TODO_REMINDER_MODE=off", "CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS=1", "CLAUDE_CODE_DISABLE_FILE_MENTIONS=1"}
 	if got := claudeSubChildEnv(base, 65536); !reflect.DeepEqual(got, want) {
 		t.Fatalf("claudeSubChildEnv() = %#v, want %#v", got, want)
 	}
@@ -180,49 +181,61 @@ func TestClaudeSubChildEnvFold(t *testing.T) {
 			name:     "exact mode strips exact names",
 			base:     []string{"PATH=/bin", "ANTHROPIC_API_KEY=sk-1", "CLAUDE_CODE_ENTRYPOINT=cli"},
 			foldCase: false,
-			want:     []string{"PATH=/bin", "CLAUDE_CODE_DISABLE_FAST_MODE=1", "CLAUDE_CODE_RETRY_WATCHDOG=0", "MAX_MCP_OUTPUT_TOKENS=32768", "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1", "CLAUDE_CODE_DISABLE_CLAUDE_MDS=1", "CLAUDE_CODE_SILENT_TURN_REMINDER=0", "CLAUDE_CODE_TOTAL_TOKENS_REMINDER=off", "CLAUDE_CODE_TODO_REMINDER_MODE=off", "CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS=1"},
+			want:     []string{"PATH=/bin", "CLAUDE_CODE_DISABLE_FAST_MODE=1", "CLAUDE_CODE_RETRY_WATCHDOG=0", "MAX_MCP_OUTPUT_TOKENS=32768", "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1", "CLAUDE_CODE_DISABLE_CLAUDE_MDS=1", "CLAUDE_CODE_SILENT_TURN_REMINDER=0", "CLAUDE_CODE_TOTAL_TOKENS_REMINDER=off", "CLAUDE_CODE_TODO_REMINDER_MODE=off", "CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS=1", "CLAUDE_CODE_DISABLE_FILE_MENTIONS=1"},
 		},
 		{
 			name:     "exact mode keeps case variants",
 			base:     []string{"Anthropic_Api_Key=sk-1", "anthropic_auth_token=t-1", "Max_Mcp_Output_Tokens=7"},
 			foldCase: false,
-			want:     []string{"Anthropic_Api_Key=sk-1", "anthropic_auth_token=t-1", "Max_Mcp_Output_Tokens=7", "CLAUDE_CODE_DISABLE_FAST_MODE=1", "CLAUDE_CODE_RETRY_WATCHDOG=0", "MAX_MCP_OUTPUT_TOKENS=32768", "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1", "CLAUDE_CODE_DISABLE_CLAUDE_MDS=1", "CLAUDE_CODE_SILENT_TURN_REMINDER=0", "CLAUDE_CODE_TOTAL_TOKENS_REMINDER=off", "CLAUDE_CODE_TODO_REMINDER_MODE=off", "CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS=1"},
+			want:     []string{"Anthropic_Api_Key=sk-1", "anthropic_auth_token=t-1", "Max_Mcp_Output_Tokens=7", "CLAUDE_CODE_DISABLE_FAST_MODE=1", "CLAUDE_CODE_RETRY_WATCHDOG=0", "MAX_MCP_OUTPUT_TOKENS=32768", "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1", "CLAUDE_CODE_DISABLE_CLAUDE_MDS=1", "CLAUDE_CODE_SILENT_TURN_REMINDER=0", "CLAUDE_CODE_TOTAL_TOKENS_REMINDER=off", "CLAUDE_CODE_TODO_REMINDER_MODE=off", "CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS=1", "CLAUDE_CODE_DISABLE_FILE_MENTIONS=1"},
 		},
 		{
 			name:     "exact mode replaces forced names exactly",
 			base:     []string{"CLAUDE_CODE_DISABLE_FAST_MODE=0", "claude_code_retry_watchdog=0", "HOME=/h"},
 			foldCase: false,
-			want:     []string{"claude_code_retry_watchdog=0", "HOME=/h", "CLAUDE_CODE_DISABLE_FAST_MODE=1", "CLAUDE_CODE_RETRY_WATCHDOG=0", "MAX_MCP_OUTPUT_TOKENS=32768", "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1", "CLAUDE_CODE_DISABLE_CLAUDE_MDS=1", "CLAUDE_CODE_SILENT_TURN_REMINDER=0", "CLAUDE_CODE_TOTAL_TOKENS_REMINDER=off", "CLAUDE_CODE_TODO_REMINDER_MODE=off", "CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS=1"},
+			want:     []string{"claude_code_retry_watchdog=0", "HOME=/h", "CLAUDE_CODE_DISABLE_FAST_MODE=1", "CLAUDE_CODE_RETRY_WATCHDOG=0", "MAX_MCP_OUTPUT_TOKENS=32768", "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1", "CLAUDE_CODE_DISABLE_CLAUDE_MDS=1", "CLAUDE_CODE_SILENT_TURN_REMINDER=0", "CLAUDE_CODE_TOTAL_TOKENS_REMINDER=off", "CLAUDE_CODE_TODO_REMINDER_MODE=off", "CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS=1", "CLAUDE_CODE_DISABLE_FILE_MENTIONS=1"},
 		},
 		{
 			name:     "exact mode replaces an inherited retry watchdog",
 			base:     []string{"HOME=/h", "CLAUDE_CODE_RETRY_WATCHDOG=1"},
 			foldCase: false,
-			want:     []string{"HOME=/h", "CLAUDE_CODE_DISABLE_FAST_MODE=1", "CLAUDE_CODE_RETRY_WATCHDOG=0", "MAX_MCP_OUTPUT_TOKENS=32768", "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1", "CLAUDE_CODE_DISABLE_CLAUDE_MDS=1", "CLAUDE_CODE_SILENT_TURN_REMINDER=0", "CLAUDE_CODE_TOTAL_TOKENS_REMINDER=off", "CLAUDE_CODE_TODO_REMINDER_MODE=off", "CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS=1"},
+			want:     []string{"HOME=/h", "CLAUDE_CODE_DISABLE_FAST_MODE=1", "CLAUDE_CODE_RETRY_WATCHDOG=0", "MAX_MCP_OUTPUT_TOKENS=32768", "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1", "CLAUDE_CODE_DISABLE_CLAUDE_MDS=1", "CLAUDE_CODE_SILENT_TURN_REMINDER=0", "CLAUDE_CODE_TOTAL_TOKENS_REMINDER=off", "CLAUDE_CODE_TODO_REMINDER_MODE=off", "CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS=1", "CLAUDE_CODE_DISABLE_FILE_MENTIONS=1"},
 		},
 		{
 			name:     "fold mode strips every case variant",
 			base:     []string{"PATH=/bin", "anthropic_api_key=sk-1", "Anthropic_Auth_Token=t-1", "claude_code_oauth_token=o-1", "Claude_Code_Entrypoint=cli"},
 			foldCase: true,
-			want:     []string{"PATH=/bin", "CLAUDE_CODE_DISABLE_FAST_MODE=1", "CLAUDE_CODE_RETRY_WATCHDOG=0", "MAX_MCP_OUTPUT_TOKENS=32768", "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1", "CLAUDE_CODE_DISABLE_CLAUDE_MDS=1", "CLAUDE_CODE_SILENT_TURN_REMINDER=0", "CLAUDE_CODE_TOTAL_TOKENS_REMINDER=off", "CLAUDE_CODE_TODO_REMINDER_MODE=off", "CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS=1"},
+			want:     []string{"PATH=/bin", "CLAUDE_CODE_DISABLE_FAST_MODE=1", "CLAUDE_CODE_RETRY_WATCHDOG=0", "MAX_MCP_OUTPUT_TOKENS=32768", "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1", "CLAUDE_CODE_DISABLE_CLAUDE_MDS=1", "CLAUDE_CODE_SILENT_TURN_REMINDER=0", "CLAUDE_CODE_TOTAL_TOKENS_REMINDER=off", "CLAUDE_CODE_TODO_REMINDER_MODE=off", "CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS=1", "CLAUDE_CODE_DISABLE_FILE_MENTIONS=1"},
 		},
 		{
 			name:     "exact mode replaces launch names exactly",
 			base:     []string{"CLAUDE_CODE_DISABLE_AUTO_MEMORY=0", "claude_code_disable_claude_mds=0", "HOME=/h"},
 			foldCase: false,
-			want:     []string{"claude_code_disable_claude_mds=0", "HOME=/h", "CLAUDE_CODE_DISABLE_FAST_MODE=1", "CLAUDE_CODE_RETRY_WATCHDOG=0", "MAX_MCP_OUTPUT_TOKENS=32768", "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1", "CLAUDE_CODE_DISABLE_CLAUDE_MDS=1", "CLAUDE_CODE_SILENT_TURN_REMINDER=0", "CLAUDE_CODE_TOTAL_TOKENS_REMINDER=off", "CLAUDE_CODE_TODO_REMINDER_MODE=off", "CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS=1"},
+			want:     []string{"claude_code_disable_claude_mds=0", "HOME=/h", "CLAUDE_CODE_DISABLE_FAST_MODE=1", "CLAUDE_CODE_RETRY_WATCHDOG=0", "MAX_MCP_OUTPUT_TOKENS=32768", "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1", "CLAUDE_CODE_DISABLE_CLAUDE_MDS=1", "CLAUDE_CODE_SILENT_TURN_REMINDER=0", "CLAUDE_CODE_TOTAL_TOKENS_REMINDER=off", "CLAUDE_CODE_TODO_REMINDER_MODE=off", "CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS=1", "CLAUDE_CODE_DISABLE_FILE_MENTIONS=1"},
 		},
 		{
 			name:     "fold mode replaces launch names in any case",
 			base:     []string{"PATH=/bin", "claude_code_disable_auto_memory=0", "Claude_Code_Todo_Reminder_Mode=on", "claude_code_silent_turn_reminder=1"},
 			foldCase: true,
-			want:     []string{"PATH=/bin", "CLAUDE_CODE_DISABLE_FAST_MODE=1", "CLAUDE_CODE_RETRY_WATCHDOG=0", "MAX_MCP_OUTPUT_TOKENS=32768", "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1", "CLAUDE_CODE_DISABLE_CLAUDE_MDS=1", "CLAUDE_CODE_SILENT_TURN_REMINDER=0", "CLAUDE_CODE_TOTAL_TOKENS_REMINDER=off", "CLAUDE_CODE_TODO_REMINDER_MODE=off", "CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS=1"},
+			want:     []string{"PATH=/bin", "CLAUDE_CODE_DISABLE_FAST_MODE=1", "CLAUDE_CODE_RETRY_WATCHDOG=0", "MAX_MCP_OUTPUT_TOKENS=32768", "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1", "CLAUDE_CODE_DISABLE_CLAUDE_MDS=1", "CLAUDE_CODE_SILENT_TURN_REMINDER=0", "CLAUDE_CODE_TOTAL_TOKENS_REMINDER=off", "CLAUDE_CODE_TODO_REMINDER_MODE=off", "CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS=1", "CLAUDE_CODE_DISABLE_FILE_MENTIONS=1"},
+		},
+		{
+			name:     "exact mode replaces an inherited file mentions gate",
+			base:     []string{"HOME=/h", "CLAUDE_CODE_DISABLE_FILE_MENTIONS=0"},
+			foldCase: false,
+			want:     []string{"HOME=/h", "CLAUDE_CODE_DISABLE_FAST_MODE=1", "CLAUDE_CODE_RETRY_WATCHDOG=0", "MAX_MCP_OUTPUT_TOKENS=32768", "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1", "CLAUDE_CODE_DISABLE_CLAUDE_MDS=1", "CLAUDE_CODE_SILENT_TURN_REMINDER=0", "CLAUDE_CODE_TOTAL_TOKENS_REMINDER=off", "CLAUDE_CODE_TODO_REMINDER_MODE=off", "CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS=1", "CLAUDE_CODE_DISABLE_FILE_MENTIONS=1"},
+		},
+		{
+			name:     "fold mode replaces an inherited file mentions gate",
+			base:     []string{"PATH=/bin", "claude_code_disable_file_mentions=0"},
+			foldCase: true,
+			want:     []string{"PATH=/bin", "CLAUDE_CODE_DISABLE_FAST_MODE=1", "CLAUDE_CODE_RETRY_WATCHDOG=0", "MAX_MCP_OUTPUT_TOKENS=32768", "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1", "CLAUDE_CODE_DISABLE_CLAUDE_MDS=1", "CLAUDE_CODE_SILENT_TURN_REMINDER=0", "CLAUDE_CODE_TOTAL_TOKENS_REMINDER=off", "CLAUDE_CODE_TODO_REMINDER_MODE=off", "CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS=1", "CLAUDE_CODE_DISABLE_FILE_MENTIONS=1"},
 		},
 		{
 			name:     "fold mode replaces forced names in any case",
 			base:     []string{"claude_code_disable_fast_mode=0", "Claude_Code_Retry_Watchdog=0", "max_mcp_output_tokens=1", "HOME=/h"},
 			foldCase: true,
-			want:     []string{"HOME=/h", "CLAUDE_CODE_DISABLE_FAST_MODE=1", "CLAUDE_CODE_RETRY_WATCHDOG=0", "MAX_MCP_OUTPUT_TOKENS=32768", "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1", "CLAUDE_CODE_DISABLE_CLAUDE_MDS=1", "CLAUDE_CODE_SILENT_TURN_REMINDER=0", "CLAUDE_CODE_TOTAL_TOKENS_REMINDER=off", "CLAUDE_CODE_TODO_REMINDER_MODE=off", "CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS=1"},
+			want:     []string{"HOME=/h", "CLAUDE_CODE_DISABLE_FAST_MODE=1", "CLAUDE_CODE_RETRY_WATCHDOG=0", "MAX_MCP_OUTPUT_TOKENS=32768", "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1", "CLAUDE_CODE_DISABLE_CLAUDE_MDS=1", "CLAUDE_CODE_SILENT_TURN_REMINDER=0", "CLAUDE_CODE_TOTAL_TOKENS_REMINDER=off", "CLAUDE_CODE_TODO_REMINDER_MODE=off", "CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS=1", "CLAUDE_CODE_DISABLE_FILE_MENTIONS=1"},
 		},
 	}
 	for _, tc := range tests {

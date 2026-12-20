@@ -29,13 +29,13 @@ claude -p --input-format stream-json --output-format stream-json --verbose --inc
 Additional flags:
 
 - `--system-prompt-file` carries the private system prompt.
-- With tools, a private MCP config and an allowlist for `mcp__steiner__*` are added.
+- `--tools ""` disables the CLI's built-in tools. With tools, a private MCP config and an allowlist for `mcp__steiner__*` are added, so the model uses only Steiner's tools.
 - Calls that do not persist add `--no-session-persistence`.
 - Restoring stored state adds `--resume <session-id>` and, when a target UUID is set, `--resume-session-at <uuid>`. Forks add `--fork-session`.
 - Summary helpers set `--max-turns 1`.
 - Effort `none` maps to `--thinking disabled`. A recognized effort (`low`, `medium`, `high`, `xhigh`, `max`) enables adaptive thinking and passes `--effort`. Empty or unknown effort is adaptive without `--effort` (`claudeSubEffort`).
 
-The child environment strips `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, and `CLAUDE_CODE_ENTRYPOINT`. These values override inherited ones: `CLAUDE_CODE_DISABLE_FAST_MODE=1`, `CLAUDE_CODE_RETRY_WATCHDOG=0`, `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1`, `CLAUDE_CODE_SILENT_TURN_REMINDER=0`, `CLAUDE_CODE_TOTAL_TOKENS_REMINDER=off`, `CLAUDE_CODE_TODO_REMINDER_MODE=off`, and `CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS=1`. `MAX_MCP_OUTPUT_TOKENS` is set to a bounded value. Forcing `CLAUDE_CODE_RETRY_WATCHDOG=0` turns off the CLI's unattended retry mode: the CLI does not wait out a capacity error or a usage-limit reset window, and follows its normal bounded retry count before reporting the limit. Steiner then ends the turn on the resulting `*UsageLimitError`.
+The child environment strips `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, and `CLAUDE_CODE_ENTRYPOINT`. These values override inherited ones: `CLAUDE_CODE_DISABLE_FAST_MODE=1`, `CLAUDE_CODE_RETRY_WATCHDOG=0`, `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1`, `CLAUDE_CODE_SILENT_TURN_REMINDER=0`, `CLAUDE_CODE_TOTAL_TOKENS_REMINDER=off`, `CLAUDE_CODE_TODO_REMINDER_MODE=off`, `CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS=1`, and `CLAUDE_CODE_DISABLE_FILE_MENTIONS=1`. `MAX_MCP_OUTPUT_TOKENS` is set to a bounded value. Forcing `CLAUDE_CODE_RETRY_WATCHDOG=0` turns off the CLI's unattended retry mode: the CLI does not wait out a capacity error or a usage-limit reset window, and follows its normal bounded retry count before reporting the limit. Steiner then ends the turn on the resulting `*UsageLimitError`. `CLAUDE_CODE_DISABLE_FILE_MENTIONS=1` requires CLI 2.1.299 (`claudeSubMinCLIVersion`) and stops the CLI expanding `@path` mentions in user text, including reseed transcripts.
 
 The CLI still injects account and environment context that these switches do not remove. See [Privacy](../user/claude-subscription.md#privacy).
 

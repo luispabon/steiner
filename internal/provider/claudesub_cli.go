@@ -13,8 +13,9 @@ import (
 )
 
 // claudeSubMinCLIVersion is the oldest claude CLI build every claude_subscription
-// behaviour was verified on (D17).
-const claudeSubMinCLIVersion = "2.1.294"
+// behaviour was verified on (D17). 2.1.299 adds the child environment variable
+// CLAUDE_CODE_DISABLE_FILE_MENTIONS.
+const claudeSubMinCLIVersion = "2.1.299"
 
 // claudeSubCLI is a located, version-checked and signed-in claude CLI.
 type claudeSubCLI struct {
@@ -186,6 +187,9 @@ var claudeSubFixedEnv = []string{
 // claudeSubLaunchEnv are the CLI context-injection gates (#905), appended after
 // MAX_MCP_OUTPUT_TOKENS. Each turns off context the CLI would add that steiner
 // did not supply. None of them breaks the CLI's stored subscription OAuth.
+// CLAUDE_CODE_DISABLE_FILE_MENTIONS stops the CLI reading files named with
+// @path in user text, including reseeded tool output, outside steiner's tools
+// (GHSA-mxxm-rgfj-4jqh).
 var claudeSubLaunchEnv = []string{
 	"CLAUDE_CODE_DISABLE_AUTO_MEMORY=1",
 	"CLAUDE_CODE_DISABLE_CLAUDE_MDS=1",
@@ -193,6 +197,7 @@ var claudeSubLaunchEnv = []string{
 	"CLAUDE_CODE_TOTAL_TOKENS_REMINDER=off",
 	"CLAUDE_CODE_TODO_REMINDER_MODE=off",
 	"CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS=1",
+	"CLAUDE_CODE_DISABLE_FILE_MENTIONS=1",
 }
 
 // claudeSubForcedEnvKeys are the variables steiner always sets on the child,

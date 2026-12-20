@@ -10,7 +10,7 @@ Anthropic can change the CLI, subscription terms, or supported behaviour at any 
 ## Requirements
 
 - Claude Code installed, with the `claude` command on `PATH`.
-- Claude CLI version `2.1.294` or newer. An older CLI is refused with a prompt to run `claude update`.
+- Claude CLI version `2.1.299` or newer. An older CLI is refused with a prompt to run `claude update`.
 - A Claude subscription login through claude.ai. Steiner checks `claude auth status` and accepts only a claude.ai, first-party login. API-key, Bedrock, Vertex, and Foundry logins are refused; use the `anthropic` provider with API credentials for those.
 
 ## Setup
@@ -92,7 +92,7 @@ For CLI debug logs, start Steiner with `DEBUG=1`. Optionally set `CLAUDE_CODE_DE
 ## Privacy
 
 - Prompts, system instructions, accepted images, tool calls, and tool results go to the local `claude` process, which sends them to Anthropic under your Claude account. Claude's own data handling, telemetry, retention, and account controls apply.
-- The CLI adds some context Steiner cannot turn off, including the signed-in account's email address and environment details such as the working directory, platform, and date. Steiner turns off the CLI's auto-memory, `CLAUDE.md` loading, and git instructions.
+- The CLI adds some context Steiner cannot turn off, including the signed-in account's email address and environment details such as the working directory, platform, and date. Steiner turns off the CLI's auto-memory, `CLAUDE.md` loading, `@` file mentions, and git instructions. The CLI does not read files named with `@` in prompts or history; the model reads files only through Steiner's tools, so path approval and the sandbox apply.
 - Steiner does not read the Claude credential file or copy its token into Steiner configuration. It removes `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, and `CLAUDE_CODE_OAUTH_TOKEN` from the CLI's environment.
 - The CLI's built-in tools are disabled. The model can use only the tools Steiner publishes, and Steiner's approval and sandbox policies apply to them.
 - Steiner's own logs and diagnostics can contain prompts and tool output when enabled. Review the [`logging` block](configuration.md#logging-block) and [`diagnostics` block](configuration.md#diagnostics-block) before using this provider.

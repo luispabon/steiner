@@ -297,7 +297,7 @@ func TestClaudeSubWindowsLocatorPassesChildEnv(t *testing.T) {
 	if len(launched.Env) == 0 {
 		t.Fatal("locator launch Env is empty, want the steiner child environment")
 	}
-	sawForced := false
+	sawForced, sawFileMentions := false, false
 	for _, kv := range launched.Env {
 		key, _, _ := strings.Cut(kv, "=")
 		if strings.EqualFold(key, "ANTHROPIC_API_KEY") {
@@ -306,9 +306,15 @@ func TestClaudeSubWindowsLocatorPassesChildEnv(t *testing.T) {
 		if kv == "CLAUDE_CODE_DISABLE_FAST_MODE=1" {
 			sawForced = true
 		}
+		if kv == "CLAUDE_CODE_DISABLE_FILE_MENTIONS=1" {
+			sawFileMentions = true
+		}
 	}
 	if !sawForced {
 		t.Error("locator launch env lacks CLAUDE_CODE_DISABLE_FAST_MODE=1")
+	}
+	if !sawFileMentions {
+		t.Error("locator launch env lacks CLAUDE_CODE_DISABLE_FILE_MENTIONS=1")
 	}
 }
 
