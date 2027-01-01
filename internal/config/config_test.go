@@ -2276,9 +2276,9 @@ models:
 		sandbox string
 		want    bool
 	}{
-		{"default is false", "", false},
-		{"opt-in", "sandbox:\n  bind_host_cache: true\n", true},
-		{"explicit false", "sandbox:\n  bind_host_cache: false\n", false},
+		{"default is true", "", true},
+		{"explicit true", "sandbox:\n  bind_host_cache: true\n", true},
+		{"opt out", "sandbox:\n  bind_host_cache: false\n", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

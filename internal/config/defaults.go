@@ -85,6 +85,7 @@ func defaultConfig(env map[string]string) Config {
 		Sandbox: SandboxConfig{
 			Enabled:                      true,
 			WarningOnUnsupportedPlatform: true,
+			BindHostCache:                true,
 		},
 		SubAgent: SubAgentConfig{
 			Enabled:            true,

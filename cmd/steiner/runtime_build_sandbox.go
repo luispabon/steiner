@@ -16,12 +16,22 @@ import (
 	"github.com/luispabon/steiner/internal/tool/builtin"
 )
 
-// runSandboxCacheCleanups brackets the two best-effort startup cleanups with
-// the checklist logger and records their results.
-func runSandboxCacheCleanups(sl *startupLogger, projectRoot, parentDir string, bindHostCache bool) {
+// runSandboxCacheCleanups brackets the best-effort startup cleanups with the
+// checklist logger and records their results. ownTmpDir is this session's
+// sandbox tmp dir: the legacy cache retirement skips its liveness lock, which
+// this runtime holds.
+func runSandboxCacheCleanups(sl *startupLogger, projectRoot, parentDir, ownTmpDir string, bindHostCache bool) {
 	sl.pending()
 	removedTmpDirs := sandbox.CleanupOrphans(parentDir, 48*time.Hour)
 	removedFiles, freed, pruneSkipped := sandbox.PruneHomeCacheIfUnbound(projectRoot, bindHostCache)
+	if bindHostCache {
+		// The host cache is shared, so the per-project private cache is unused.
+		sandbox.RetireLegacyHomeCache(sandbox.LegacyCacheCleanupOptions{
+			ProjectRoot:  projectRoot,
+			TmpDirParent: parentDir,
+			OwnTmpDir:    ownTmpDir,
+		})
+	}
 	slog.Info("sandbox cache cleanup",
 		"removed_files", removedFiles,
 		"freed_bytes", freed,
@@ -249,7 +259,7 @@ func buildRuntimeSandbox(cfg *config.Config, projectRoot, workDir, userHome stri
 	if err := prepareRuntimeSandbox(s, cfg, options); err != nil {
 		return nil, "", "", err
 	}
-	runSandboxCacheCleanups(sl, projectRoot, parentDir, cfg.Sandbox.BindHostCache)
+	runSandboxCacheCleanups(sl, projectRoot, parentDir, tmpDir, cfg.Sandbox.BindHostCache)
 	return s, "active", "", nil
 }
 
