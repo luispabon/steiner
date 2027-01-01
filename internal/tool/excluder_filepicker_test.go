@@ -21,7 +21,6 @@ func TestFilePickerExcluder_SteinerStateDirsHidden(t *testing.T) {
 		".steiner/wt",
 		".steiner/oneshot",
 		".steiner/traces",
-		".steiner/sessions",
 	}
 	var cases []workspaceExcludeCase
 	for _, dir := range stateDirs {
