@@ -289,6 +289,9 @@ func TestClaudeSubUndeliveredResultWarnsNextCall(t *testing.T) {
 	claudeSubParkMCPCall(t, s, "toolu_1")
 	conn := spawner.call(t, 0).Conn
 	conn.push(claudeSubUserToolResultEvent(t, "toolu_1", true))
+	// The router reads the pushed envelope on its own goroutine, so the call
+	// has to be judged lost before the next turn claims it.
+	claudeSubWantAuditLost(t, s, "toolu_1")
 	for _, ev := range claudeSubDecodeEvents(t, "turn_text.jsonl") {
 		conn.push(ev)
 	}
@@ -406,6 +409,12 @@ func TestClaudeSubLateMismatchWarnsNextCall(t *testing.T) {
 		t.Fatal("tool loop left no live session")
 	}
 	claudeSubParkMCPCall(t, s, "toolu_1")
+	// The parked handler's claim on toolu_1 decides whether the CLI's own
+	// tool_result reads as a mismatch or a loss, so hold the CLI's reply until
+	// the claim retired the call.
+	sc.mu.Lock()
+	sc.beforeUser = func() { claudeSubMCPWaitRetired(t, s.host, "toolu_1") }
+	sc.mu.Unlock()
 
 	next := append(append([]Message{}, history...), claudeSubUserText("carry on"))
 	req := claudeSubDrainRequest(key, model, next...)
@@ -432,6 +441,12 @@ func TestClaudeSubNormalToolResultNoWarning(t *testing.T) {
 		t.Fatal("tool loop left no live session")
 	}
 	claudeSubParkMCPCall(t, s, "toolu_1")
+	// The parked handler's claim on toolu_1 decides whether the CLI's own
+	// tool_result reads as a mismatch or a loss, so hold the CLI's reply until
+	// the claim retired the call.
+	sc.mu.Lock()
+	sc.beforeUser = func() { claudeSubMCPWaitRetired(t, s.host, "toolu_1") }
+	sc.mu.Unlock()
 
 	next := append(append([]Message{}, history...), claudeSubUserText("carry on"))
 	req := claudeSubDrainRequest(key, model, next...)

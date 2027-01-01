@@ -20,8 +20,10 @@ type openAIListResponse struct {
 }
 
 type openAIModel struct {
-	ID   string `json:"id"`
-	Mode string `json:"mode"`
+	ID           string                      `json:"id"`
+	Mode         string                      `json:"mode"`
+	MaxModelLen  lenient[float64]            `json:"max_model_len"`
+	Capabilities lenient[openAICapabilities] `json:"capabilities"`
 }
 
 // Enumerate discovers models from an OpenAI-compatible endpoint.
@@ -53,10 +55,12 @@ func (e *OpenAIEnumerator) Enumerate(ctx context.Context, ep Endpoint, _ Enumera
 			continue
 		}
 		models = append(models, DiscoveredModel{
-			ProviderAlias: ep.Alias,
-			ProviderType:  ep.Type,
-			ID:            item.ID,
-			DisplayName:   item.ID,
+			ProviderAlias:    ep.Alias,
+			ProviderType:     ep.Type,
+			ID:               item.ID,
+			DisplayName:      item.ID,
+			ContextLength:    contextFromMaxModelLen(item.MaxModelLen.Value),
+			SupportedEfforts: cleanEfforts(item.Capabilities.Value.ReasoningEfforts.Value),
 		})
 	}
 	return EnumerationResult{Models: models, ETag: etag}, nil

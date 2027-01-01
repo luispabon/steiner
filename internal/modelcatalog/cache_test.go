@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -80,13 +81,30 @@ func TestCacheRoundTripAndFilename(t *testing.T) {
 func TestCacheLoadsLegacySchemaWithoutMaxContext(t *testing.T) {
 	cache := NewCache(t.TempDir())
 	alias := "legacy"
-	data := `{"schema_version":1,"fingerprint":{"provider_type":"codex","base_url":"https://example.com"},"fetched_at":"2026-01-02T03:04:05Z","expires_at":"2026-01-09T03:04:05Z","models":[{"id":"gpt-5-codex","context_length":128000}]}`
+	data := fmt.Sprintf(`{"schema_version":%d,"fingerprint":{"provider_type":"codex","base_url":"https://example.com"},"fetched_at":"2026-01-02T03:04:05Z","expires_at":"2026-01-09T03:04:05Z","models":[{"id":"gpt-5-codex","context_length":128000}]}`, CacheSchemaVersion)
 	if err := os.WriteFile(cache.path(alias), []byte(data), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	models, found, err := cache.Load(alias, "codex", "https://example.com")
 	if err != nil || !found || len(models) != 1 || models[0].ContextLength != 128000 || models[0].MaxContextLength != 0 {
 		t.Fatalf("legacy load: models=%+v found=%v err=%v", models, found, err)
+	}
+}
+
+func TestCacheOldSchemaVersionIsMiss(t *testing.T) {
+	cache := NewCache(t.TempDir())
+	alias := "old-schema"
+	data := `{"schema_version":1,"fingerprint":{"provider_type":"openai_compat","base_url":"https://example.com"},"fetched_at":"2026-01-02T03:04:05Z","expires_at":"2026-01-09T03:04:05Z","models":[{"id":"main"}]}`
+	if err := os.WriteFile(cache.path(alias), []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	models, found, err := cache.Load(alias, "openai_compat", "https://example.com")
+	if err != nil || found || len(models) != 0 {
+		t.Fatalf("old schema load: models=%+v found=%v err=%v, want miss", models, found, err)
+	}
+	statusFound, fresh, err := cache.Status(alias, "openai_compat", "https://example.com")
+	if err != nil || statusFound || fresh {
+		t.Fatalf("old schema status: found=%v fresh=%v err=%v, want miss", statusFound, fresh, err)
 	}
 }
 

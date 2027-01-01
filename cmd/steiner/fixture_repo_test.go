@@ -81,6 +81,10 @@ func initFixtureRepo(dir string) error {
 		{"init"},
 		{"config", "user.email", "test@example.com"},
 		{"config", "user.name", "Test User"},
+		// Keep git from spawning a detached maintenance run that creates and
+		// removes .git/objects/maintenance.lock while tests copy this template.
+		{"config", "maintenance.auto", "false"},
+		{"config", "gc.auto", "0"},
 	}
 	for _, args := range config {
 		if _, err := runFixtureGit(dir, nil, args...); err != nil {
@@ -93,10 +97,7 @@ func initFixtureRepo(dir string) error {
 	if _, err := runFixtureGit(dir, nil, "add", "initial.txt"); err != nil {
 		return err
 	}
-	// Git may run maintenance in the background after the commit and race with
-	// the template copies, so disable it for this command only: gc.auto covers
-	// the legacy auto-gc path. Persistent config would change the copies.
-	_, err := runFixtureGit(dir, fixtureGitDates, "-c", "maintenance.auto=false", "-c", "gc.auto=0", "commit", "-m", "initial commit")
+	_, err := runFixtureGit(dir, fixtureGitDates, "commit", "-m", "initial commit")
 	return err
 }
 
@@ -201,6 +202,14 @@ func TestFixtureRepoCopyIsCleanAndSelfContained(t *testing.T) {
 	}
 	if out := strings.TrimSpace(runCmdOutput(t, repo, "git", "config", "user.email")); out != "test@example.com" {
 		t.Fatalf("copied repo user.email = %q, want test@example.com", out)
+	}
+	for _, want := range []struct{ key, value string }{
+		{"maintenance.auto", "false"},
+		{"gc.auto", "0"},
+	} {
+		if out := strings.TrimSpace(runCmdOutput(t, repo, "git", "config", "--get", want.key)); out != want.value {
+			t.Fatalf("copied repo %s = %q, want %q", want.key, out, want.value)
+		}
 	}
 	if out := strings.TrimSpace(runCmdOutput(t, repo, "git", "remote")); out != "" {
 		t.Fatalf("copied repo remotes = %q, want none", out)

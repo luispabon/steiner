@@ -39,6 +39,26 @@ func holdSharedUseLock(t *testing.T, wt string) func() {
 	return func() { _ = lock.Release() }
 }
 
+// waitWorktreeUseLockFree proves no job holds the worktree's shared use lock
+// any more, by retrying the exclusive probe. It cannot assert that in one
+// attempt: a sibling test forking a child inherits the released lock's
+// descriptor until the child execs, which keeps the shared flock alive.
+func waitWorktreeUseLockFree(t *testing.T, worktreePath, what string) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		probe, err := filelock.TryAcquire(worktreeUseLockPath(worktreePath))
+		if err == nil {
+			_ = probe.Release()
+			return
+		}
+		if !errors.Is(err, filelock.ErrLocked) || time.Now().After(deadline) {
+			t.Fatalf("%s: %v", what, err)
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+}
+
 func TestPruneCodeWorktree_SkipsInUseWorktree(t *testing.T) {
 	ctx := context.Background()
 	repo := setupTestRepo(t)
@@ -224,11 +244,7 @@ func TestSupervisorHoldsWorktreeUseLockWhileRunning(t *testing.T) {
 	if got := recv(t, res, "owner result"); got.err != nil {
 		t.Fatalf("owner job error = %v", got.err)
 	}
-	after, err := filelock.TryAcquire(worktreeUseLockPath(wt))
-	if err != nil {
-		t.Fatalf("TryAcquire after job exit: %v", err)
-	}
-	_ = after.Release()
+	waitWorktreeUseLockFree(t, wt, "TryAcquire after job exit")
 }
 
 // TestSupervisorBorrowerHoldsWorktreeUseLock proves a borrowed job holds the
@@ -293,11 +309,7 @@ func TestSupervisorFailsJobWhenWorktreeMissing(t *testing.T) {
 	if !errors.Is(err, fs.ErrNotExist) || !strings.Contains(err.Error(), wt) {
 		t.Fatalf("job error = %v, want fs.ErrNotExist naming %s", err, wt)
 	}
-	probe, err := filelock.TryAcquire(worktreeUseLockPath(wt))
-	if err != nil {
-		t.Fatalf("TryAcquire after failed job: %v", err)
-	}
-	_ = probe.Release()
+	waitWorktreeUseLockFree(t, wt, "TryAcquire after failed job")
 }
 
 // TestSupervisorWaitForWorktreeUseLockExpires proves an owner waiting behind an

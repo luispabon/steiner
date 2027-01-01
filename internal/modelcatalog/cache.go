@@ -16,7 +16,7 @@ import (
 
 const (
 	// CacheSchemaVersion is the version of the provider model cache envelope.
-	CacheSchemaVersion = 1
+	CacheSchemaVersion = 2
 	// CacheTTL is the time a saved provider model cache remains fresh.
 	CacheTTL = 7 * 24 * time.Hour
 )

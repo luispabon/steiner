@@ -87,6 +87,10 @@ func initRepoLikeSetupTestRepo(dir string) error {
 		{"init"},
 		{"config", "user.email", "test@example.com"},
 		{"config", "user.name", "Test User"},
+		// Keep git from spawning a detached maintenance run that creates and
+		// removes .git/objects/maintenance.lock while tests copy this template.
+		{"config", "maintenance.auto", "false"},
+		{"config", "gc.auto", "0"},
 	}
 	for _, args := range config {
 		if err := git(nil, args...); err != nil {
@@ -213,6 +217,11 @@ func TestFixtureRepoCopyIsCleanAndSelfContained(t *testing.T) {
 	}
 	if out := strings.TrimSpace(runCmdOutput(t, repo, "git", "config", "user.email")); out != "test@example.com" {
 		t.Fatalf("copied repo user.email = %q, want test@example.com", out)
+	}
+	for key, want := range map[string]string{"maintenance.auto": "false", "gc.auto": "0"} {
+		if out := strings.TrimSpace(runCmdOutput(t, repo, "git", "config", "--get", key)); out != want {
+			t.Fatalf("copied repo %s = %q, want %q", key, out, want)
+		}
 	}
 	if out := strings.TrimSpace(runCmdOutput(t, repo, "git", "remote")); out != "" {
 		t.Fatalf("copied repo remotes = %q, want none", out)
