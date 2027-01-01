@@ -5,11 +5,14 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/luispabon/steiner/internal/config"
 	"github.com/luispabon/steiner/internal/evt"
+	"github.com/luispabon/steiner/internal/sandbox"
 )
 
 func TestSandboxTmpWarningHandlerEmitsSessionHealthWarning(t *testing.T) {
@@ -104,16 +107,21 @@ func TestRunSandboxCacheCleanupsEmitsPendingThenStep(t *testing.T) {
 }
 
 // TestRunSandboxCacheCleanupsRetiresLegacyCacheOnlyWhenHostCacheBound pins the
-// bind_host_cache gate: the per-project private cache is retired only when the
-// host cache is bound.
+// bind_host_cache gate and the own-tmp-dir exclusion: the session's own locked
+// tmp dir is not mistaken for another live session, so the rename goes ahead.
 func TestRunSandboxCacheCleanupsRetiresLegacyCacheOnlyWhenHostCacheBound(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("legacy private cache retirement is linux-only")
+	}
 	tests := []struct {
 		name          string
 		bindHostCache bool
+		omitOwn       bool
 		wantRetired   bool
 	}{
 		{name: "host cache bound", bindHostCache: true, wantRetired: true},
 		{name: "private cache", wantRetired: false},
+		{name: "own lock not excluded reads as another live session", bindHostCache: true, omitOwn: true, wantRetired: false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -128,8 +136,12 @@ func TestRunSandboxCacheCleanupsRetiresLegacyCacheOnlyWhenHostCacheBound(t *test
 			if err := os.MkdirAll(cacheDir, 0o755); err != nil {
 				t.Fatalf("mkdir private cache: %v", err)
 			}
+			ownTmpDir := lockOwnTmpDir(t, root, parent)
+			if tc.omitOwn {
+				ownTmpDir = ""
+			}
 			var buf bytes.Buffer
-			runSandboxCacheCleanups(&startupLogger{w: &buf}, root, parent, "", tc.bindHostCache)
+			runSandboxCacheCleanups(&startupLogger{w: &buf}, root, parent, ownTmpDir, tc.bindHostCache)
 
 			if tc.wantRetired {
 				waitForLegacyCacheGone(t, filepath.Dir(cacheDir), filepath.Base(cacheDir))
@@ -139,6 +151,29 @@ func TestRunSandboxCacheCleanupsRetiresLegacyCacheOnlyWhenHostCacheBound(t *test
 			}
 		})
 	}
+}
+
+// lockOwnTmpDir creates the session sandbox tmp dir under parent and takes its
+// liveness lock, as buildRuntimeSandbox does before the cache cleanups run. The
+// sandbox releases both when the test ends.
+func lockOwnTmpDir(t *testing.T, root, parent string) string {
+	t.Helper()
+	if err := os.MkdirAll(parent, 0o755); err != nil {
+		t.Fatalf("mkdir tmp parent: %v", err)
+	}
+	tmpDir, err := sandbox.CreateTmpDir(parent)
+	if err != nil {
+		t.Fatalf("CreateTmpDir: %v", err)
+	}
+	sb := sandbox.New(config.SandboxConfig{Enabled: true}, config.PermissionsConfig{}, root, root, t.TempDir(), tmpDir)
+	if err := sb.LockTmpDir(); err != nil {
+		t.Fatalf("LockTmpDir: %v", err)
+	}
+	t.Cleanup(func() {
+		// Best-effort teardown; a failure here only leaves the temp tree behind.
+		_ = sb.Cleanup()
+	})
+	return tmpDir
 }
 
 // waitForLegacyCacheGone waits out the background removal of the renamed cache
