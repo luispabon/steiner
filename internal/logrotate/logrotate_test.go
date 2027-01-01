@@ -98,6 +98,18 @@ func TestRotateIfLarge(t *testing.T) {
 			want:     map[string]string{"app.log.1": "new"},
 		},
 		{
+			name: "keep of one drops generations above it",
+			files: map[string]string{
+				"app.log":   "new",
+				"app.log.1": "one",
+				"app.log.2": "two",
+				"app.log.3": "three",
+			},
+			maxBytes: 3,
+			keep:     1,
+			want:     map[string]string{"app.log.1": "new"},
+		},
+		{
 			name:     "missing file",
 			maxBytes: 10,
 			keep:     2,
