@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+
+	"github.com/luispabon/steiner/internal/logrotate"
 )
 
 func TestLSPServerLogPath(t *testing.T) {
@@ -133,4 +135,38 @@ func TestNewLSPServerLogWriter(t *testing.T) {
 			t.Errorf("dir mode = 0o%o, want 0o700", dirInfo.Mode().Perm())
 		}
 	})
+}
+
+// TestNewServerLogWriterRotatesOversizedLog pins rotate-on-open: a server log
+// already at the rotation cap becomes path.1 and the writer starts fresh.
+func TestNewServerLogWriterRotatesOversizedLog(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "server.log")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatalf("seed log file: %v", err)
+	}
+	if err := os.Truncate(path, logrotate.DefaultMaxBytes); err != nil {
+		t.Fatalf("grow log file: %v", err)
+	}
+
+	w, err := NewServerLogWriter(path)
+	if err != nil {
+		t.Fatalf("NewServerLogWriter() error = %v", err)
+	}
+	defer w.Close() //nolint:errcheck
+
+	rotated, err := os.Stat(path + ".1")
+	if err != nil {
+		t.Fatalf("stat rotated log: %v", err)
+	}
+	if rotated.Size() != logrotate.DefaultMaxBytes {
+		t.Errorf("rotated log size = %d, want %d", rotated.Size(), logrotate.DefaultMaxBytes)
+	}
+	fresh, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("stat fresh log: %v", err)
+	}
+	if fresh.Size() != 0 {
+		t.Errorf("fresh log size = %d, want 0", fresh.Size())
+	}
 }

@@ -22,6 +22,7 @@ internal/globexpand/     Shared glob brace and zero-directory doublestar expansi
 internal/history/        Prompt (input) history persistence
 internal/interactive/    Interactive session orchestration: run flow, replay, session/snapshot reports, dispatch (drives internal/agent)
 internal/licensescan/    Third-party module and license scanning for release notices
+internal/logrotate/      Size-capped rotate-on-open for append-only log files
 internal/lsp/            Language server connections (LSP protocol, tool definitions, server lifecycle)
 internal/mcp/            MCP server connections (stdio transport, tool registration)
 internal/metadata/       Local cache of model metadata from models.dev
@@ -54,7 +55,7 @@ docs/                    Product/design docs and implementation notes
 
 ## Boundaries and invariants
 
-* Dependency layers (high to low): `cmd/steiner` > `tui`, `acp` > `interactive` > `oneshot` > `session` > `delegation` > `advisor` > `agent` > `tool/builtin` > `output` > `evt` > `toolpreview`, `prompt`, `tool` > `provider` > `config` > `filelock`, `fsatomic`. Other support packages (`diagnostics`, `metadata`, `oauth`, `quota`, `globexpand`, `usagestats`, ...) sit in the gaps according to their imports. Import downward only. depguard in `.golangci.yml` enforces the UI, `prompt` and ACP rules (`core-no-ui`, `core-no-output`, `evt-layer`, `toolpreview-layer`, `prompt-no-delegation`, `interactive-no-tui`, `steiner-acp-boundary`, `acp-sdk-boundary`); update it when layers change. `docs/internals/architecture.md` holds the package layer table.
+* Dependency layers (high to low): `cmd/steiner` > `tui`, `acp` > `interactive` > `oneshot` > `session` > `delegation` > `advisor` > `agent` > `tool/builtin` > `output` > `evt` > `toolpreview`, `prompt`, `tool` > `provider` > `config` > `filelock`, `fsatomic`, `logrotate`. Other support packages (`diagnostics`, `metadata`, `oauth`, `quota`, `globexpand`, `usagestats`, ...) sit in the gaps according to their imports. Import downward only. depguard in `.golangci.yml` enforces the UI, `prompt` and ACP rules (`core-no-ui`, `core-no-output`, `evt-layer`, `toolpreview-layer`, `prompt-no-delegation`, `interactive-no-tui`, `steiner-acp-boundary`, `acp-sdk-boundary`); update it when layers change. `docs/internals/architecture.md` holds the package layer table.
 * Core packages emit events through `internal/evt`. `internal/output` holds renderers only; core packages must not import it (depguard `core-no-output`).
 * `cmd/steiner` is the composition root: wires dependencies and flags only, no business logic.
 * `internal/acp` is the only package that may import the ACP SDK (depguard rule), must not import `cmd/steiner`, and core packages carry no ACP vocabulary.
@@ -166,6 +167,7 @@ A code change updates its matching docs in the same commit. Doc paths (`user/`, 
 | `internal/lsp`: server types, config, tools, server lifecycle | both `lsp.md` (user page holds server setup examples); tool availability also `user/sub-agent-delegation.md` allowlists |
 | `internal/diagnostics`: envelope, streams, writer/rotation/retention | `user/configuration.md` "`diagnostics` block"; `internals/diagnostics.md`; `skills/configure/SKILL.md` |
 | `internal/filelock`: lock file layout, acquisition, platform degradation | the docs page of the store that adopts it; internals pages that describe on-disk locking |
+| `internal/logrotate`: thresholds, rotation | `internals/architecture.md`; `user/configuration.md` logging section |
 | `internal/proctree`: process-tree attachment and lifecycle | `internals/architecture.md`; `user/tools.md` for bash cleanup behaviour; `internals/mcp.md` and `user/mcp.md` for stdio server cleanup; `internals/lsp.md` for language server cleanup; `user/configuration.md` where it describes tool subprocess cleanup |
 | `internal/filesearch`: index sources, exclusions, caching | `internals/file-search.md` |
 | `internal/fuzzymatch`: scheme, query preparation, positions; `internal/tui` `fuzzyRank` ordering rules | `internals/fuzzy-matching.md` |

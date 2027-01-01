@@ -9,6 +9,8 @@ import (
 	"runtime"
 	"testing"
 	"time"
+
+	"github.com/luispabon/steiner/internal/logrotate"
 )
 
 func TestStreamErrorLogPath(t *testing.T) {
@@ -370,4 +372,39 @@ func TestStreamErrorLogger_Close(t *testing.T) {
 		// Second close returns an error (file already closed) but must not panic.
 		_ = l.Close()
 	})
+}
+
+// TestNewStreamErrorLoggerRotatesOversizedLog pins rotate-on-open: a stream
+// error log already at the rotation cap becomes path.1 and the logger starts
+// fresh.
+func TestNewStreamErrorLoggerRotatesOversizedLog(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "stream-errors.log")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatalf("seed log file: %v", err)
+	}
+	if err := os.Truncate(path, logrotate.DefaultMaxBytes); err != nil {
+		t.Fatalf("grow log file: %v", err)
+	}
+
+	l, err := NewStreamErrorLogger(path)
+	if err != nil {
+		t.Fatalf("NewStreamErrorLogger() error = %v", err)
+	}
+	defer l.Close() //nolint:errcheck
+
+	rotated, err := os.Stat(path + ".1")
+	if err != nil {
+		t.Fatalf("stat rotated log: %v", err)
+	}
+	if rotated.Size() != logrotate.DefaultMaxBytes {
+		t.Errorf("rotated log size = %d, want %d", rotated.Size(), logrotate.DefaultMaxBytes)
+	}
+	fresh, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("stat fresh log: %v", err)
+	}
+	if fresh.Size() != 0 {
+		t.Errorf("fresh log size = %d, want 0", fresh.Size())
+	}
 }
