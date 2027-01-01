@@ -1,10 +1,20 @@
 package main
 
 import (
+	"context"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/luispabon/steiner/internal/config"
+	"github.com/luispabon/steiner/internal/evt"
+	"github.com/luispabon/steiner/internal/output"
 )
 
 // recordAttrs flattens one slog record's attributes for assertions.
@@ -161,5 +171,90 @@ func TestCloseRuntimeZeroRuntimeLogsEveryStep(t *testing.T) {
 	}
 	if got := stepRecordKeys(logs.snapshot()); !slices.Equal(got, want) {
 		t.Fatalf("closeRuntime log = %v, want %v", got, want)
+	}
+}
+
+// slogFileHasLine reports whether any line of text contains every part.
+func slogFileHasLine(text string, parts ...string) bool {
+	for _, line := range strings.Split(text, "\n") {
+		matched := true
+		for _, part := range parts {
+			if !strings.Contains(line, part) {
+				matched = false
+				break
+			}
+		}
+		if matched {
+			return true
+		}
+	}
+	return false
+}
+
+// TestRunQuitSequenceLogsFinalLinesToRealSlogFile pins the split between
+// closeFn and the slog file closer: the timing lines written after the closeFn
+// step, including the sequence summary, must land in steiner.slog.
+func TestRunQuitSequenceLogsFinalLinesToRealSlogFile(t *testing.T) {
+	previous := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	logFile := filepath.Join(t.TempDir(), "session.log")
+	events, closeFn, closeLog, err := buildRuntimeEventSink(
+		config.Config{}, &cobra.Command{}, &cliFlags{logFile: logFile}, evt.NoopSink{}, true,
+	)
+	if err != nil {
+		t.Fatalf("buildRuntimeEventSink() error = %v", err)
+	}
+	if closeLog == nil {
+		t.Fatal("buildRuntimeEventSink() returned no slog file closer")
+	}
+	rt := &cliRuntime{events: events, closeFn: closeFn, closeLog: closeLog}
+
+	runQuitSequence(sessionQuitSequence(context.Background(), nil, rt, nil, nil))
+	closeRuntimeLog(rt)
+
+	data, err := os.ReadFile(output.SlogPath(logFile))
+	if err != nil {
+		t.Fatalf("read slog file: %v", err)
+	}
+	text := string(data)
+	for _, parts := range [][]string{
+		{`msg="shutdown step done"`, "step=closeFn"},
+		{`msg="shutdown step done"`, "step=closeRuntime"},
+		{`msg="shutdown complete"`},
+	} {
+		if !slogFileHasLine(text, parts...) {
+			t.Errorf("slog file missing line with %v\nlog:\n%s", parts, text)
+		}
+	}
+}
+
+// TestCloseRuntimeLeavesSlogFileOpenForOwner pins that closeRuntime does not
+// close the slog file and that closeRuntimeLog closes it exactly once.
+func TestCloseRuntimeLeavesSlogFileOpenForOwner(t *testing.T) {
+	captureSlogRecords(t)
+	closes := 0
+	rt := &cliRuntime{events: evt.NoopSink{}, closeLog: func() error { closes++; return nil }}
+
+	closeRuntime(rt)
+	if closes != 0 {
+		t.Fatalf("closeRuntime closed the slog file %d times, want 0", closes)
+	}
+	closeRuntimeLog(rt)
+	closeRuntimeLog(rt)
+	if closes != 1 {
+		t.Fatalf("closeRuntimeLog close calls = %d, want 1", closes)
+	}
+}
+
+func TestCloseRuntimeAndLogClosesSlogFileOnce(t *testing.T) {
+	captureSlogRecords(t)
+	closes := 0
+	rt := &cliRuntime{events: evt.NoopSink{}, closeLog: func() error { closes++; return nil }}
+
+	closeRuntimeAndLog(rt)
+	closeRuntimeAndLog(rt)
+	if closes != 1 {
+		t.Fatalf("closeRuntimeAndLog close calls = %d, want 1", closes)
 	}
 }

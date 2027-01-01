@@ -260,7 +260,7 @@ func TestBuildRuntimeCoreFlushesDeferredDialogWarningToConfiguredLogger(t *testi
 	if err != nil {
 		t.Fatalf("buildRuntimeFromOptions() error = %v", err)
 	}
-	closeRuntime(&rt)
+	closeRuntimeAndLog(&rt)
 
 	data, err := os.ReadFile(output.SlogPath(logFile))
 	if err != nil {

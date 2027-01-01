@@ -23,7 +23,7 @@ func runExecMode(cmd *cobra.Command, flags *cliFlags, args []string) error {
 	if err != nil {
 		return err
 	}
-	defer closeRuntime(&rt)
+	defer closeRuntimeAndLog(&rt)
 
 	promptText := strings.TrimSpace(strings.Join(args, " "))
 	if promptText == "" {

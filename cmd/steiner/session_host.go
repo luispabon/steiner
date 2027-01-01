@@ -53,7 +53,7 @@ func buildSessionHost(ctx context.Context, flags *cliFlags, opts runtimeOptions)
 	}
 	sess, err := buildInteractiveSession(rt)
 	if err != nil {
-		closeRuntime(&rt)
+		closeRuntimeAndLog(&rt)
 		return nil, err
 	}
 	rt = buildInteractiveRuntime(rt, sess)
@@ -109,6 +109,7 @@ func (h *sessionHost) Close(ctx context.Context) error {
 	}
 	h.closeOnce.Do(func() {
 		runQuitSequence(sessionQuitSequence(ctx, h.sess, h.rt, nil, nil))
+		closeRuntimeLog(h.rt)
 	})
 	return nil
 }
