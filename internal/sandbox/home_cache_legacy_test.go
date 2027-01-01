@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -90,6 +91,7 @@ func TestRetireLegacyHomeCache(t *testing.T) {
 		name             string
 		setup            func(t *testing.T, root, parent, ownTmp string)
 		wantCachePresent bool
+		wantRetired      []string
 		wantAbsent       []string
 		wantKept         []string
 		wantRemovedLog   bool
@@ -155,6 +157,45 @@ func TestRetireLegacyHomeCache(t *testing.T) {
 			wantRemovedLog: true,
 		},
 		{
+			name: "skips a symlinked sandbox home",
+			setup: func(t *testing.T, root, _, _ string) {
+				realHome := filepath.Join(root, ".steiner", "real-home")
+				if err := os.MkdirAll(filepath.Join(realHome, "cache"), 0o755); err != nil {
+					t.Fatalf("mkdir real home: %v", err)
+				}
+				if err := os.MkdirAll(filepath.Join(realHome, legacyCachePrefix+"fedcba98"), 0o755); err != nil {
+					t.Fatalf("mkdir leftover: %v", err)
+				}
+				mustSymlink(t, realHome, filepath.Join(root, ".steiner", "home"))
+			},
+			wantCachePresent: true,
+			wantRetired:      []string{legacyCachePrefix + "fedcba98"},
+			wantKept: []string{
+				".steiner/real-home/" + legacyCachePrefix + "fedcba98",
+			},
+		},
+		{
+			name: "does not follow or remove a symlinked retired cache",
+			setup: func(t *testing.T, root, _, _ string) {
+				home := filepath.Join(root, ".steiner", "home")
+				outside := filepath.Join(root, ".steiner", "outside")
+				if err := os.MkdirAll(home, 0o755); err != nil {
+					t.Fatalf("mkdir sandbox home: %v", err)
+				}
+				if err := os.MkdirAll(outside, 0o755); err != nil {
+					t.Fatalf("mkdir outside: %v", err)
+				}
+				if err := os.WriteFile(filepath.Join(outside, "keep"), []byte("host data"), 0o644); err != nil {
+					t.Fatalf("write outside file: %v", err)
+				}
+				mustSymlink(t, outside, filepath.Join(home, legacyCachePrefix+"link"))
+			},
+			wantKept: []string{
+				".steiner/home/" + legacyCachePrefix + "link",
+				".steiner/outside/keep",
+			},
+		},
+		{
 			name:       "leaves a project without a sandbox home alone",
 			setup:      func(*testing.T, string, string, string) {},
 			wantAbsent: []string{".steiner/home"},
@@ -188,8 +229,8 @@ func TestRetireLegacyHomeCache(t *testing.T) {
 			if present := fileExists(filepath.Join(root, ".steiner", "home", "cache")); present != tc.wantCachePresent {
 				t.Errorf("private cache present = %v, want %v", present, tc.wantCachePresent)
 			}
-			if leftovers := retiredCacheNames(t, root); len(leftovers) != 0 {
-				t.Errorf("retired cache entries = %q, want none", leftovers)
+			if leftovers := retiredCacheNames(t, root); !slices.Equal(leftovers, tc.wantRetired) {
+				t.Errorf("retired cache entries = %q, want %q", leftovers, tc.wantRetired)
 			}
 			for _, rel := range tc.wantKept {
 				if !fileExists(filepath.Join(root, filepath.FromSlash(rel))) {
@@ -213,4 +254,49 @@ func TestRetireLegacyHomeCache(t *testing.T) {
 func fileExists(path string) bool {
 	_, err := os.Lstat(path)
 	return err == nil
+}
+
+// TestRetireLegacyHomeCache_LeavesSymlinkTargetMode covers a sandboxed process
+// pointing the retirement at a directory outside the sandbox home: the retired
+// tree is removed through the home handle and its chmod never follows the link,
+// so the outside directory keeps its mode and contents.
+func TestRetireLegacyHomeCache_LeavesSymlinkTargetMode(t *testing.T) {
+	root := t.TempDir()
+	parent := filepath.Join(root, ".steiner", "tmp", "sandbox-tmp")
+	if err := os.MkdirAll(parent, 0o755); err != nil {
+		t.Fatalf("mkdir tmp parent: %v", err)
+	}
+	ownTmp := holdSessionTmpDir(t, parent)
+	outside := filepath.Join(root, ".steiner", "outside")
+	if err := os.MkdirAll(outside, 0o755); err != nil {
+		t.Fatalf("mkdir outside: %v", err)
+	}
+	if err := os.Chmod(outside, 0o750); err != nil {
+		t.Fatalf("chmod outside: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(outside, "keep"), []byte("host data"), 0o644); err != nil {
+		t.Fatalf("write outside file: %v", err)
+	}
+	retired := filepath.Join(root, ".steiner", "home", legacyCachePrefix+"0badc0de")
+	if err := os.MkdirAll(filepath.Join(retired, "readonly"), 0o755); err != nil {
+		t.Fatalf("mkdir retired cache: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(retired, "readonly", "file"), []byte("x"), 0o444); err != nil {
+		t.Fatalf("write retired cache file: %v", err)
+	}
+	mustSymlink(t, outside, filepath.Join(retired, "readonly", "link"))
+
+	waitLegacySweep(t, RetireLegacyHomeCache(LegacyCacheCleanupOptions{
+		ProjectRoot:  root,
+		TmpDirParent: parent,
+		OwnTmpDir:    ownTmp,
+	}))
+
+	if fileExists(retired) {
+		t.Error("expected the retired cache tree to be removed")
+	}
+	assertMode(t, outside, 0o750, "symlink target directory")
+	if !fileExists(filepath.Join(outside, "keep")) {
+		t.Error("expected the symlink target contents to survive")
+	}
 }

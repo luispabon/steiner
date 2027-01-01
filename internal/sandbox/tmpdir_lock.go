@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/luispabon/steiner/internal/filelock"
 )
@@ -14,6 +15,10 @@ import (
 // errTmpDirLockUnsupported reports that the platform offers no advisory lock
 // for a sandbox tmp directory, so its liveness cannot be determined.
 var errTmpDirLockUnsupported = errors.New("sandbox tmp dir locking is unsupported on this platform")
+
+// errTmpDirLockBusy reports that another process holds the liveness lock on a
+// sandbox tmp directory, which means the directory belongs to a live runtime.
+var errTmpDirLockBusy = errors.New("sandbox tmp dir is locked by a live process")
 
 // errTmpOwnershipUncertain reports that an attempted release of the session tmp
 // directory's owner handle or liveness lock failed, so the handle may still be
@@ -178,11 +183,37 @@ func init() {
 // protocol.
 
 func acquireTmpDirOwnershipDefault(dir, _ string, previous tmpDirOwnership) (tmpDirOwnership, error) {
-	owner, err := tmpDirLockAcquire(dir)
+	owner, err := acquireOwnTmpDirLock(dir)
 	if err != nil {
 		return previous, err
 	}
 	return tmpDirOwnership{owner: owner}, nil
+}
+
+// tmpDirLockRetryDelay and tmpDirLockRetryAttempts bound how long this session
+// waits for its own tmp dir liveness lock when the directory is busy. Twenty
+// 25ms retries keep that wait at about half a second. Tests replace both.
+var (
+	tmpDirLockRetryDelay    = 25 * time.Millisecond
+	tmpDirLockRetryAttempts = 20
+)
+
+// acquireOwnTmpDirLock takes this session's lifetime liveness lock on dir,
+// retrying briefly while the lock is busy. Two windows make a busy lock on a
+// directory this session owns momentary rather than a live owner: sibling
+// sessions probing tmp dirs for orphan cleanup and legacy cache retirement
+// hold the lock for the length of one non-blocking flock, and a session that
+// has just created its own directory is not locked yet. Only a busy lock is
+// retried; an unsupported or unexpected failure returns at once, and a lock
+// still busy after the retries is reported as busy.
+func acquireOwnTmpDirLock(dir string) (*os.File, error) {
+	for attempt := 0; ; attempt++ {
+		owner, err := tmpDirLockAcquire(dir)
+		if err == nil || !errors.Is(err, errTmpDirLockBusy) || attempt >= tmpDirLockRetryAttempts {
+			return owner, err
+		}
+		time.Sleep(tmpDirLockRetryDelay)
+	}
 }
 
 // installTmpDirOwnershipDefault verifies a freshly acquired ownership against
