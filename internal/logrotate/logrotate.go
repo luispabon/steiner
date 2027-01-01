@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/luispabon/steiner/internal/filelock"
@@ -141,7 +142,54 @@ func shiftGenerations(path string, keep int) error {
 	if err := os.Rename(path, path+".1"); err != nil {
 		return fmt.Errorf("rotate log file: %w", err)
 	}
-	return nil
+	return removeOldGenerations(path, keep)
+}
+
+// removeOldGenerations deletes the purely numeric generations above keep,
+// regardless of gaps in the numbering, so a missing slot cannot shield older
+// content from being dropped. Siblings whose name after the base prefix is not
+// all digits, such as app.log.2.tmp, are left alone. It attempts every
+// matching generation and reports the first removal failure after the full
+// pass; a missing directory is not an error.
+func removeOldGenerations(path string, keep int) error {
+	dir := filepath.Dir(path)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf("read log directory: %w", err)
+	}
+	base := filepath.Base(path)
+	var firstErr error
+	for _, entry := range entries {
+		name := entry.Name()
+		if !strings.HasPrefix(name, base+".") {
+			continue
+		}
+		suffix := name[len(base)+1:]
+		if suffix == "" || !isASCIIDigits(suffix) {
+			continue
+		}
+		// An absurdly long digit string fails Atoi; treat it as no generation.
+		gen, convErr := strconv.Atoi(suffix)
+		if convErr != nil || gen <= keep {
+			continue
+		}
+		if rmErr := os.Remove(filepath.Join(dir, name)); rmErr != nil && firstErr == nil {
+			firstErr = fmt.Errorf("remove rotated log file: %w", rmErr)
+		}
+	}
+	return firstErr
+}
+
+func isASCIIDigits(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // renameGeneration moves one rotated generation up a slot, treating a missing

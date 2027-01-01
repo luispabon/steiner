@@ -73,10 +73,55 @@ func TestRotateIfLarge(t *testing.T) {
 			},
 		},
 		{
+			name: "generations beyond keep are dropped",
+			files: map[string]string{
+				"app.log":   "newest",
+				"app.log.1": "one",
+				"app.log.2": "two",
+				"app.log.3": "three",
+			},
+			maxBytes: 6,
+			keep:     2,
+			want: map[string]string{
+				"app.log.1": "newest",
+				"app.log.2": "one",
+			},
+		},
+		{
+			name: "gap above keep does not shield later generations",
+			files: map[string]string{
+				"app.log":             "newest",
+				"app.log.1":           "one",
+				"app.log.2":           "two",
+				"app.log.4":           "four",
+				"app.log.4.tmp":       "decoy",
+				"app.log.rotate.lock": "decoy",
+			},
+			maxBytes: 6,
+			keep:     2,
+			want: map[string]string{
+				"app.log.1":     "newest",
+				"app.log.2":     "one",
+				"app.log.4.tmp": "decoy",
+			},
+		},
+		{
 			name: "keep of one replaces the single generation",
 			files: map[string]string{
 				"app.log":   "new",
 				"app.log.1": "old",
+			},
+			maxBytes: 3,
+			keep:     1,
+			want:     map[string]string{"app.log.1": "new"},
+		},
+		{
+			name: "keep of one drops generations above it",
+			files: map[string]string{
+				"app.log":   "new",
+				"app.log.1": "one",
+				"app.log.2": "two",
+				"app.log.3": "three",
 			},
 			maxBytes: 3,
 			keep:     1,
@@ -339,4 +384,65 @@ func treeContents(t *testing.T, dir string) map[string]string {
 		out[entry.Name()] = string(content)
 	}
 	return out
+}
+
+// TestRemoveOldGenerationsReportsFirstFailureAndContinues seeds two blocked
+// non-empty directories as generation files, so their removals fail with a
+// platform ENOTEMPTY-style error, and checks cleanup continues past both
+// failures and reports the first one.
+func TestRemoveOldGenerationsReportsFirstFailureAndContinues(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "app.log")
+	writeFile(t, path, "0123456789")
+
+	// Two non-empty directories named like generation files fail os.Remove
+	// with ENOTEMPTY on Unix and ERROR_DIR_NOT_EMPTY on Windows. os.ReadDir
+	// returns entries sorted by filename, so with two failures the first one
+	// encountered is deterministically app.log.3.
+	for _, name := range []string{"app.log.3", "app.log.5"} {
+		blocked := filepath.Join(dir, name)
+		if err := os.Mkdir(blocked, 0o755); err != nil {
+			t.Fatalf("mkdir blocked generation %s: %v", name, err)
+		}
+		writeFile(t, filepath.Join(blocked, "inner"), "x")
+	}
+	writeFile(t, filepath.Join(dir, "app.log.7"), "0123456789")
+	writeFile(t, filepath.Join(dir, "app.log.7.tmp"), "decoy")
+
+	err := removeOldGenerations(path, 2)
+	if err == nil {
+		t.Fatal("expected removal failure error, got nil")
+	}
+	var pathErr *fs.PathError
+	if !errors.As(err, &pathErr) {
+		t.Fatalf("expected *fs.PathError naming app.log.3, got %T: %v", err, err)
+	}
+	// Pins "first failure, not last": the lowest-numbered failing generation
+	// in os.ReadDir's sorted order. A last-error implementation would name
+	// app.log.5 instead.
+	if filepath.Base(pathErr.Path) != "app.log.3" {
+		t.Errorf("first failure should name app.log.3, got %q", pathErr.Path)
+	}
+
+	names := map[string]bool{}
+	entries, readErr := os.ReadDir(dir)
+	if readErr != nil {
+		t.Fatalf("read dir: %v", readErr)
+	}
+	for _, entry := range entries {
+		names[entry.Name()] = true
+	}
+	if names["app.log.7"] {
+		t.Error("app.log.7 should have been removed; cleanup did not continue past the failures")
+	}
+	if !names["app.log.3"] {
+		t.Error("app.log.3 should still exist because its removal failed")
+	}
+	if !names["app.log.5"] {
+		t.Error("app.log.5 should still exist because its removal failed")
+	}
+	if !names["app.log.7.tmp"] {
+		t.Error("app.log.7.tmp decoy should be left alone")
+	}
 }
