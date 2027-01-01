@@ -6,7 +6,6 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -23,13 +22,13 @@ type providerTypeConstant struct {
 // allProviderTypes entry.
 func declaredProviderTypeConstants(t *testing.T) []providerTypeConstant {
 	t.Helper()
-	_, thisFile, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("resolve sync test source path")
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("resolve package directory: %v", err)
 	}
 
 	var constants []providerTypeConstant
-	for _, file := range parsePackageSourceFiles(t, filepath.Dir(thisFile)) {
+	for _, file := range parsePackageSourceFiles(t, dir) {
 		for _, decl := range file.Decls {
 			genDecl, ok := decl.(*ast.GenDecl)
 			if !ok || genDecl.Tok != token.CONST {

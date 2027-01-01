@@ -80,6 +80,7 @@ type sandboxPatch struct {
 	EnvPassthrough               *[]string    `yaml:"env_passthrough"`
 	EnvPassthroughAll            *bool        `yaml:"env_passthrough_all"`
 	BindHostCache                *bool        `yaml:"bind_host_cache"`
+	GoTrimpath                   *bool        `yaml:"go_trimpath"`
 	HostMounts                   *[]HostMount `yaml:"host_mounts"`
 	WindowsLauncherPath          *string      `yaml:"windows_launcher_path"`
 }

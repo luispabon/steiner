@@ -7,7 +7,6 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -74,11 +73,11 @@ func TestLoadAcceptsDerivedOneShotPhases(t *testing.T) {
 // learning about it.
 func oneshotPhaseNames(t *testing.T) []string {
 	t.Helper()
-	_, thisFile, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("resolve test file path")
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("resolve package directory: %v", err)
 	}
-	dir := filepath.Join(filepath.Dir(thisFile), "..", "oneshot")
+	dir := filepath.Join(wd, "..", "oneshot")
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		t.Fatalf("read oneshot package source directory %s: %v", dir, err)

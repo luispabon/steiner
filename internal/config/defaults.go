@@ -86,6 +86,7 @@ func defaultConfig(env map[string]string) Config {
 			Enabled:                      true,
 			WarningOnUnsupportedPlatform: true,
 			BindHostCache:                true,
+			GoTrimpath:                   true,
 		},
 		SubAgent: SubAgentConfig{
 			Enabled:            true,

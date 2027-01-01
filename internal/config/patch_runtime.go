@@ -56,6 +56,7 @@ func applySandboxPatch(cfg *SandboxConfig, patch *sandboxPatch) {
 	}
 	setIfPresent(&cfg.EnvPassthroughAll, patch.EnvPassthroughAll)
 	setIfPresent(&cfg.BindHostCache, patch.BindHostCache)
+	setIfPresent(&cfg.GoTrimpath, patch.GoTrimpath)
 	if patch.HostMounts != nil {
 		cfg.HostMounts = *patch.HostMounts
 	}
