@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -168,5 +169,19 @@ func runWorktreesPruneAll(cmd *cobra.Command, projectRoot string) error {
 	}
 
 	_, err = fmt.Fprintf(cmd.OutOrStdout(), "removed %d worktree(s)\n", result.Removed)
+	if err != nil {
+		return err
+	}
+
+	// Prune leaves nothing behind for a worktree it deregisters, but older
+	// leftovers and orphaned use-lock files can remain under the same base.
+	sweep, sweepErr := delegation.SweepStaleWorktreeDirs(cmd.Context(), projectRoot, time.Now())
+	if sweepErr != nil {
+		_, err = fmt.Fprintf(cmd.ErrOrStderr(), "warning: sweep stale worktree leftovers: %v\n", sweepErr)
+		return err
+	}
+	_, err = fmt.Fprintf(cmd.OutOrStdout(),
+		"removed %d empty leftover dir(s) and %d stale worktree lock(s), %d left in place\n",
+		sweep.RemovedDirs, sweep.RemovedLocks, sweep.Skipped)
 	return err
 }

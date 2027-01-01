@@ -79,6 +79,9 @@ func pruneCodeWorktreeWithUseLock(ctx context.Context, projectRoot, relID string
 		// to protect, so prune it without creating a lock file. This also covers
 		// a listed worktree whose parent directories were removed.
 		removed, removeErr := removePruneTarget(ctx, root, target, options)
+		if removed && removeErr == nil {
+			finishPrunedWorktree(root, target.path)
+		}
 		return PruneResult{Removed: removed}, removeErr
 	}
 	lock, err := filelock.TryAcquire(worktreeUseLockPath(target.path))
@@ -98,7 +101,7 @@ func pruneCodeWorktreeWithUseLock(ctx context.Context, projectRoot, relID string
 		_ = lock.Release() // release the exclusive lock before unlinking its file
 	}
 	if removed && removeErr == nil {
-		removeWorktreeUseLockFile(target.path)
+		finishPrunedWorktree(root, target.path)
 	}
 	return PruneResult{Removed: removed, Unprotected: unprotected}, removeErr
 }
