@@ -112,7 +112,7 @@ func seedGitTemplates() error {
 	}
 	// Pinning the bare HEAD at main keeps the template independent of the host's
 	// init.defaultBranch.
-	if err := runGitIn(bare, nil, "init", "--bare", "-b", "main"); err != nil {
+	if err := initTemplateGitDir(bare, "--bare", "-b", "main"); err != nil {
 		return err
 	}
 	trimTemplateHooks(bare)
@@ -278,12 +278,32 @@ func gitConfigPath(path string) string {
 	return strings.ReplaceAll(path, `\`, `\\`)
 }
 
+// initTemplateGitDir runs git init in dir and turns off git's detached auto
+// maintenance, which creates and removes objects/maintenance.lock while tests
+// copy the template.
+func initTemplateGitDir(dir string, initArgs ...string) error {
+	if err := runGitIn(dir, nil, append([]string{"init"}, initArgs...)...); err != nil {
+		return err
+	}
+	for _, args := range [][]string{
+		{"config", "maintenance.auto", "false"},
+		{"config", "gc.auto", "0"},
+	} {
+		if err := runGitIn(dir, nil, args...); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // initOneshotTestRepo builds the repository setupLocalGitRepo used to create
 // per test: one commit holding README.md on branch main, with the test identity
 // in .git/config.
 func initOneshotTestRepo(dir string) error {
+	if err := initTemplateGitDir(dir, "-b", "main"); err != nil {
+		return err
+	}
 	config := [][]string{
-		{"init", "-b", "main"},
 		{"config", "user.name", "Steiner Test"},
 		{"config", "user.email", "steiner@example.com"},
 		// Isolate the template from user-level signing config, which would spawn a
@@ -425,6 +445,19 @@ func TestGitTemplateCopiesAreIndependent(t *testing.T) {
 	copyGitTemplate(t, filepath.Join(base, "local"), first)
 	second := t.TempDir()
 	copyGitTemplate(t, filepath.Join(base, "local"), second)
+
+	// A copy must not spawn git's detached auto maintenance either, so the update
+	// belongs in the template config rather than on one git command.
+	for _, dir := range []string{second, filepath.Join(base, "remote", "project"), filepath.Join(base, "remote", "origin.git")} {
+		for _, want := range []struct{ key, value string }{
+			{"maintenance.auto", "false"},
+			{"gc.auto", "0"},
+		} {
+			if got := strings.TrimSpace(mustGitOutput(t, dir, "config", "--get", want.key)); got != want.value {
+				t.Fatalf("template copy %q %s = %q, want %q", dir, want.key, got, want.value)
+			}
+		}
+	}
 
 	templateHead := strings.TrimSpace(mustGitOutput(t, second, "rev-parse", "HEAD"))
 	if err := os.WriteFile(filepath.Join(first, "extra.txt"), []byte("extra\n"), 0o644); err != nil {
