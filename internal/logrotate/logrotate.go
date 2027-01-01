@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/luispabon/steiner/internal/filelock"
@@ -144,21 +145,51 @@ func shiftGenerations(path string, keep int) error {
 	return removeOldGenerations(path, keep)
 }
 
-// removeOldGenerations deletes the generations above keep that the shift
-// cannot reach. A removal failure is reported after a successful shift.
+// removeOldGenerations deletes the purely numeric generations above keep,
+// regardless of gaps in the numbering, so a missing slot cannot shield older
+// content from being dropped. Siblings whose name after the base prefix is not
+// all digits, such as app.log.2.tmp, are left alone. It attempts every
+// matching generation and reports the first removal failure after the full
+// pass; a missing directory is not an error.
 func removeOldGenerations(path string, keep int) error {
-	for i := keep + 1; ; i++ {
-		gen := path + "." + strconv.Itoa(i)
-		if _, err := os.Stat(gen); err != nil {
-			if errors.Is(err, fs.ErrNotExist) {
-				return nil
-			}
-			return fmt.Errorf("stat rotated log file: %w", err)
+	dir := filepath.Dir(path)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
 		}
-		if err := os.Remove(gen); err != nil {
-			return fmt.Errorf("remove rotated log file: %w", err)
+		return fmt.Errorf("read log directory: %w", err)
+	}
+	base := filepath.Base(path)
+	var firstErr error
+	for _, entry := range entries {
+		name := entry.Name()
+		if !strings.HasPrefix(name, base+".") {
+			continue
+		}
+		suffix := name[len(base)+1:]
+		if suffix == "" || !isASCIIDigits(suffix) {
+			continue
+		}
+		// An absurdly long digit string fails Atoi; treat it as no generation.
+		gen, convErr := strconv.Atoi(suffix)
+		if convErr != nil || gen <= keep {
+			continue
+		}
+		if rmErr := os.Remove(filepath.Join(dir, name)); rmErr != nil && firstErr == nil {
+			firstErr = fmt.Errorf("remove rotated log file: %w", rmErr)
 		}
 	}
+	return firstErr
+}
+
+func isASCIIDigits(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // renameGeneration moves one rotated generation up a slot, treating a missing

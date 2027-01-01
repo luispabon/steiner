@@ -88,6 +88,24 @@ func TestRotateIfLarge(t *testing.T) {
 			},
 		},
 		{
+			name: "gap above keep does not shield later generations",
+			files: map[string]string{
+				"app.log":             "newest",
+				"app.log.1":           "one",
+				"app.log.2":           "two",
+				"app.log.4":           "four",
+				"app.log.4.tmp":       "decoy",
+				"app.log.rotate.lock": "decoy",
+			},
+			maxBytes: 6,
+			keep:     2,
+			want: map[string]string{
+				"app.log.1":     "newest",
+				"app.log.2":     "one",
+				"app.log.4.tmp": "decoy",
+			},
+		},
+		{
 			name: "keep of one replaces the single generation",
 			files: map[string]string{
 				"app.log":   "new",
