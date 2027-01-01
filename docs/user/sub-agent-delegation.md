@@ -189,7 +189,7 @@ steiner worktrees --prune-all      # remove every delegation worktree
 
 Pass exactly one flag. Pruning force-removes the worktree and deletes its `delegate/...` branch, so uncommitted and unmerged work is lost. Only worktrees on `delegate/` branches are touched; oneshot worktrees are not.
 
-Pruning also removes the worktree's now-empty parent directories under `.steiner/worktrees`, stopping at the first non-empty parent and never removing the base itself. `--prune-all` then sweeps the same tree and prints how many empty leftover directories and stale use-lock files it removed.
+Pruning also removes the worktree's now-empty parent directories under `.steiner/worktrees`, stopping at the first non-empty parent and never removing the base itself. `--prune-all` then sweeps the same tree and prints how many empty leftover directories and stale use-lock files it removed; if the sweep fails, the command exits non-zero.
 
 Pruning skips worktrees in use by a live Steiner session: a running `code` or `documentor` child, a `follow_up` resume, or a `worktree_from` borrower. `--prune-all` still exits 0 and lists each skipped ID on stderr; `--prune <id>` exits non-zero when the worktree is in use or its in-use state cannot be checked. Queued jobs and finished, unmerged worktrees hold no lock, so they remain prunable. A session from an older Steiner version holds no lock, and a crashed process holds none: protection is an OS advisory lock, not a record on disk. On a filesystem without advisory locking, pruning proceeds with a warning that in-use protection is unavailable; on network filesystems protection is best-effort.
 

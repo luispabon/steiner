@@ -51,6 +51,10 @@ func ListResumableRuns(projectRoot string) ([]ResumableRun, error) {
 		if !entry.IsDir() {
 			continue
 		}
+		if strings.HasPrefix(entry.Name(), ".") {
+			// Dot-prefixed entries are prune tombstones, not runs.
+			continue
+		}
 
 		manifestPath := filepath.Join(stateDir, entry.Name(), "run.json")
 		manifest, err := readManifestFile(manifestPath)

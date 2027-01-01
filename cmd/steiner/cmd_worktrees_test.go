@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/luispabon/steiner/internal/delegation"
 	"github.com/luispabon/steiner/internal/filelock"
@@ -352,13 +353,18 @@ func TestWorktreesPruneWarnsWhenProtectionUnavailable(t *testing.T) {
 }
 
 func TestWorktreesPruneAllReportsUnverifiedWorktree(t *testing.T) {
-	original := pruneAllCodeWorktrees
-	t.Cleanup(func() { pruneAllCodeWorktrees = original })
+	originalPrune := pruneAllCodeWorktrees
+	t.Cleanup(func() { pruneAllCodeWorktrees = originalPrune })
 	pruneAllCodeWorktrees = func(context.Context, string) (delegation.PruneAllResult, error) {
 		return delegation.PruneAllResult{
 			Removed:    1,
 			Unverified: []string{"unverified-id"},
 		}, nil
+	}
+	originalSweep := sweepStaleWorktreeDirs
+	t.Cleanup(func() { sweepStaleWorktreeDirs = originalSweep })
+	sweepStaleWorktreeDirs = func(context.Context, string, time.Time) (delegation.SweepResult, error) {
+		return delegation.SweepResult{}, nil
 	}
 
 	cmd := newWorktreesCommand(&cliFlags{})
