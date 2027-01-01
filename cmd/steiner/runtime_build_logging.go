@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/luispabon/steiner/internal/delegation"
 	"github.com/luispabon/steiner/internal/diagnostics"
 	"github.com/luispabon/steiner/internal/evt"
+	"github.com/luispabon/steiner/internal/logrotate"
 	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/provider"
 )
@@ -75,6 +77,10 @@ func runtimeSlogWriter(logFile string) (io.Writer, func() error, error) {
 	path := output.SlogPath(logFile)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, nil, fmt.Errorf("create slog directory: %w", err)
+	}
+	// Rotation is best effort: a failure warns and never blocks opening the log.
+	if err := logrotate.RotateIfLarge(path, logrotate.DefaultMaxBytes, logrotate.DefaultKeep); err != nil {
+		slog.Warn("rotate slog file", "path", path, "error", err)
 	}
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {

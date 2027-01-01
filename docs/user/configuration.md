@@ -375,6 +375,8 @@ Session log files. Treat log files as sensitive: they can contain prompts and to
 | `logging.assistant_chunk` | bool | `false` | Include streamed assistant chunks, which duplicate the completed assistant message record. |
 | `logging.compaction_log_file` | string | none | Separate log of compaction events; `~/` expands. |
 
+The derived logs beside the session log (the `.slog` file, and the `-mcp`, `-lsp`, `-delegation` and `-stream-errors` siblings) rotate at 20 MB, keeping 2 previous files.
+
 ## `diagnostics` block
 
 Structured JSONL capture for measuring cache hit rates, provider calls, tool runs and TUI cost. Disabled by default and independent of `logging`: the directory is never derived from `logging.file`. Each record carries `run_id`, `build_sha` and `dirty`. Streams that write to disk are listed below; see [Usage](usage.md) for cache statistics.

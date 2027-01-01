@@ -1,0 +1,115 @@
+// Package logrotate caps steiner's append-only log files by rotating them when
+// a process opens the log.
+//
+// The process slog file, the MCP and LSP server logs, the delegation trace log
+// and the provider stream-error log are opened with O_APPEND and never rotate
+// mid-session, so each writer calls RotateIfLarge immediately before opening.
+// Once the existing file has reached the size cap it becomes path.1, older
+// generations shift up, and the writer starts a fresh file.
+package logrotate
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"strconv"
+
+	"github.com/luispabon/steiner/internal/filelock"
+)
+
+const (
+	// DefaultMaxBytes is the size at which a steiner log file rotates.
+	DefaultMaxBytes int64 = 20 << 20
+	// DefaultKeep is the number of rotated generations kept beside a log file.
+	DefaultKeep = 2
+)
+
+// rotateLockSuffix names the sibling lock file guarding one log's rotation.
+const rotateLockSuffix = ".rotate.lock"
+
+// RotateIfLarge rotates path when it is at least maxBytes large, keeping keep
+// generations: path.1 is the newest and path.<keep> the oldest, and content
+// beyond keep is dropped. A path that is missing, is smaller than maxBytes, or
+// is empty returns nil. A non-positive maxBytes or a keep below 1 disables
+// rotation.
+//
+// The shift is guarded by a non-blocking internal/filelock lock on
+// path.rotateLockSuffix, created only when a rotation is due. While another
+// process holds that lock, RotateIfLarge returns nil without rotating, so
+// processes sharing one project rotate the log at most once. On a platform or
+// filesystem without advisory locking the shift runs unprotected, which can
+// drop one generation of a log several processes open at the same moment.
+//
+// Every failure is returned: the caller opens its log either way and decides
+// how to report it.
+func RotateIfLarge(path string, maxBytes int64, keep int) error {
+	if path == "" || maxBytes <= 0 || keep < 1 {
+		return nil
+	}
+	large, err := atLeast(path, maxBytes)
+	if err != nil || !large {
+		return err
+	}
+	lock, err := filelock.TryAcquire(path + rotateLockSuffix)
+	if err != nil {
+		if errors.Is(err, filelock.ErrLocked) {
+			return nil
+		}
+		return fmt.Errorf("acquire rotate lock: %w", err)
+	}
+	defer func() {
+		// A failed release only holds the descriptor until process exit.
+		_ = lock.Release()
+	}()
+	// Re-check under the lock: a peer may have rotated between the stat above
+	// and the acquisition.
+	large, err = atLeast(path, maxBytes)
+	if err != nil || !large {
+		return err
+	}
+	return shiftGenerations(path, keep)
+}
+
+// atLeast reports whether path exists and is at least maxBytes large. A missing
+// file is not large.
+func atLeast(path string, maxBytes int64) (bool, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, nil
+		}
+		return false, fmt.Errorf("stat log file: %w", err)
+	}
+	return info.Size() >= maxBytes, nil
+}
+
+// shiftGenerations renames path.<keep-1> to path.<keep> down to path to path.1,
+// dropping the oldest content beyond keep. It stops at the first failed rename
+// so path itself is untouched when an older generation cannot move.
+func shiftGenerations(path string, keep int) error {
+	for i := keep - 1; i >= 1; i-- {
+		if err := renameGeneration(path+"."+strconv.Itoa(i), path+"."+strconv.Itoa(i+1)); err != nil {
+			return err
+		}
+	}
+	if err := os.Rename(path, path+".1"); err != nil {
+		return fmt.Errorf("rotate log file: %w", err)
+	}
+	return nil
+}
+
+// renameGeneration moves one rotated generation up a slot, treating a missing
+// source as nothing to shift.
+func renameGeneration(from, to string) error {
+	if _, err := os.Stat(from); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf("stat rotated log file: %w", err)
+	}
+	if err := os.Rename(from, to); err != nil {
+		return fmt.Errorf("shift rotated log file: %w", err)
+	}
+	return nil
+}

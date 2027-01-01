@@ -3,9 +3,12 @@ package mcp
 import (
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/luispabon/steiner/internal/logrotate"
 )
 
 // ServerLogPath derives the MCP server log path from the main session log path.
@@ -48,6 +51,10 @@ func NewServerLogWriter(path string) (io.WriteCloser, error) {
 	}
 	if err := os.Chmod(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("secure mcp server log directory: %w", err)
+	}
+	// Rotation is best effort: a failure warns and never blocks opening the log.
+	if err := logrotate.RotateIfLarge(path, logrotate.DefaultMaxBytes, logrotate.DefaultKeep); err != nil {
+		slog.Warn("rotate mcp server log", "path", path, "error", err)
 	}
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {

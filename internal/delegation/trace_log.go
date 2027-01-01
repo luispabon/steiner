@@ -3,6 +3,7 @@ package delegation
 import (
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/luispabon/steiner/internal/diagnostics"
+	"github.com/luispabon/steiner/internal/logrotate"
 )
 
 // TraceLogger writes delegation trace records as JSON lines to a dedicated file.
@@ -112,6 +114,10 @@ func NewTraceLoggerWithDiagnostics(path string, diag *diagnostics.Writer) (*Trac
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, fmt.Errorf("create delegation log directory: %w", err)
+	}
+	// Rotation is best effort: a failure warns and never blocks opening the log.
+	if err := logrotate.RotateIfLarge(path, logrotate.DefaultMaxBytes, logrotate.DefaultKeep); err != nil {
+		slog.Warn("rotate delegation log", "path", path, "error", err)
 	}
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
