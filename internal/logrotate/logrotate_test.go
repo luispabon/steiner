@@ -397,14 +397,15 @@ func TestRemoveOldGenerationsReportsFirstFailureAndContinues(t *testing.T) {
 	writeFile(t, path, "0123456789")
 
 	// A non-empty directory named like a generation file fails os.Remove
-	// with ENOTEMPTY on Unix and ERROR_DIR_NOT_EMPTY on Windows.
+	// with ENOTEMPTY on Unix and ERROR_DIR_NOT_EMPTY on Windows. The surviving
+	// generation sorts after it, so the first failure is deterministic.
 	blocked := filepath.Join(dir, "app.log.3")
 	if err := os.Mkdir(blocked, 0o755); err != nil {
 		t.Fatalf("mkdir blocked generation: %v", err)
 	}
 	writeFile(t, filepath.Join(blocked, "inner"), "x")
-	writeFile(t, filepath.Join(dir, "app.log.4"), "0123456789")
-	writeFile(t, filepath.Join(dir, "app.log.4.tmp"), "decoy")
+	writeFile(t, filepath.Join(dir, "app.log.5"), "0123456789")
+	writeFile(t, filepath.Join(dir, "app.log.5.tmp"), "decoy")
 
 	err := removeOldGenerations(path, 2)
 	if err == nil {
@@ -426,13 +427,13 @@ func TestRemoveOldGenerationsReportsFirstFailureAndContinues(t *testing.T) {
 	for _, entry := range entries {
 		names[entry.Name()] = true
 	}
-	if names["app.log.4"] {
-		t.Error("app.log.4 should have been removed; cleanup did not continue past the failure")
+	if names["app.log.5"] {
+		t.Error("app.log.5 should have been removed; cleanup did not continue past the failure")
 	}
 	if !names["app.log.3"] {
 		t.Error("app.log.3 should still exist because its removal failed")
 	}
-	if !names["app.log.4.tmp"] {
-		t.Error("app.log.4.tmp decoy should be left alone")
+	if !names["app.log.5.tmp"] {
+		t.Error("app.log.5.tmp decoy should be left alone")
 	}
 }
