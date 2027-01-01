@@ -237,6 +237,9 @@ type claudeSubScript struct {
 	usage     json.RawMessage
 	usageErr  string
 	interrupt *claudeSubInterruptReply
+	// beforeUser, when set, runs once before a user line's batch is returned,
+	// so a test can order the fake CLI's reply after another party's claim.
+	beforeUser func()
 }
 
 // setUsage replaces the get_usage reply later respond calls return.
@@ -312,6 +315,10 @@ func (sc *claudeSubScript) respond(line []byte) []claudeSubEvent {
 		}
 		return []claudeSubEvent{claudeSubSuccessEvent(envelope.RequestID, nil)}
 	case "user":
+		if before := sc.beforeUser; before != nil {
+			sc.beforeUser = nil
+			before()
+		}
 		var batch []claudeSubEvent
 		if sc.users < len(sc.batches) {
 			batch = sc.batches[sc.users]
