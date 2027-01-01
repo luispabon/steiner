@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -152,12 +153,11 @@ func TestRotateIfLargeLeavesNoLockForSmallLog(t *testing.T) {
 // TestRotateIfLargeSkipsHeldLock pins that a peer holding the rotation lock
 // leaves the log alone, and that the next rotation runs once the lock frees.
 func TestRotateIfLargeSkipsHeldLock(t *testing.T) {
-	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "app.log")
-	if err := os.WriteFile(path, []byte("0123456789"), 0o600); err != nil {
-		t.Fatalf("seed log: %v", err)
-	}
+	writeFile(t, path, "0123456789")
+	resetRotationClaims()
+	t.Cleanup(resetRotationClaims)
 	lock, err := filelock.TryAcquire(path + rotateLockSuffix)
 	if err != nil {
 		t.Fatalf("hold rotate lock: %v", err)
@@ -167,30 +167,156 @@ func TestRotateIfLargeSkipsHeldLock(t *testing.T) {
 	if err := RotateIfLarge(path, 10, DefaultKeep); err != nil {
 		t.Fatalf("RotateIfLarge() error = %v", err)
 	}
-	if _, err := os.Stat(path + ".1"); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("log rotated while a peer held the lock: err = %v", err)
-	}
-	content, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read held log: %v", err)
-	}
-	if string(content) != "0123456789" {
-		t.Errorf("held log content = %q, want %q", string(content), "0123456789")
+	if got := readFile(t, path); got != "0123456789" {
+		t.Errorf("held log content = %q, want %q", got, "0123456789")
 	}
 
 	if err := lock.Release(); err != nil {
 		t.Fatalf("release rotate lock: %v", err)
 	}
+	// A fresh process opens the log now that the lock is free.
+	resetRotationClaims()
 	if err := RotateIfLarge(path, 10, DefaultKeep); err != nil {
 		t.Fatalf("RotateIfLarge() after release error = %v", err)
 	}
-	rotated, err := os.ReadFile(path + ".1")
+	if got := readFile(t, path+".1"); got != "0123456789" {
+		t.Errorf("rotated content = %q, want %q", got, "0123456789")
+	}
+}
+
+// TestRotateIfLargeSkipsSecondCallInProcess pins that a log rotates at most
+// once per process: a later open of the same path leaves the file alone even
+// after it has grown past the cap again, so a live writer in this process
+// cannot have its log split under it.
+func TestRotateIfLargeSkipsSecondCallInProcess(t *testing.T) {
+	resetRotationClaims()
+	t.Cleanup(resetRotationClaims)
+	path := filepath.Join(t.TempDir(), "app.log")
+	writeFile(t, path, "0123456789")
+
+	if err := RotateIfLarge(path, 10, DefaultKeep); err != nil {
+		t.Fatalf("first RotateIfLarge() error = %v", err)
+	}
+	if got := readFile(t, path+".1"); got != "0123456789" {
+		t.Fatalf("first call did not rotate: generation = %q", got)
+	}
+
+	writeFile(t, path, "0123456789abc")
+	if err := RotateIfLarge(path, 10, DefaultKeep); err != nil {
+		t.Fatalf("second RotateIfLarge() error = %v", err)
+	}
+	if got := readFile(t, path); got != "0123456789abc" {
+		t.Errorf("live log = %q, want %q", got, "0123456789abc")
+	}
+	if got := readFile(t, path+".1"); got != "0123456789" {
+		t.Errorf("generation .1 = %q, want %q", got, "0123456789")
+	}
+	if _, err := os.Stat(path + ".2"); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("second call shifted generations: err = %v", err)
+	}
+}
+
+// TestRotateIfLargeShiftFailureLeavesLogs pins the partial-failure contract: a
+// generation that cannot move fails the rotation, the live log keeps its
+// content, and every generation below the failure keeps its content too.
+func TestRotateIfLargeShiftFailureLeavesLogs(t *testing.T) {
+	resetRotationClaims()
+	t.Cleanup(resetRotationClaims)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "app.log")
+	writeFile(t, path, "newest")
+	writeFile(t, path+".1", "one")
+	// A non-empty directory at path.2 cannot be replaced by renaming path.1.
+	if err := os.Mkdir(path+".2", 0o700); err != nil {
+		t.Fatalf("mkdir blocked generation: %v", err)
+	}
+	writeFile(t, filepath.Join(path+".2", "keep.txt"), "x")
+
+	err := RotateIfLarge(path, 6, DefaultKeep)
+	if err == nil {
+		t.Fatal("RotateIfLarge() error = nil, want the rename failure")
+	}
+	if got := readFile(t, path); got != "newest" {
+		t.Errorf("live log = %q, want %q", got, "newest")
+	}
+	if got := readFile(t, path+".1"); got != "one" {
+		t.Errorf("generation .1 = %q, want %q", got, "one")
+	}
+}
+
+// TestRotateIfLargeStatError pins that a stat failure is returned, leaves the
+// log alone, and claims nothing, so a later open in the same process can still
+// rotate the log.
+func TestRotateIfLargeStatError(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("directory permissions are not enforced on Windows")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses directory permissions")
+	}
+	resetRotationClaims()
+	t.Cleanup(resetRotationClaims)
+	dir := t.TempDir()
+	sealed := filepath.Join(dir, "sealed")
+	if err := os.Mkdir(sealed, 0o700); err != nil {
+		t.Fatalf("mkdir sealed: %v", err)
+	}
+	path := filepath.Join(sealed, "app.log")
+	writeFile(t, path, "0123456789")
+	if err := os.Chmod(sealed, 0o000); err != nil {
+		t.Fatalf("seal directory: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chmod(sealed, 0o700); err != nil {
+			t.Errorf("restore directory mode: %v", err)
+		}
+	})
+
+	if err := RotateIfLarge(path, 10, DefaultKeep); err == nil {
+		t.Fatal("RotateIfLarge() error = nil, want the stat failure")
+	}
+	if err := os.Chmod(sealed, 0o700); err != nil {
+		t.Fatalf("unseal directory: %v", err)
+	}
+	if _, err := os.Stat(path + ".1"); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("log rotated despite the stat failure: err = %v", err)
+	}
+	if got := readFile(t, path); got != "0123456789" {
+		t.Errorf("live log = %q, want %q", got, "0123456789")
+	}
+
+	// The stat failure claimed nothing, so the next open can still rotate.
+	if err := RotateIfLarge(path, 10, DefaultKeep); err != nil {
+		t.Fatalf("RotateIfLarge() after unseal error = %v", err)
+	}
+	if got := readFile(t, path+".1"); got != "0123456789" {
+		t.Errorf("rotated content = %q, want %q", got, "0123456789")
+	}
+}
+
+// resetRotationClaims clears the process-level claim set so a test can act as a
+// fresh process. Tests that call it run sequentially so a clear cannot reach
+// into a parallel test's rotation.
+func resetRotationClaims() {
+	rotationMu.Lock()
+	defer rotationMu.Unlock()
+	rotationClaims = map[string]struct{}{}
+}
+
+func writeFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatalf("write %s: %v", path, err)
+	}
+}
+
+func readFile(t *testing.T, path string) string {
+	t.Helper()
+	content, err := os.ReadFile(path)
 	if err != nil {
-		t.Fatalf("read rotated log: %v", err)
+		t.Fatalf("read %s: %v", path, err)
 	}
-	if string(rotated) != "0123456789" {
-		t.Errorf("rotated content = %q, want %q", string(rotated), "0123456789")
-	}
+	return string(content)
 }
 
 // treeContents maps every file in dir to its content, skipping the rotation
