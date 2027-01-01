@@ -2,9 +2,11 @@ package tui
 
 import (
 	"context"
+	"log/slog"
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -89,7 +91,11 @@ func (m *Model) closeFileIndex() {
 		m.fileIndex = nil
 		// Close waits for a running scan, so it must not hold the update loop;
 		// Close stays safe to call twice and from any goroutine.
-		go idx.Close()
+		go func() {
+			start := time.Now()
+			idx.Close()
+			slog.Info("file index closed", "elapsed", time.Since(start))
+		}()
 	}
 	m.fileSearcher = nil
 }

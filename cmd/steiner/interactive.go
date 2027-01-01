@@ -92,7 +92,7 @@ func runInteractiveMode(cmd *cobra.Command, flags *cliFlags) error {
 		closeRuntime(&rt)
 		return err
 	}
-	defer tuiApp.Cleanup()
+	defer timeStep("tuiAppCleanup", tuiApp.Cleanup)
 	flags.startupLog.step("Starting TUI", "")
 	wireInteractiveRunner(rt, sess)
 	sess.DisplaySink().Set(tuiApp.EventSink())
