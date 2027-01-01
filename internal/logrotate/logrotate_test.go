@@ -385,3 +385,54 @@ func treeContents(t *testing.T, dir string) map[string]string {
 	}
 	return out
 }
+
+// TestRemoveOldGenerationsReportsFirstFailureAndContinues seeds a non-empty
+// directory as a generation file, so its removal fails with a platform
+// ENOTEMPTY-style error, and checks cleanup continues past that failure and
+// reports the first one.
+func TestRemoveOldGenerationsReportsFirstFailureAndContinues(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "app.log")
+	writeFile(t, path, "0123456789")
+
+	// A non-empty directory named like a generation file fails os.Remove
+	// with ENOTEMPTY on Unix and ERROR_DIR_NOT_EMPTY on Windows.
+	blocked := filepath.Join(dir, "app.log.3")
+	if err := os.Mkdir(blocked, 0o755); err != nil {
+		t.Fatalf("mkdir blocked generation: %v", err)
+	}
+	writeFile(t, filepath.Join(blocked, "inner"), "x")
+	writeFile(t, filepath.Join(dir, "app.log.4"), "0123456789")
+	writeFile(t, filepath.Join(dir, "app.log.4.tmp"), "decoy")
+
+	err := removeOldGenerations(path, 2)
+	if err == nil {
+		t.Fatal("expected removal failure error, got nil")
+	}
+	var pathErr *fs.PathError
+	if !errors.As(err, &pathErr) {
+		t.Fatalf("expected *fs.PathError naming app.log.3, got %T: %v", err, err)
+	}
+	if filepath.Base(pathErr.Path) != "app.log.3" {
+		t.Errorf("first failure should name app.log.3, got %q", pathErr.Path)
+	}
+
+	names := map[string]bool{}
+	entries, readErr := os.ReadDir(dir)
+	if readErr != nil {
+		t.Fatalf("read dir: %v", readErr)
+	}
+	for _, entry := range entries {
+		names[entry.Name()] = true
+	}
+	if names["app.log.4"] {
+		t.Error("app.log.4 should have been removed; cleanup did not continue past the failure")
+	}
+	if !names["app.log.3"] {
+		t.Error("app.log.3 should still exist because its removal failed")
+	}
+	if !names["app.log.4.tmp"] {
+		t.Error("app.log.4.tmp decoy should be left alone")
+	}
+}
