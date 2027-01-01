@@ -34,7 +34,7 @@ var FilePickerAlwaysInclude = []string{
 // file picker and file list overlays even when a parent directory is
 // force-included. Keeps the heavy .steiner subdirectories that hold generated
 // runtime state (scratch files, worktrees, sandbox home, oneshot run state,
-// tool-call traces, session records) out of the picker while the rest of
+// tool-call traces) out of the picker while the rest of
 // .steiner stays visible.
 var FilePickerExcludePaths = []string{
 	".steiner/tmp",
@@ -43,5 +43,4 @@ var FilePickerExcludePaths = []string{
 	".steiner/wt",
 	".steiner/oneshot",
 	".steiner/traces",
-	".steiner/sessions",
 }

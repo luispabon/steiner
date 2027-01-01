@@ -196,7 +196,6 @@ func TestIndexGitSteinerIncluded(t *testing.T) {
 		".steiner/wt/src/b.go",
 		".steiner/oneshot/run-1/run.json",
 		".steiner/traces/sess-1/agent-1.jsonl",
-		".steiner/sessions/sess-1/history.md",
 		"src/main.go",
 	)
 	// Tracking one .steiner file makes git list it too, so the walk has to skip
@@ -250,7 +249,6 @@ func TestIndexNonGitWalker(t *testing.T) {
 		".steiner/wt/src/b.go",
 		".steiner/oneshot/run-1/run.json",
 		".steiner/traces/sess-1/agent-1.jsonl",
-		".steiner/sessions/sess-1/history.md",
 	)
 
 	paths, _ := indexPathSet(t, root)
