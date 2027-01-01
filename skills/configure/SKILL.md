@@ -69,7 +69,7 @@ Compact canonical reference for safe configuration edits.
 |`limits.max_tokens`|int|`500000`|Output (completion) tokens only; at least 1.|
 |`limits.model_call_timeout`|duration|`10m`|Single model-call limit; `0` disables it.|
 |`limits.tool_timeout_default`|duration|`30s`|MCP fallback without a `tool_timeouts` entry; positive.|
-|`limits.tool_timeouts.<tool>`|duration|per tool|Positive override. `bash`: `600s`, no max; `grep`: `30s` (cooperative); `read`: ignored.|
+|`limits.tool_timeouts.<tool>`|duration|per tool|Positive override. `bash`: `600s`, no fixed max; `grep`: `30s` (cooperative); `read`: ignored.|
 |`limits.tool_output_max_bytes`|int|`65536`|Captured output per tool call; at least 1.|
 |`limits.max_parallel_tools`|int|`4`|Parallel-safe built-in, LSP, MCP read-only-hint tools; at least 1.|
 |`sandbox`|block|see fields|Linux: Bubblewrap; Windows: MXC.|
@@ -77,12 +77,12 @@ Compact canonical reference for safe configuration edits.
 |`sandbox.warning_on_unsupported_platform`|bool|`true`|Controls `--exec` warning, not TUI or oneshot.|
 |`sandbox.env_passthrough`|[]string|`[]`|Extra env names; trailing `*` is a prefix.|
 |`sandbox.env_passthrough_all`|bool|`false`|Pass all host env, including credentials; always warns.|
-|`sandbox.bind_host_cache`|bool|`true`|Real `~/.cache`; false: private.|
-|`sandbox.go_trimpath`|bool|`true`|`-trimpath` in worktree `GOFLAGS`.|
+|`sandbox.bind_host_cache`|bool|`true`|Bind real `~/.cache` read-write; false: per-project private cache.|
+|`sandbox.go_trimpath`|bool|`true`|`-trimpath` in `GOFLAGS` for sub-agent/oneshot worktrees.|
 |`sandbox.host_mounts.<index>.path`|string|unset|Host path; `~` expands.|
 |`sandbox.host_mounts.<index>.mode`|string|unset|`ro` or `rw`; default is read-only.|
 |`sandbox.windows_launcher_path`|string|unset|Absolute MXC launcher; `~` expands; ignored off Windows; must match pinned build.|
-|`permissions.docker`|bool|`false`|Linux `false`: mask Docker sockets, unset `DOCKER_HOST`; `true`: neither. Windows: not enforced or verified.|
+|`permissions.docker`|bool|`false`|Linux `false`: mask Docker sockets, unset `DOCKER_HOST`; `true`: neither. Windows: isolation not enforced or verified.|
 |`sub_agent.enabled`|bool|`true`|Enable child agents.|
 |`sub_agent.orchestration_level`|string|`standard`|`low` or `standard`.|
 |`sub_agent.max_turns`|int|`120`|Child turn cap; at least 15 when enabled.|
@@ -93,7 +93,7 @@ Compact canonical reference for safe configuration edits.
 |`advisor.max_uses_per_run`|int|`3`|Run cap; at least 1 when enabled.|
 |`advisor.max_uses_per_sub_agent`|int|`1`|Child cap; at least 1 when enabled.|
 |`advisor.max_tokens`|int or null|nil|Optional positive output-token ceiling.|
-|`advisor.context_reduction_threshold_tokens`|int|`64000`|Trim older tool output threshold; `0` disables, else at least `48000`; model context may lower it.|
+|`advisor.context_reduction_threshold_tokens`|int|`64000`|Input threshold to trim older tool output; `0` disables, else at least `48000`; model context may lower it.|
 |`advisor.timeout`|duration or null|`180s`|Optional positive HTTP timeout.|
 |`oneshot.auto_pr`|bool|`false`|Allow closeout to push and open a PR or MR.|
 |`desktop_notifications.enabled`|bool|`false`|TUI only; approval and workflow handoff notices.|

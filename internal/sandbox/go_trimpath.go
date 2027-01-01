@@ -17,6 +17,13 @@ const (
 	goTrimpathFlag = "-trimpath"
 	// goFlagsLookupTimeout bounds the host `go env GOFLAGS` lookup.
 	goFlagsLookupTimeout = 5 * time.Second
+	// goFlagsWaitDelay bounds what an orphaned child of the lookup can add: a
+	// descendant holding stdout would otherwise keep Output blocked past the
+	// context deadline.
+	goFlagsWaitDelay = time.Second
+	// goFlagsProbeAttempts caps how often one Sandbox retries a failed lookup
+	// before it sticks with the env fallback for the rest of the session.
+	goFlagsProbeAttempts = 3
 )
 
 // goEnvGOFLAGS returns the host's effective GOFLAGS. Overriding the variable
@@ -24,6 +31,7 @@ const (
 func goEnvGOFLAGS(ctx context.Context, env []string) (string, error) {
 	cmd := exec.CommandContext(ctx, "go", "env", goFlagsEnvVar)
 	cmd.Env = env
+	cmd.WaitDelay = goFlagsWaitDelay
 	out, err := cmd.Output()
 	if err != nil {
 		return "", fmt.Errorf("go env %s: %w", goFlagsEnvVar, err)
@@ -109,25 +117,36 @@ func resolvedPath(path string) string {
 }
 
 // effectiveGoFlags returns the GOFLAGS worktree builds start from: the value
-// `go env GOFLAGS` reports for env, resolved once per Sandbox because it cannot
-// change within a session. When go cannot run, the env entry stands in for it.
+// `go env GOFLAGS` reports for the probe environment. A successful lookup is
+// kept for the rest of the session, so a mid-session `go env -w` reaches later
+// sessions only. A failed lookup falls back to the env entry for that call and
+// is retried, up to goFlagsProbeAttempts attempts per Sandbox.
 func (s *Sandbox) effectiveGoFlags(env []string, foldCase bool) string {
-	s.goFlagsOnce.Do(func() {
-		runner := s.goFlagsRunner
-		if runner == nil {
-			runner = goEnvGOFLAGS
-		}
-		// The wrap paths carry no context, so the lookup carries its own
-		// deadline: a hung go command must not stall a tool call.
-		ctx, cancel := context.WithTimeout(context.Background(), goFlagsLookupTimeout)
-		defer cancel()
-		value, err := runner(ctx, env)
-		if err != nil {
-			s.goFlagsValue = envValue(env, goFlagsEnvVar, foldCase)
-			return
-		}
-		s.goFlagsValue = strings.TrimSpace(value)
-	})
+	s.goFlagsMu.Lock()
+	defer s.goFlagsMu.Unlock()
+	if s.goFlagsKnown {
+		return s.goFlagsValue
+	}
+	fallback := envValue(env, goFlagsEnvVar, foldCase)
+	if s.goFlagsAttempts >= goFlagsProbeAttempts {
+		return fallback
+	}
+	s.goFlagsAttempts++
+	runner := s.goFlagsRunner
+	if runner == nil {
+		runner = goEnvGOFLAGS
+	}
+	// GOTOOLCHAIN=local keeps the probe from downloading a toolchain. The wrap
+	// paths carry no context, so the lookup carries its own deadline: a hung go
+	// command must not stall a tool call.
+	ctx, cancel := context.WithTimeout(context.Background(), goFlagsLookupTimeout)
+	defer cancel()
+	value, err := runner(ctx, setEnvName(env, "GOTOOLCHAIN", "local", foldCase))
+	if err != nil {
+		return fallback
+	}
+	s.goFlagsValue = strings.TrimSpace(value)
+	s.goFlagsKnown = true
 	return s.goFlagsValue
 }
 
@@ -143,9 +162,9 @@ func envValue(env []string, name string, foldCase bool) string {
 	return value
 }
 
-// goFlagsHasTrimpath reports whether whitespace-separated flags already name
-// -trimpath, including the -trimpath=false form that keeps the path in the
-// action ID.
+// goFlagsHasTrimpath reports whether whitespace-separated flags already carry
+// any -trimpath token. Every explicit form counts, -trimpath=false included,
+// so a user who turned the flag off keeps it off instead of getting it back.
 func goFlagsHasTrimpath(flags string) bool {
 	for _, token := range strings.Fields(flags) {
 		if token == goTrimpathFlag || strings.HasPrefix(token, goTrimpathFlag+"=") {

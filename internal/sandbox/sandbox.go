@@ -35,10 +35,14 @@ type Sandbox struct {
 	envPolicy          EnvPolicy
 
 	// goFlagsRunner reads the effective host GOFLAGS for worktree builds; nil
-	// means `go env GOFLAGS`. Tests inject one so they never run go.
-	goFlagsRunner func(ctx context.Context, env []string) (string, error)
-	goFlagsOnce   sync.Once
-	goFlagsValue  string
+	// means `go env GOFLAGS`. Tests inject one so they never run go. goFlagsMu
+	// owns the probe state below: a successful lookup is kept for the session,
+	// a failed one is retried up to goFlagsProbeAttempts times.
+	goFlagsRunner   func(ctx context.Context, env []string) (string, error)
+	goFlagsMu       sync.Mutex
+	goFlagsAttempts int
+	goFlagsValue    string
+	goFlagsKnown    bool
 
 	bwrapPath string // absolute bwrap path resolved at construction
 	bwrapErr  error  // non-nil when bwrap could not be resolved

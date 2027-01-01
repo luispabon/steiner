@@ -125,6 +125,13 @@ func TestSandboxGoTrimpathEnv(t *testing.T) {
 			want:     []string{"PATH=/usr/bin"},
 		},
 		{
+			name:     "sibling worktrees directory",
+			trimpath: true,
+			env:      []string{"PATH=/usr/bin"},
+			cmdDir:   func(root string) string { return filepath.Join(root, ".steiner", "worktrees-other", "wt") },
+			want:     []string{"PATH=/usr/bin"},
+		},
+		{
 			name:     "command directory outside the project",
 			trimpath: true,
 			env:      []string{"PATH=/usr/bin"},
@@ -204,14 +211,15 @@ func TestSandboxGoTrimpathRunnerRunsOnce(t *testing.T) {
 	recorder := &goFlagsRecorder{value: "-mod=mod"}
 	s := newGoTrimpathSandbox(config.SandboxConfig{GoTrimpath: true}, root, root, recorder.run)
 	wt := worktreeDir(root)
-	want := []string{"PATH=/usr/bin", "GOFLAGS=-mod=mod -trimpath"}
+	env := []string{"PATH=/usr/bin", "GOTOOLCHAIN=auto"}
+	want := []string{"PATH=/usr/bin", "GOTOOLCHAIN=auto", "GOFLAGS=-mod=mod -trimpath"}
 
 	var wg sync.WaitGroup
 	for i := 0; i < 8; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if got := s.goTrimpathEnv([]string{"PATH=/usr/bin"}, nil, wt, false); !slices.Equal(got, want) {
+			if got := s.goTrimpathEnv(env, nil, wt, false); !slices.Equal(got, want) {
 				t.Errorf("goTrimpathEnv() = %q, want %q", got, want)
 			}
 		}()
@@ -224,9 +232,57 @@ func TestSandboxGoTrimpathRunnerRunsOnce(t *testing.T) {
 	if !recorder.hadDeadline {
 		t.Error("runner context has no deadline")
 	}
-	if env, wantEnv := recorder.env, []string{"PATH=/usr/bin"}; !slices.Equal(env, wantEnv) {
+	// The probe must never download a toolchain, whatever the host carries.
+	if env, wantEnv := recorder.env, []string{"PATH=/usr/bin", "GOTOOLCHAIN=local"}; !slices.Equal(env, wantEnv) {
 		t.Errorf("runner env = %q, want %q", env, wantEnv)
 	}
+}
+
+// TestSandboxGoTrimpathProbeRetries pins the failed-probe policy: a failure is
+// not remembered, so a later wrap probes again and keeps the go env value, and
+// a Sandbox gives up after goFlagsProbeAttempts.
+func TestSandboxGoTrimpathProbeRetries(t *testing.T) {
+	t.Run("failure then success keeps the go env value", func(t *testing.T) {
+		root := t.TempDir()
+		recorder := &goFlagsRecorder{err: errors.New("go is busy")}
+		s := newGoTrimpathSandbox(config.SandboxConfig{GoTrimpath: true}, root, root, func(ctx context.Context, env []string) (string, error) {
+			value, err := recorder.run(ctx, env)
+			if recorder.calls == 1 {
+				recorder.err = nil
+				recorder.value = "-mod=mod"
+			}
+			return value, err
+		})
+		wt := worktreeDir(root)
+		env := []string{"GOFLAGS=-count=1"}
+
+		if got, want := s.goTrimpathEnv(env, nil, wt, false), []string{"GOFLAGS=-count=1 -trimpath"}; !slices.Equal(got, want) {
+			t.Fatalf("first call env = %q, want the env fallback %q", got, want)
+		}
+		if got, want := s.goTrimpathEnv(env, nil, wt, false), []string{"GOFLAGS=-mod=mod -trimpath"}; !slices.Equal(got, want) {
+			t.Fatalf("second call env = %q, want the go env value %q", got, want)
+		}
+		if recorder.calls != 2 {
+			t.Fatalf("runner calls = %d, want 2", recorder.calls)
+		}
+	})
+
+	t.Run("attempts are capped", func(t *testing.T) {
+		root := t.TempDir()
+		recorder := &goFlagsRecorder{err: errors.New("go is missing")}
+		s := newGoTrimpathSandbox(config.SandboxConfig{GoTrimpath: true}, root, root, recorder.run)
+		wt := worktreeDir(root)
+		env := []string{"GOFLAGS=-count=1"}
+
+		for i := 0; i < goFlagsProbeAttempts+2; i++ {
+			if got, want := s.goTrimpathEnv(env, nil, wt, false), []string{"GOFLAGS=-count=1 -trimpath"}; !slices.Equal(got, want) {
+				t.Fatalf("call %d env = %q, want the env fallback %q", i, got, want)
+			}
+		}
+		if recorder.calls != goFlagsProbeAttempts {
+			t.Fatalf("runner calls = %d, want %d", recorder.calls, goFlagsProbeAttempts)
+		}
+	})
 }
 
 // TestGoTrimpathSymlinkedWorktree pins the canonical-root check: a command

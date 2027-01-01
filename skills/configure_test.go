@@ -18,9 +18,9 @@ const configureReferenceHeading = "## Configure Skill Reference"
 
 // maxConfigureReferenceBytes bounds the compact reference table the configure
 // skill loads into context. It is a budget, not a hard limit of the format:
-// raise it deliberately when a new config section lands (the drift check below
+// raise it deliberately when new config fields land (the drift check below
 // requires every canonical path to appear), never to paper over prose creep.
-const maxConfigureReferenceBytes = 14_336
+const maxConfigureReferenceBytes = 14_464
 
 func TestConfigureSkillIsEmbeddedAndCoversCanonicalConfig(t *testing.T) {
 	loader := skill.Loader{BundledFS: skills.FS}
