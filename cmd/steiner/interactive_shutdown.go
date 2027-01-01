@@ -89,14 +89,17 @@ func sessionQuitSequence(ctx context.Context, sess *interactive.Session, rt *cli
 // finish inside the drain window and the supervisor's cancelled results reach
 // the driver; then the driver settles and saves; only then are unprotected
 // worktrees pruned and the runtime closed.
+// Every stage is timed so a slow or hung exit names the stage responsible.
 func runQuitSequence(q quitSequence) {
-	q.cancelBackground()
-	q.shutdownDelegation()
-	q.awaitRuns()
-	q.closeSession()
-	q.prune()
-	q.farewell()
-	q.closeRuntime()
+	rec := &shutdownRecorder{}
+	rec.run("cancelBackground", q.cancelBackground)
+	rec.run("shutdownDelegation", q.shutdownDelegation)
+	rec.run("awaitRuns", q.awaitRuns)
+	rec.run("closeSession", q.closeSession)
+	rec.run("prune", q.prune)
+	rec.run("farewell", q.farewell)
+	rec.run("closeRuntime", q.closeRuntime)
+	rec.complete()
 }
 
 // sessionRunDrainTimeout bounds how long ordinary interactive shutdown waits for

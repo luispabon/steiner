@@ -217,54 +217,11 @@ func defaultBuildRuntime(ctx context.Context, cmd *cobra.Command, flags *cliFlag
 	return buildRuntimeWithRoots(ctx, cmd, flags, projectRoot, projectRoot, flags.model)
 }
 
+// closeRuntime tears the runtime down, timing every step (closeRuntimeSteps)
+// so a slow or hung exit names the step responsible.
 func closeRuntime(rt *cliRuntime) {
-	// Children must stop before the resources they use (sandbox tmp dir, LSP,
-	// MCP) are torn down. Idempotent, so a prior interactive shutdown makes this a no-op.
-	shutdownDelegation(context.Background(), rt, delegation.CancelCauseSystem)
-	if rt.claudeSubPool != nil {
-		emitCloseWarning(rt.events, "close claude_subscription pool", rt.claudeSubPool.Close())
-	}
-	// Quota history is written on the service's own goroutine, so drain it after
-	// the pool that observes usage has stopped, then stop the writer.
-	if rt.quotaService != nil {
-		drainCtx, cancel := context.WithTimeout(context.Background(), quotaDrainTimeout)
-		emitCloseWarning(rt.events, "flush quota history", rt.quotaService.Drain(drainCtx))
-		cancel()
-		rt.quotaService.Close()
-	}
-	// Usage statistics are written on the recorder's own goroutine as well, so
-	// flush queued deltas on the same teardown path, then stop the writer.
-	if rt.usageRecorder != nil {
-		drainCtx, cancel := context.WithTimeout(context.Background(), usageStatsDrainTimeout)
-		emitCloseWarning(rt.events, "flush usage stats", rt.usageRecorder.Drain(drainCtx))
-		cancel()
-		rt.usageRecorder.Close()
-	}
-	if rt.imageStore != nil {
-		emitCloseWarning(rt.events, "close image store", rt.imageStore.Cleanup())
-	}
-	// Terminate language and MCP servers before the sandbox tmp dir is removed.
-	if rt.lspManager != nil {
-		emitCloseWarning(rt.events, "close lsp servers", rt.lspManager.Close())
-	}
-	if rt.mcpManager != nil {
-		emitCloseWarning(rt.events, "close mcp servers", rt.mcpManager.Close())
-	}
-	if rt.sandbox != nil {
-		emitCloseWarning(rt.events, "sandbox tmp cleanup", rt.sandbox.Cleanup())
-	}
-	if rt.delegationLogger != nil {
-		emitCloseWarning(rt.events, "failed to close delegation logger", rt.delegationLogger.Close())
-	}
-	if rt.streamErrorLog != nil {
-		emitCloseWarning(rt.events, "close stream error log", rt.streamErrorLog.Close())
-	}
-	// Closed after the two sinks that write through it, and via the runtime
-	// rather than closeFn so it is released on the same path as the other
-	// loggers. Nil-safe.
-	emitCloseWarning(rt.events, "close diagnostics writer", rt.diagnostics.Close())
-	if rt.closeFn != nil {
-		emitCloseWarning(rt.events, "failed to close runtime", rt.closeFn())
+	for _, step := range closeRuntimeSteps(rt) {
+		timeStep(step.name, step.fn)
 	}
 }
 
