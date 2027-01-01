@@ -230,7 +230,7 @@ func (s *Sandbox) wrapAdmittedMXC(rt *mxcRuntime, cmd *exec.Cmd, readOnlyProject
 	}
 	policy, err := buildMXCPolicy(mxcPolicyInput{
 		Cwd:       s.workDir,
-		Env:       s.mxcPolicyEnv(cmd.Env, extraEnv),
+		Env:       s.mxcPolicyEnvForDir(cmd.Env, extraEnv, cmd.Dir),
 		ReadWrite: grants.RW,
 		ReadOnly:  grants.RO,
 	})
@@ -310,8 +310,15 @@ func validateMXCRuntime(rt *mxcRuntime, tmpDir string, cmd *exec.Cmd) error {
 // Windows TEMP/TMP/cache overrides, then the caller's entries last so they
 // win. The result is normalized to one entry per case-insensitive name, which
 // is how Windows resolves the environment, so the caller's spelling wins over
-// a default or recovered entry of the same name.
+// a default or recovered entry of the same name. Callers that build a policy
+// without a command pass an empty dir to mxcPolicyEnvForDir.
 func (s *Sandbox) mxcPolicyEnv(inherited, extraEnv []string) []string {
+	return s.mxcPolicyEnvForDir(inherited, extraEnv, "")
+}
+
+// mxcPolicyEnvForDir is mxcPolicyEnv for a command whose working directory is
+// dir, which selects the worktree GOFLAGS injection.
+func (s *Sandbox) mxcPolicyEnvForDir(inherited, extraEnv []string, dir string) []string {
 	if inherited == nil {
 		inherited = os.Environ()
 	}
@@ -319,6 +326,7 @@ func (s *Sandbox) mxcPolicyEnv(inherited, extraEnv []string) []string {
 	filtered := filterEnvFor("windows", inherited, s.envPolicy)
 	scoped := sandboxEnvFor(true, filtered, inherited, s.scope != nil)
 	env := windowsSandboxEnv(scoped, s.tmpDir, privateCacheDir(sandboxHome), s.cfg.BindHostCache)
+	env = s.goTrimpathEnv(env, extraEnv, dir, true)
 	return normalizeWindowsEnv(append(env, extraEnv...))
 }
 
