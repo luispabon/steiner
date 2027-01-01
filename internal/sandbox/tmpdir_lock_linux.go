@@ -3,7 +3,6 @@
 package sandbox
 
 import (
-	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -17,7 +16,8 @@ import (
 
 // errTmpDirLockBusy reports that another process holds the liveness lock on a
 // sandbox tmp directory, which means the directory belongs to a live runtime.
-var errTmpDirLockBusy = errors.New("sandbox tmp dir is locked by a live process")
+// It is declared in tmpdir_lock.go so the own-lock retry can match it on every
+// platform.
 
 // acquireTmpDirLock takes a non-blocking exclusive flock on the directory inode
 // itself and returns the open file that holds it. Closing the file releases the
@@ -92,9 +92,25 @@ func forceRemoveAll(path string) error {
 			return nil
 		}
 		if d.IsDir() {
-			_ = os.Chmod(p, 0o700)
+			chmodDirNoFollow(p)
 		}
 		return nil
 	})
 	return os.RemoveAll(path)
+}
+
+// chmodDirNoFollow marks dir 0o700 through a descriptor opened without
+// following symlinks, so a directory swapped for a symlink between the walk and
+// this call cannot retarget the chmod at a directory outside the tree. A path
+// that is gone, is a symlink (ELOOP) or is not a directory (ENOTDIR) is
+// skipped: the removal that follows unlinks it or fails on it, and neither is
+// this function's business.
+func chmodDirNoFollow(dir string) {
+	fd, err := unix.Open(dir, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return
+	}
+	// best-effort cleanup; the close error has nothing left to report
+	_ = unix.Fchmod(fd, 0o700)
+	_ = unix.Close(fd)
 }

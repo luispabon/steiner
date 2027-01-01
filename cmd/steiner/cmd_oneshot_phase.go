@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/spf13/cobra"
 
@@ -35,6 +36,9 @@ type phaseRunner struct {
 	runner cliRunner
 	// steers is the launching session's steer queue, or nil when headless.
 	steers *agent.SteerQueue
+	// closeOnce releases the phase runtime at most once across RunPhase's
+	// deferred close and an orchestrator closing an abandoned runner.
+	closeOnce *sync.Once
 }
 
 // phaseRunnerParams holds what a phase runtime is built from. The oneshot
@@ -82,9 +86,15 @@ func phaseFlagsCopy(flags *cliFlags) cliFlags {
 }
 
 // buildPhaseRuntime is the runtime constructor used by newPhaseRunner; tests
-// replace it to observe the flags a phase runtime is built from.
-var buildPhaseRuntime = buildRuntimeWithRoots
-var buildPhaseRuntimeWithOptions = buildRuntimeWithOptions
+// replace it to observe the flags a phase runtime is built from. A phase
+// runtime runs inside the launching oneshot or TUI process, so it leaves
+// process logging to that owner.
+var buildPhaseRuntime = buildPhaseRuntimeDefault
+var buildPhaseRuntimeWithOptions = buildNestedRuntimeWithOptions
+
+func buildPhaseRuntimeDefault(ctx context.Context, cmd *cobra.Command, flags *cliFlags, projectRoot, workDir, modelAlias string) (cliRuntime, error) {
+	return buildNestedRuntimeWithOptions(ctx, cmd, flags, projectRoot, workDir, modelAlias, runtimeBuildOptions{})
+}
 
 func newPhaseRunner(ctx context.Context, cmd *cobra.Command, flags *cliFlags, params phaseRunnerParams) (oneshot.PhaseRunner, error) {
 	// A phase runtime is single-use and has no readiness wait of its own, so it
@@ -164,7 +174,7 @@ func newPhaseRunner(ctx context.Context, cmd *cobra.Command, flags *cliFlags, pa
 			return alias
 		}
 	}
-	return phaseRunner{runner: runner, steers: params.Steers}, nil
+	return phaseRunner{runner: runner, steers: params.Steers, closeOnce: &sync.Once{}}, nil
 }
 
 // phaseHistoryArchive returns the archive that a phase's compaction writes to,
@@ -228,9 +238,9 @@ func (r phaseRunner) RunPhase(ctx context.Context, in oneshot.PhaseRunInput) (on
 	// copy, so these overrides are local to this call.
 	r.runner.historyArchive = phaseHistoryArchive(&r.runner.runtime, in.Session.ID)
 	r.runner.recallArchive = phaseRecallArchive(&r.runner.runtime, in.Session.ID)
-	// closeRuntime runs after RunPhaseOnDriver has already shut the sub-agents
-	// down and settled the driver, so its own shutdown is a no-op on failure.
-	defer closeRuntime(&r.runner.runtime)
+	// Close runs after RunPhaseOnDriver has already shut the sub-agents down
+	// and settled the driver, so its own shutdown is a no-op on failure.
+	defer func() { _ = r.Close() }()
 	resetFallbackModelWarnings()
 
 	rt := &r.runner.runtime
@@ -263,6 +273,16 @@ func (r phaseRunner) RunPhase(ctx context.Context, in oneshot.PhaseRunInput) (on
 		}
 	}
 	return interactive.RunPhaseOnDriver(ctx, in, host)
+}
+
+// Close tears the phase runtime down. It is idempotent: RunPhase defers it,
+// and the orchestrator also calls it when a runner is abandoned because the
+// phase session could not start.
+func (r phaseRunner) Close() error {
+	r.closeOnce.Do(func() {
+		closeRuntimeAndLog(&r.runner.runtime)
+	})
+	return nil
 }
 
 type phaseRunnerFactory struct {

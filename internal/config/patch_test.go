@@ -707,6 +707,12 @@ func TestApplySandboxPatch(t *testing.T) {
 			want:    SandboxConfig{EnvPassthrough: []string{"MYAPP_*"}, EnvPassthroughAll: true},
 		},
 		{
+			name:    "sets go_trimpath",
+			initial: SandboxConfig{GoTrimpath: true},
+			patch:   sandboxPatch{GoTrimpath: boolPtr(false)},
+			want:    SandboxConfig{GoTrimpath: false},
+		},
+		{
 			name:    "sets windows launcher path",
 			initial: SandboxConfig{},
 			patch:   sandboxPatch{WindowsLauncherPath: stringPtr(`C:\tools\mxc\wxc-exec.exe`)},

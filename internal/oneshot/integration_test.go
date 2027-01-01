@@ -42,6 +42,8 @@ type fixturePhaseRunner struct {
 	started           chan struct{}
 }
 
+func (r fixturePhaseRunner) Close() error { return nil }
+
 func (r fixturePhaseRunner) RunPhase(ctx context.Context, in PhaseRunInput) (RunResult, error) {
 	conversation := in.Conversation
 	if !r.skipPlanArtifacts {

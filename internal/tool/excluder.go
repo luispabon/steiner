@@ -32,9 +32,15 @@ var FilePickerAlwaysInclude = []string{
 
 // FilePickerExcludePaths lists exact relative prefixes hidden from the TUI
 // file picker and file list overlays even when a parent directory is
-// force-included. Keeps heavy .steiner subdirectories (tmp, worktrees) out
-// of the picker while the rest of .steiner stays visible.
+// force-included. Keeps the heavy .steiner subdirectories that hold generated
+// runtime state (scratch files, worktrees, sandbox home, oneshot run state,
+// tool-call traces) out of the picker while the rest of
+// .steiner stays visible.
 var FilePickerExcludePaths = []string{
 	".steiner/tmp",
 	".steiner/worktrees",
+	".steiner/home",
+	".steiner/wt",
+	".steiner/oneshot",
+	".steiner/traces",
 }

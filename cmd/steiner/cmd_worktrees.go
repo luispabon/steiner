@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -13,11 +14,13 @@ import (
 	"github.com/luispabon/steiner/internal/output"
 )
 
-// pruneCodeWorktree and pruneAllCodeWorktrees are the prune entry points the
-// command calls. Tests replace them to present degraded or unverified results.
+// pruneCodeWorktree, pruneAllCodeWorktrees, and sweepStaleWorktreeDirs are the
+// worktree entry points the command calls. Tests replace them to present
+// degraded, unverified, or failing results.
 var (
-	pruneCodeWorktree     = delegation.PruneCodeWorktree
-	pruneAllCodeWorktrees = delegation.PruneAllCodeWorktrees
+	pruneCodeWorktree      = delegation.PruneCodeWorktree
+	pruneAllCodeWorktrees  = delegation.PruneAllCodeWorktrees
+	sweepStaleWorktreeDirs = delegation.SweepStaleWorktreeDirs
 )
 
 func newWorktreesCommand(_ *cliFlags) *cobra.Command {
@@ -168,5 +171,18 @@ func runWorktreesPruneAll(cmd *cobra.Command, projectRoot string) error {
 	}
 
 	_, err = fmt.Fprintf(cmd.OutOrStdout(), "removed %d worktree(s)\n", result.Removed)
+	if err != nil {
+		return err
+	}
+
+	// Prune leaves nothing behind for a worktree it deregisters, but older
+	// leftovers and orphaned use-lock files can remain under the same base.
+	sweep, err := sweepStaleWorktreeDirs(cmd.Context(), projectRoot, time.Now())
+	if err != nil {
+		return fmt.Errorf("sweep stale worktree leftovers: %w", err)
+	}
+	_, err = fmt.Fprintf(cmd.OutOrStdout(),
+		"removed %d empty leftover dir(s) and %d stale worktree lock(s), %d left in place\n",
+		sweep.RemovedDirs, sweep.RemovedLocks, sweep.Skipped)
 	return err
 }

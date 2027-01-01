@@ -243,6 +243,7 @@ type SandboxConfig struct {
 	EnvPassthrough               []string    `yaml:"env_passthrough"`
 	EnvPassthroughAll            bool        `yaml:"env_passthrough_all"`
 	BindHostCache                bool        `yaml:"bind_host_cache"`
+	GoTrimpath                   bool        `yaml:"go_trimpath"`
 	HostMounts                   []HostMount `yaml:"host_mounts"`
 	// WindowsLauncherPath locates the MXC launcher for the Windows sandbox.
 	// It only selects a file to verify: the located launcher must still match

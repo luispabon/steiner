@@ -79,6 +79,9 @@ func pruneCodeWorktreeWithUseLock(ctx context.Context, projectRoot, relID string
 		// to protect, so prune it without creating a lock file. This also covers
 		// a listed worktree whose parent directories were removed.
 		removed, removeErr := removePruneTarget(ctx, root, target, options)
+		if removed && removeErr == nil {
+			finishPrunedWorktree(root, target.path)
+		}
 		return PruneResult{Removed: removed}, removeErr
 	}
 	lock, err := filelock.TryAcquire(worktreeUseLockPath(target.path))
@@ -98,7 +101,7 @@ func pruneCodeWorktreeWithUseLock(ctx context.Context, projectRoot, relID string
 		_ = lock.Release() // release the exclusive lock before unlinking its file
 	}
 	if removed && removeErr == nil {
-		removeWorktreeUseLockFile(target.path)
+		finishPrunedWorktree(root, target.path)
 	}
 	return PruneResult{Removed: removed, Unprotected: unprotected}, removeErr
 }
@@ -112,6 +115,11 @@ func pruneCodeWorktreeWithUseLock(ctx context.Context, projectRoot, relID string
 func PruneAllCodeWorktrees(ctx context.Context, projectRoot string) (PruneAllResult, error) {
 	worktreeMu.Lock()
 	defer worktreeMu.Unlock()
+	// The mutex wait is not ctx-bounded; the caller's goroutine is not awaited,
+	// so a cancelled prune leaves the lock to the next holder.
+	if err := ctx.Err(); err != nil {
+		return PruneAllResult{}, err
+	}
 
 	root, err := worktreeRoot(projectRoot)
 	if err != nil {

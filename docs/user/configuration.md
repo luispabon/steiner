@@ -260,7 +260,8 @@ Sandbox for `bash` and subprocess tools, using Bubblewrap on Linux and MXC on Wi
 | `sandbox.warning_on_unsupported_platform` | bool | `true` | Control the `--exec` warning on stdout when the sandbox is unavailable or bypassed. The interactive startup notice and oneshot warnings are not gated by this setting. |
 | `sandbox.env_passthrough` | []string | `[]` | Extra host environment variable names passed to sandboxed processes. A trailing `*` matches a prefix (`MYAPP_*`). Entries must be non-empty, contain no `=`, and `*` may only be the last character. A bare `*` is rejected; use `env_passthrough_all`. |
 | `sandbox.env_passthrough_all` | bool | `false` | Pass the full host environment, credentials included, with no filtering. Always prints a warning while the sandbox is enabled, regardless of `warning_on_unsupported_platform`. |
-| `sandbox.bind_host_cache` | bool | `false` | Bind the real `~/.cache` read-write instead of a sandbox-private cache directory. |
+| `sandbox.bind_host_cache` | bool | `true` | Bind the real `~/.cache` read-write, so sandboxed commands read and write the host cache and share it with unsandboxed runs. `false` binds a per-project private cache directory (`.steiner/home/cache`) instead, which is pruned at startup of `go-build`, `golangci-lint` and `gh` entries older than 48 hours. |
+| `sandbox.go_trimpath` | bool | `true` | Append `-trimpath` to `GOFLAGS` for sandboxed commands running in a worktree under `.steiner/worktrees`, so Go builds in every worktree share one set of build cache entries. Your effective `GOFLAGS`, including a value set with `go env -w`, is kept: Steiner reads it once per session, so a mid-session `go env -w` applies to later sessions. Nothing is appended when it carries any `-trimpath` token, `-trimpath=false` included, or when the command carries its own `GOFLAGS`. Set `false` if your tests locate source files through `runtime.Caller`. |
 | `sandbox.host_mounts.<index>.path` | string | none | Host path to mount; `~/` expands. |
 | `sandbox.host_mounts.<index>.mode` | string | read-only | `rw` for writable access; anything else mounts read-only. |
 | `sandbox.windows_launcher_path` | string | none | Absolute path to a Windows MXC launcher (`wxc-exec.exe`); `~/` expands and relative paths are rejected. Ignored on other platforms. It only locates a file: an embedded launcher and a `wxc-exec.exe` beside the Steiner executable are looked up first, and the located launcher must still match the pinned version's SHA-256 and signature. |
@@ -374,6 +375,8 @@ Session log files. Treat log files as sensitive: they can contain prompts and to
 | `logging.thinking_chunk` | bool | `false` | Include reasoning chunks in the log. |
 | `logging.assistant_chunk` | bool | `false` | Include streamed assistant chunks, which duplicate the completed assistant message record. |
 | `logging.compaction_log_file` | string | none | Separate log of compaction events; `~/` expands. |
+
+The derived logs beside the session log (the `.slog` file, and the `-mcp`, `-lsp`, `-delegation` and `-stream-errors` siblings) rotate at 20 MB, keeping 2 previous files.
 
 ## `diagnostics` block
 

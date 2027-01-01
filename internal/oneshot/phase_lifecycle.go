@@ -99,6 +99,10 @@ func (o *Orchestrator) runPhase(p runPhaseParams) error {
 	// so a crash or failed phase leaves its partial conversation inspectable.
 	phaseSession, err := o.startPhaseSession(p, modelAlias, cancel)
 	if err != nil {
+		// The phase never ran, so release the runtime the runner owns.
+		if closeErr := runner.Close(); closeErr != nil {
+			return errors.Join(err, closeErr)
+		}
 		return err
 	}
 	sessionID := phaseSession.id()

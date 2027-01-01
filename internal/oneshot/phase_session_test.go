@@ -21,6 +21,21 @@ func (f inputRunner) RunPhase(ctx context.Context, in PhaseRunInput) (RunResult,
 	return f(ctx, in)
 }
 
+func (inputRunner) Close() error { return nil }
+
+// closeTrackingRunner records Close and can fail it to exercise the orchestrator's
+// abandoned-runner cleanup.
+type closeTrackingRunner struct {
+	inputRunner
+	closed   *bool
+	closeErr error
+}
+
+func (r closeTrackingRunner) Close() error {
+	*r.closed = true
+	return r.closeErr
+}
+
 func userMessages(texts ...string) []agent.Message {
 	out := make([]agent.Message, len(texts))
 	for i, text := range texts {
@@ -153,7 +168,9 @@ func TestRunPhaseFinalSaveUpdatesSameSession(t *testing.T) {
 
 type createFailingSessionStore struct{}
 
-func (createFailingSessionStore) Save(session.Session) error { return errors.New("disk full") }
+var errSessionDiskFull = errors.New("disk full")
+
+func (createFailingSessionStore) Save(session.Session) error { return errSessionDiskFull }
 
 func TestRunPhaseSessionCreateFailureSkipsRunner(t *testing.T) {
 	called := false
@@ -172,6 +189,42 @@ func TestRunPhaseSessionCreateFailureSkipsRunner(t *testing.T) {
 	}
 	if got := params.Manifest.PhaseStatuses[PhasePlan]; got != PhaseStatusFailed {
 		t.Fatalf("phase status = %q, want failed", got)
+	}
+}
+
+func TestRunPhaseClosesRunnerWhenSessionCreateFails(t *testing.T) {
+	tests := []struct {
+		name     string
+		closeErr error
+	}{
+		{name: "close succeeds"},
+		{name: "close error is joined", closeErr: errors.New("close failed")},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			closed := false
+			runner := closeTrackingRunner{
+				inputRunner: func(context.Context, PhaseRunInput) (RunResult, error) {
+					t.Error("RunPhase was called after the phase session could not be created")
+					return RunResult{}, nil
+				},
+				closed:   &closed,
+				closeErr: tc.closeErr,
+			}
+			o, _, _, params := newPhaseSessionFixture(t, runner)
+			o.deps.SessionStore = createFailingSessionStore{}
+
+			err := o.runPhase(params)
+			if !errors.Is(err, errSessionDiskFull) {
+				t.Fatalf("runPhase error = %v, want session store failure", err)
+			}
+			if tc.closeErr != nil && !errors.Is(err, tc.closeErr) {
+				t.Fatalf("runPhase error = %v, want it to include the close error", err)
+			}
+			if !closed {
+				t.Fatal("runner was not closed after the phase session could not be created")
+			}
+		})
 	}
 }
 

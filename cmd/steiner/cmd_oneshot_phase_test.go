@@ -3,7 +3,11 @@ package main
 import (
 	"bytes"
 	"context"
+	"log/slog"
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,6 +17,7 @@ import (
 	"github.com/luispabon/steiner/internal/config"
 	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/oneshot"
+	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/prompt"
 )
 
@@ -298,5 +303,83 @@ func assertHeadlessPhaseFactory(t *testing.T, factory phaseRunnerFactory, want h
 	}
 	if factory.steers != nil {
 		t.Errorf("steers = %p, want nil for a headless run", factory.steers)
+	}
+}
+
+// TestNewPhaseRunnerKeepsParentProcessLogger proves an in-process phase runtime
+// leaves process logging to its owner: building and closing it must not replace
+// slog.Default, so the parent's remaining shutdown lines still reach
+// steiner.slog.
+func TestNewPhaseRunnerKeepsParentProcessLogger(t *testing.T) {
+	prepareRuntimeOptionsIsolation(t)
+	previous := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	projectRoot := t.TempDir()
+	configPath := filepath.Join(projectRoot, "config.yaml")
+	writeFile(t, configPath, `mcp:
+  enabled: false
+models:
+  discovery_enabled: false
+  profiles:
+    default:
+      default_model: test
+  definitions:
+    test:
+      provider: local
+      id: test-model
+providers:
+  local:
+    type: openai_compat
+    base_url: http://127.0.0.1:1/v1
+`)
+	logFile := filepath.Join(t.TempDir(), "session.log")
+	parentWriter, parentClose, err := runtimeSlogWriter(logFile)
+	if err != nil {
+		t.Fatalf("runtimeSlogWriter() error = %v", err)
+	}
+	parentLog := newLogCloser(parentClose)
+	t.Cleanup(parentLog.Close)
+	output.ConfigureLogger(parentWriter, "info")
+	parentDefault := slog.Default()
+
+	cmd, _, _ := newRuntimeOptionsCommand(t)
+	runner, err := newPhaseRunner(context.Background(), cmd, &cliFlags{
+		configPath:         configPath,
+		logFile:            logFile,
+		trustProjectConfig: true,
+	}, phaseRunnerParams{
+		ProjectRoot: projectRoot,
+		WorkDir:     projectRoot,
+		ModelAlias:  "test",
+	})
+	if err != nil {
+		t.Fatalf("newPhaseRunner() error = %v", err)
+	}
+	if slog.Default() != parentDefault {
+		t.Fatal("phase runtime replaced the process slog logger")
+	}
+	phase, ok := runner.(phaseRunner)
+	if !ok {
+		t.Fatalf("newPhaseRunner() = %T, want phaseRunner", runner)
+	}
+	if phase.runner.runtime.closeLog != nil {
+		t.Fatal("phase runtime opened its own slog file")
+	}
+	if err := runner.Close(); err != nil {
+		t.Fatalf("runner.Close() error = %v", err)
+	}
+	if slog.Default() != parentDefault {
+		t.Fatal("closing the phase runtime changed the process slog logger")
+	}
+
+	slog.Info("parent log after phase runtime close")
+	parentLog.Close()
+	data, err := os.ReadFile(output.SlogPath(logFile))
+	if err != nil {
+		t.Fatalf("read slog file: %v", err)
+	}
+	if !strings.Contains(string(data), "parent log after phase runtime close") {
+		t.Errorf("slog file = %q, want the parent log line", data)
 	}
 }

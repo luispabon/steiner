@@ -295,8 +295,11 @@ func worktreeCommonDir(resolvedGitDir string) string {
 	return resolvedCommonDir
 }
 
+// privateCacheName is the sandbox home entry that holds the private cache.
+const privateCacheName = "cache"
+
 func privateCacheDir(sandboxHome string) string {
-	return filepath.Join(sandboxHome, "cache")
+	return filepath.Join(sandboxHome, privateCacheName)
 }
 
 func cacheMountPath(userHome string) string {

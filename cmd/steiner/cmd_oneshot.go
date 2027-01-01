@@ -26,7 +26,7 @@ func runOneshotTask(cmd *cobra.Command, flags *cliFlags, task string) error {
 	if err != nil {
 		return err
 	}
-	defer closeRuntime(&rt)
+	defer closeRuntimeAndLog(&rt)
 	if err := oneshot.RequireSubAgents(rt.cfg); err != nil {
 		return err
 	}
@@ -81,7 +81,7 @@ func runOneshotResume(cmd *cobra.Command, flags *cliFlags, resumeID string) erro
 	if err != nil {
 		return err
 	}
-	defer closeRuntime(&rt)
+	defer closeRuntimeAndLog(&rt)
 	if err := oneshot.RequireSubAgents(rt.cfg); err != nil {
 		return err
 	}
@@ -145,7 +145,7 @@ func runOneshotResolve(cmd *cobra.Command, flags *cliFlags, runID, outcomeURL st
 	if err != nil {
 		return err
 	}
-	defer closeRuntime(&rt)
+	defer closeRuntimeAndLog(&rt)
 
 	store := oneshot.NewManifestStore(oneshot.RunIdentity{ID: strings.TrimSpace(runID)}.ManifestPath(rt.projectRoot))
 	manifest, err := store.Read()

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/luispabon/steiner/internal/diagnostics"
+	"github.com/luispabon/steiner/internal/logrotate"
 )
 
 // StreamErrorLogger writes provider-stream records as JSON lines to a
@@ -85,6 +87,10 @@ func NewStreamErrorLoggerWithDiagnostics(path string, diag *diagnostics.Writer) 
 		if err := os.Chmod(dir, 0o700); err != nil {
 			return nil, fmt.Errorf("secure stream error log directory: %w", err)
 		}
+	}
+	// Rotation is best effort: a failure warns and never blocks opening the log.
+	if err := logrotate.RotateIfLarge(path, logrotate.DefaultMaxBytes, logrotate.DefaultKeep); err != nil {
+		slog.Warn("rotate stream error log", "path", path, "error", err)
 	}
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {

@@ -32,7 +32,7 @@ Compact canonical reference for safe configuration edits.
 |`providers.<name>.api_key`|string|unset|Credential; prefer `api_key_env`. Required when provider needs credentials.|
 |`providers.<name>.api_key_env`|string|unset|Environment variable containing the credential.|
 |`providers.<name>.headers.<key>`|string|unset|One extra header value.|
-|`providers.<name>.timeout`|duration|unset|Overall timeout; unset has no limit. Default transport has a separate 30s response-header timeout.|
+|`providers.<name>.timeout`|duration|unset|Overall timeout; unset: no limit. Default transport adds a 30s response-header timeout.|
 |`providers.<name>.prompt_cache_ttl`|duration|type default|Cache expiry estimate; `0` disables.|
 |`providers.<name>.compaction_fallback_after`|duration|unset, uses `prompt_cache_ttl`|Cold-cache compaction delay; `0` disables.|
 |`providers.<name>.codex.min_request_interval`|duration|`0s`|Positive values pace Codex requests.|
@@ -68,7 +68,7 @@ Compact canonical reference for safe configuration edits.
 |`limits.max_turns`|int|`50`|Maximum turns; non-negative.|
 |`limits.max_tokens`|int|`500000`|Output (completion) tokens only; at least 1.|
 |`limits.model_call_timeout`|duration|`10m`|Single model-call limit; `0` disables it.|
-|`limits.tool_timeout_default`|duration|`30s`|MCP fallback for tools without a `tool_timeouts` entry; positive.|
+|`limits.tool_timeout_default`|duration|`30s`|MCP fallback without a `tool_timeouts` entry; positive.|
 |`limits.tool_timeouts.<tool>`|duration|per tool|Positive override. `bash`: `600s`, no fixed max; `grep`: `30s` (cooperative); `read`: ignored.|
 |`limits.tool_output_max_bytes`|int|`65536`|Captured output per tool call; at least 1.|
 |`limits.max_parallel_tools`|int|`4`|Parallel-safe built-in, LSP, MCP read-only-hint tools; at least 1.|
@@ -77,11 +77,12 @@ Compact canonical reference for safe configuration edits.
 |`sandbox.warning_on_unsupported_platform`|bool|`true`|Controls `--exec` warning, not TUI or oneshot.|
 |`sandbox.env_passthrough`|[]string|`[]`|Extra env names; trailing `*` is a prefix.|
 |`sandbox.env_passthrough_all`|bool|`false`|Pass all host env, including credentials; always warns.|
-|`sandbox.bind_host_cache`|bool|`false`|Bind real `~/.cache` read-write.|
+|`sandbox.bind_host_cache`|bool|`true`|Bind real `~/.cache` read-write; false: per-project private cache.|
+|`sandbox.go_trimpath`|bool|`true`|`-trimpath` in `GOFLAGS` for sub-agent/oneshot worktrees.|
 |`sandbox.host_mounts.<index>.path`|string|unset|Host path; `~` expands.|
 |`sandbox.host_mounts.<index>.mode`|string|unset|`ro` or `rw`; default is read-only.|
-|`sandbox.windows_launcher_path`|string|unset|Absolute MXC launcher path; `~` expands; ignored off Windows; must match pinned build.|
-|`permissions.docker`|bool|`false`|Linux `false`: mask known Docker sockets, unset `DOCKER_HOST`; `true`: neither. Windows: isolation not enforced or verified.|
+|`sandbox.windows_launcher_path`|string|unset|Absolute MXC launcher; `~` expands; ignored off Windows; must match pinned build.|
+|`permissions.docker`|bool|`false`|Linux `false`: mask Docker sockets, unset `DOCKER_HOST`; `true`: neither. Windows: isolation not enforced or verified.|
 |`sub_agent.enabled`|bool|`true`|Enable child agents.|
 |`sub_agent.orchestration_level`|string|`standard`|`low` or `standard`.|
 |`sub_agent.max_turns`|int|`120`|Child turn cap; at least 15 when enabled.|
@@ -103,7 +104,7 @@ Compact canonical reference for safe configuration edits.
 |`tools.<tool>.subcommand`|string|unset|First executable argument.|
 |`tools.<tool>.description`|string|unset|Description shown to the model.|
 |`tools.<tool>.parameters`|map[string]any|unset|JSON Schema input data.|
-|`tools.<tool>.timeout`|duration|unset|Required positive per-call timeout; `limits` timeouts do not apply. [Tools](../../docs/user/tools.md).|
+|`tools.<tool>.timeout`|duration|unset|Required positive per-call timeout; `limits` does not apply. [Tools](../../docs/user/tools.md).|
 |`project_context.max_bytes`|int|`8000`|Extra-context byte budget; at least 1.|
 |`project_context.max_tokens`|int|unset|Deprecated alias; converts to bytes when max_bytes is unset.|
 |`project_context.extra_files`|[]string|unset|Root-relative files; skip directories; `~` expands.|
@@ -111,7 +112,7 @@ Compact canonical reference for safe configuration edits.
 |`paths.project_root_only`|bool|`true`|Confine tool paths to the project root.|
 |`paths.writable_paths`|[]string|`[]`|Extra writable paths, inside or outside root; `~` expands.|
 |`paths.blocked_paths`|[]string|`[]`|Always-denied paths; `~` expands.|
-|`paths.exclude_paths`|[]string|unset|Excluded from walks and searches. See [Tools](../../docs/user/tools.md).|
+|`paths.exclude_paths`|[]string|unset|Excluded from walks and searches. [Tools](../../docs/user/tools.md).|
 |`paths.exclude_patterns`|[]string|unset|Excluded glob patterns. See [Tools](../../docs/user/tools.md).|
 |`logging.enabled`|bool|`false`|Enable file logging.|
 |`logging.level`|string|`info`|`trace`, `debug`, `info`, `warn`, or `error`.|
@@ -167,7 +168,7 @@ Compact canonical reference for safe configuration edits.
 |`lsp.servers.<name>.file_extensions`|[]string|unset|Required non-empty extensions.|
 |`lsp.servers.<name>.root_markers`|[]string|unset|Required non-empty workspace markers.|
 |`lsp.servers.<name>.initialization_options`|map[string]any|unset|Server initialise options.|
-|`modes.default`|string|`build`|`plan` or `build`; plan writes only `.steiner/plans` and `.steiner/security`. See [Execution modes](../../docs/user/working-with-steiner.md#plan-and-build-modes).|
+|`modes.default`|string|`build`|`plan` or `build`; plan writes only `.steiner/plans` and `.steiner/security`. [Execution modes](../../docs/user/working-with-steiner.md#plan-and-build-modes).|
 |`shell.bash_path`|string|unset|Absolute bash path; empty = `/bin/bash` or Git Bash discovery. Security-relevant.|
 |`tui.fps`|int|`60`|Interactive renderer rate, 1 through 120.|
 |`tui.quota_refresh_interval`|duration|`5m`|Post-run usage refetch age; zero disables.|

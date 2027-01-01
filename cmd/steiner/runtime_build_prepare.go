@@ -3,14 +3,17 @@ package main
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/luispabon/steiner/internal/config"
+	"github.com/luispabon/steiner/internal/delegation"
 	"github.com/luispabon/steiner/internal/interactive"
 	"github.com/luispabon/steiner/internal/modelcatalog"
 	"github.com/luispabon/steiner/internal/oneshot"
@@ -61,6 +64,64 @@ func orchestratorModelRef(cfg config.Config) string {
 // project root and the (possibly worktree) work directory.
 func pruneRuntimeArtifacts(projectRoot, workDir string) (int, error) {
 	return builtin.PruneToolArtifacts([]string{projectRoot, workDir})
+}
+
+// runtimeStatePruneTimeout bounds the background startup cleanup of stale
+// worktree leftovers and old completed oneshot state so it cannot outlive a
+// short run. The goroutine is not awaited.
+const runtimeStatePruneTimeout = 10 * time.Second
+
+// runRuntimeStatePrune is the startup cleanup SweepStaleWorktreeDirs and
+// PruneCompletedRuns perform. Tests replace it to observe which runtimes start
+// it without racing a goroutine against the real filesystem.
+var runRuntimeStatePrune = pruneRuntimeState
+
+// pruneRuntimeState sweeps stale delegation worktree leftovers and removes old
+// completed oneshot run state. Errors are logged, never returned: startup must
+// not fail on cleanup.
+func pruneRuntimeState(ctx context.Context, projectRoot string) {
+	now := time.Now()
+	sweep, err := delegation.SweepStaleWorktreeDirs(ctx, projectRoot, now)
+	if err != nil {
+		slog.Warn("sweep stale worktree directories failed", "project_root", projectRoot, "error", err)
+	} else if sweep.RemovedDirs > 0 || sweep.RemovedLocks > 0 {
+		slog.Info("swept stale worktree directories", "project_root", projectRoot,
+			"removed_dirs", sweep.RemovedDirs, "removed_locks", sweep.RemovedLocks, "skipped", sweep.Skipped)
+	}
+	removed, err := oneshot.PruneCompletedRuns(ctx, projectRoot, now)
+	if err != nil {
+		slog.Warn("prune completed oneshot runs failed", "project_root", projectRoot, "error", err)
+	} else if removed > 0 {
+		slog.Info("pruned completed oneshot runs", "project_root", projectRoot, "removed", removed)
+	}
+}
+
+// startRuntimeStatePrune starts pruneRuntimeState in the background for runtime
+// builds that require a model and are not exec: the interactive TUI, oneshot
+// CLI runs, and oneshot phase runtimes. Exec runs, inspection commands, and
+// ACP session hosts (requireNoModel) never prune. The context is bounded by
+// runtimeStatePruneTimeout and is cancelled early when the build context is;
+// TUI builds pass a context that is never cancelled, and the goroutine is not
+// awaited.
+func startRuntimeStatePrune(ctx context.Context, projectRoot string, flags *cliFlags) {
+	if !prunesRuntimeState(flags) {
+		return
+	}
+	pruneCtx, cancel := context.WithTimeout(ctx, runtimeStatePruneTimeout)
+	go func() {
+		defer cancel()
+		runRuntimeStatePrune(pruneCtx, projectRoot)
+	}()
+}
+
+// prunesRuntimeState reports whether the runtime's mode owns worktrees or
+// oneshot state. Exec runs and the read-only inspection commands require no
+// model and never prune.
+func prunesRuntimeState(flags *cliFlags) bool {
+	if flags.exec {
+		return false
+	}
+	return flags.modelRequirement != requireNoModel
 }
 
 // selectionModelSource records where cfg.Selection.ModelOverride came from:
@@ -139,6 +200,7 @@ func prepareRuntimeConfig(ctx context.Context, cmd *cobra.Command, flags *cliFla
 	// Best-effort: a failed prune must not block startup, and there is no
 	// event sink yet at this point in composition to report it through.
 	_, _ = pruneRuntimeArtifacts(projectRoot, workDir)
+	startRuntimeStatePrune(ctx, projectRoot, flags)
 	sl.step("Preparing project directory", projectRoot)
 	// Trust-flow dialog warnings wait for the runtime logger; an early error
 	// return still flushes them through buildRuntimeCore's deferred call.

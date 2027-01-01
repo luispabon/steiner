@@ -77,6 +77,9 @@ func runInteractiveMode(cmd *cobra.Command, flags *cliFlags) error {
 	if err != nil {
 		return err
 	}
+	// Registered before the tuiAppCleanup defer below, so the slog file closes
+	// after that cleanup's log lines and after runQuitSequence's summary.
+	defer closeRuntimeLog(&rt)
 	flags.startupLog.step("Runtime ready", displayVersion(version))
 	rt.configWarnings = append(rt.configWarnings, invalidExplicitModelWarnings(rt.cfg, flags)...)
 	sess, err := buildInteractiveSession(rt)
@@ -92,7 +95,7 @@ func runInteractiveMode(cmd *cobra.Command, flags *cliFlags) error {
 		closeRuntime(&rt)
 		return err
 	}
-	defer tuiApp.Cleanup()
+	defer timeStep("tuiAppCleanup", tuiApp.Cleanup)
 	flags.startupLog.step("Starting TUI", "")
 	wireInteractiveRunner(rt, sess)
 	sess.DisplaySink().Set(tuiApp.EventSink())

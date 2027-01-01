@@ -143,7 +143,7 @@ func pruneCodeWorktreeLockedHost(ctx context.Context, projectRoot, relID string,
 	}
 	removed, err := removePruneTarget(ctx, root, target, options)
 	if removed && err == nil {
-		removeWorktreeUseLockFile(target.path)
+		finishPrunedWorktree(root, target.path)
 	}
 	return removed, err
 }

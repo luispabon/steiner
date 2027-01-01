@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/luispabon/steiner/internal/tool"
 )
 
 func writeIndexFile(t *testing.T, root, rel, content string) {
@@ -187,9 +189,13 @@ func TestIndexGitSteinerIncluded(t *testing.T) {
 	writeIndexFile(t, root, ".gitignore", ".steiner/\n")
 	writeIndexTree(t, root,
 		".steiner/config.yaml",
-		".steiner/plans/2026-01-01_plan.md",
+		".steiner/plans/p.md",
 		".steiner/tmp/scratch.txt",
 		".steiner/worktrees/wt/a.go",
+		".steiner/home/go-build/trim.txt",
+		".steiner/wt/src/b.go",
+		".steiner/oneshot/run-1/run.json",
+		".steiner/traces/sess-1/agent-1.jsonl",
 		"src/main.go",
 	)
 	// Tracking one .steiner file makes git list it too, so the walk has to skip
@@ -202,13 +208,14 @@ func TestIndexGitSteinerIncluded(t *testing.T) {
 		".steiner/",
 		".steiner/config.yaml",
 		".steiner/plans/",
-		".steiner/plans/2026-01-01_plan.md",
+		".steiner/plans/p.md",
 		"src/",
 		"src/main.go",
 	}
 	if !slices.Equal(paths, want) {
 		t.Fatalf("steiner index = %v, want %v", paths, want)
 	}
+	requireNoPrefix(t, paths, tool.FilePickerExcludePaths...)
 }
 
 func TestIndexGitSubdirectoryRoot(t *testing.T) {
@@ -235,13 +242,19 @@ func TestIndexNonGitWalker(t *testing.T) {
 		"vendor/lib/x.go",
 		"build/out.txt",
 		".steiner/config.yaml",
+		".steiner/plans/p.md",
 		".steiner/tmp/scratch.txt",
 		".steiner/worktrees/wt/a.go",
+		".steiner/home/go-build/trim.txt",
+		".steiner/wt/src/b.go",
+		".steiner/oneshot/run-1/run.json",
+		".steiner/traces/sess-1/agent-1.jsonl",
 	)
 
 	paths, _ := indexPathSet(t, root)
-	requireContains(t, paths, "README.md", "src/", "src/main.go", ".steiner/", ".steiner/config.yaml")
-	requireNoPrefix(t, paths, "node_modules", "vendor", "build", ".steiner/tmp", ".steiner/worktrees")
+	requireContains(t, paths, "README.md", "src/", "src/main.go", ".steiner/", ".steiner/config.yaml", ".steiner/plans/", ".steiner/plans/p.md")
+	requireNoPrefix(t, paths, "node_modules", "vendor", "build")
+	requireNoPrefix(t, paths, tool.FilePickerExcludePaths...)
 }
 
 func TestIndexGitTrackedModifiedFileListedOnce(t *testing.T) {

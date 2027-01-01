@@ -115,6 +115,8 @@ func (f funcRunner) RunPhase(ctx context.Context, _ PhaseRunInput) (RunResult, e
 	return f(ctx)
 }
 
+func (funcRunner) Close() error { return nil }
+
 type funcRunnerFactory struct{ runner PhaseRunner }
 
 func (f funcRunnerFactory) NewPhaseRunner(context.Context, Phase, string, tool.ApprovalResponder, config.AdvisorConfig) (PhaseRunner, error) {

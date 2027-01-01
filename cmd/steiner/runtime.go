@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -132,6 +133,7 @@ type cliRuntime struct {
 	sharedInput                  *bufio.Reader
 	approvalIn                   *bufio.Reader
 	closeFn                      func() error
+	closeLog                     *logCloser // process slog file, closed once after the final shutdown log
 	historyWriter                *history.Writer
 	sessionStore                 *session.Store
 	delegationSessionStore       *delegation.SessionStore
@@ -217,55 +219,57 @@ func defaultBuildRuntime(ctx context.Context, cmd *cobra.Command, flags *cliFlag
 	return buildRuntimeWithRoots(ctx, cmd, flags, projectRoot, projectRoot, flags.model)
 }
 
+// closeRuntime tears the runtime down, timing every step (closeRuntimeSteps)
+// so a slow or hung exit names the step responsible. It does not close the
+// slog file: the owner closes it through closeRuntimeLog after its last log
+// line, or closeRuntimeAndLog when it has no cleanup of its own to log.
 func closeRuntime(rt *cliRuntime) {
-	// Children must stop before the resources they use (sandbox tmp dir, LSP,
-	// MCP) are torn down. Idempotent, so a prior interactive shutdown makes this a no-op.
-	shutdownDelegation(context.Background(), rt, delegation.CancelCauseSystem)
-	if rt.claudeSubPool != nil {
-		emitCloseWarning(rt.events, "close claude_subscription pool", rt.claudeSubPool.Close())
+	for _, step := range closeRuntimeSteps(rt) {
+		timeStep(step.name, step.fn)
 	}
-	// Quota history is written on the service's own goroutine, so drain it after
-	// the pool that observes usage has stopped, then stop the writer.
-	if rt.quotaService != nil {
-		drainCtx, cancel := context.WithTimeout(context.Background(), quotaDrainTimeout)
-		emitCloseWarning(rt.events, "flush quota history", rt.quotaService.Drain(drainCtx))
-		cancel()
-		rt.quotaService.Close()
+}
+
+// closeRuntimeAndLog tears the runtime down and closes the slog file right
+// after, for owners whose cleanup has no log lines of its own.
+func closeRuntimeAndLog(rt *cliRuntime) {
+	closeRuntime(rt)
+	closeRuntimeLog(rt)
+}
+
+// closeRuntimeLog closes the runtime's slog file once. The closer is shared by
+// every value copy of the runtime, so any owner or nested copy reaching a
+// shutdown path still closes the handle at most once.
+func closeRuntimeLog(rt *cliRuntime) {
+	if rt == nil {
+		return
 	}
-	// Usage statistics are written on the recorder's own goroutine as well, so
-	// flush queued deltas on the same teardown path, then stop the writer.
-	if rt.usageRecorder != nil {
-		drainCtx, cancel := context.WithTimeout(context.Background(), usageStatsDrainTimeout)
-		emitCloseWarning(rt.events, "flush usage stats", rt.usageRecorder.Drain(drainCtx))
-		cancel()
-		rt.usageRecorder.Close()
+	rt.closeLog.Close()
+}
+
+// logCloser owns a process slog file handle shared across value copies of the
+// cliRuntime that opened it. sync.Once guarantees a single close even when
+// copies of the runtime both run a shutdown path.
+type logCloser struct {
+	once  sync.Once
+	close func() error
+}
+
+func newLogCloser(close func() error) *logCloser {
+	if close == nil {
+		return nil
 	}
-	if rt.imageStore != nil {
-		emitCloseWarning(rt.events, "close image store", rt.imageStore.Cleanup())
+	return &logCloser{close: close}
+}
+
+// Close closes the log file at most once.
+func (c *logCloser) Close() {
+	if c == nil || c.close == nil {
+		return
 	}
-	// Terminate language and MCP servers before the sandbox tmp dir is removed.
-	if rt.lspManager != nil {
-		emitCloseWarning(rt.events, "close lsp servers", rt.lspManager.Close())
-	}
-	if rt.mcpManager != nil {
-		emitCloseWarning(rt.events, "close mcp servers", rt.mcpManager.Close())
-	}
-	if rt.sandbox != nil {
-		emitCloseWarning(rt.events, "sandbox tmp cleanup", rt.sandbox.Cleanup())
-	}
-	if rt.delegationLogger != nil {
-		emitCloseWarning(rt.events, "failed to close delegation logger", rt.delegationLogger.Close())
-	}
-	if rt.streamErrorLog != nil {
-		emitCloseWarning(rt.events, "close stream error log", rt.streamErrorLog.Close())
-	}
-	// Closed after the two sinks that write through it, and via the runtime
-	// rather than closeFn so it is released on the same path as the other
-	// loggers. Nil-safe.
-	emitCloseWarning(rt.events, "close diagnostics writer", rt.diagnostics.Close())
-	if rt.closeFn != nil {
-		emitCloseWarning(rt.events, "failed to close runtime", rt.closeFn())
-	}
+	c.once.Do(func() {
+		// Best effort: the process is tearing down and no sink remains open.
+		_ = c.close()
+	})
 }
 
 // emitCloseWarning emits a session_health warning diagnostic event if err is

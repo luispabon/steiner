@@ -88,13 +88,25 @@ func buildRuntimeWithRoots(ctx context.Context, cmd *cobra.Command, flags *cliFl
 }
 
 func buildRuntimeWithOptions(ctx context.Context, cmd *cobra.Command, flags *cliFlags, projectRoot, workDir, modelAlias string, options runtimeBuildOptions) (cliRuntime, error) {
+	return buildRuntimeWithOptionsAndLogger(ctx, cmd, flags, projectRoot, workDir, modelAlias, options, true)
+}
+
+// buildNestedRuntimeWithOptions is buildRuntimeWithOptions for a runtime built
+// inside an owning process, such as an in-process oneshot phase. The owner
+// keeps process logging, so the nested runtime neither opens a slog file nor
+// replaces slog.Default.
+func buildNestedRuntimeWithOptions(ctx context.Context, cmd *cobra.Command, flags *cliFlags, projectRoot, workDir, modelAlias string, options runtimeBuildOptions) (cliRuntime, error) {
+	return buildRuntimeWithOptionsAndLogger(ctx, cmd, flags, projectRoot, workDir, modelAlias, options, false)
+}
+
+func buildRuntimeWithOptionsAndLogger(ctx context.Context, cmd *cobra.Command, flags *cliFlags, projectRoot, workDir, modelAlias string, options runtimeBuildOptions, configureGlobalLogger bool) (cliRuntime, error) {
 	return buildRuntimeCore(ctx, cmd, flags, runtimeOptions{
 		ProjectRoot:           projectRoot,
 		WorkDir:               workDir,
 		ModelAlias:            modelAlias,
 		ExtraRoots:            options.ExtraRoots,
 		HandleRunSignals:      true,
-		ConfigureGlobalLogger: true,
+		ConfigureGlobalLogger: configureGlobalLogger,
 		NoteGlobalResume:      true,
 	}, options)
 }
@@ -130,12 +142,12 @@ func buildRuntimeCore(ctx context.Context, cmd *cobra.Command, flags *cliFlags, 
 	}
 	engine, err := buildRuntimeEngine(ctx, &rt, &prepared, flags)
 	if err != nil {
-		closeRuntime(&rt)
+		closeRuntimeAndLog(&rt)
 		return cliRuntime{}, err
 	}
 	servers, err := connectRuntimeServers(ctx, &prepared, flags, &rt, engine.sandbox)
 	if err != nil {
-		closeRuntime(&rt)
+		closeRuntimeAndLog(&rt)
 		return cliRuntime{}, err
 	}
 
@@ -145,7 +157,7 @@ func buildRuntimeCore(ctx context.Context, cmd *cobra.Command, flags *cliFlags, 
 	}
 	historyWriter, sessionStore, err := buildRuntimeSessionStores(engine.homeDir)
 	if err != nil {
-		closeRuntime(&rt)
+		closeRuntimeAndLog(&rt)
 		return cliRuntime{}, err
 	}
 	sharedInput, approvalInput, approvalClose := buildRuntimeInputs(cmd.InOrStdin())
@@ -188,15 +200,16 @@ func buildRuntimeCore(ctx context.Context, cmd *cobra.Command, flags *cliFlags, 
 }
 
 func attachRuntimeObservability(rt *cliRuntime, cmd *cobra.Command, flags *cliFlags, cfg config.Config, options runtimeOptions) error {
-	events, closeFn, err := buildRuntimeEventSink(cfg, cmd, flags, options.Events, options.ConfigureGlobalLogger)
+	events, closeFn, closeLog, err := buildRuntimeEventSink(cfg, cmd, flags, options.Events, options.ConfigureGlobalLogger)
 	if err != nil {
 		return err
 	}
 	// Flush now while the configured slog writer is open: a later build error
-	// closes it through closeRuntime, before the deferred flush would run.
+	// closes it through closeRuntimeAndLog, before the deferred flush would run.
 	flushDialogWarnings(flags)
 	rt.events = events
 	rt.closeFn = closeFn
+	rt.closeLog = newLogCloser(closeLog)
 	sl := flags.startupLog
 	sl.step("Logging", runtimeLogDetail(cfg, flags))
 	if flags.trustResolved {
@@ -204,19 +217,19 @@ func attachRuntimeObservability(rt *cliRuntime, cmd *cobra.Command, flags *cliFl
 	}
 	diagnosticsWriter, err := buildRuntimeDiagnostics(cfg)
 	if err != nil {
-		closeRuntime(rt)
+		closeRuntimeAndLog(rt)
 		return err
 	}
 	rt.diagnostics = diagnosticsWriter
 	delegationLogger, err := buildDelegationLogger(cfg, flags, diagnosticsWriter)
 	if err != nil {
-		closeRuntime(rt)
+		closeRuntimeAndLog(rt)
 		return err
 	}
 	rt.delegationLogger = delegationLogger
 	streamErrorLog, err := buildStreamErrorLogger(cfg, flags, diagnosticsWriter)
 	if err != nil {
-		closeRuntime(rt)
+		closeRuntimeAndLog(rt)
 		return fmt.Errorf("build stream error logger: %w", err)
 	}
 	rt.streamErrorLog = streamErrorLog

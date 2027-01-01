@@ -1379,7 +1379,7 @@ func buildRuntimeCoreForFailureTest(ctx context.Context, t *testing.T, f *runtim
 	t.Helper()
 	rt, err := buildRuntimeCore(ctx, f.cmd, f.flags, f.options, f.buildOpts)
 	if !reflect.DeepEqual(rt, cliRuntime{}) {
-		t.Cleanup(func() { closeRuntime(&rt) })
+		t.Cleanup(func() { closeRuntimeAndLog(&rt) })
 	}
 	return rt, err
 }

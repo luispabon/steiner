@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -56,7 +57,7 @@ type mxcWrapDeps struct {
 	PlanDirs        func(root string) []string
 	GitWritable     func(root string) []string
 	ScopeCommonDirs func(scope WriteScope) ([]string, error)
-	HostCacheDirs   func(userHome string) ([]string, error)
+	HostCacheDirs   func(userHome string) []string
 
 	Prepare   func(*Sandbox, bool) error
 	EnsureTmp func(*Sandbox) (bool, error)
@@ -128,11 +129,7 @@ func (s *Sandbox) mxcGrantInputFor(readOnly bool, gitRoot string, d mxcWrapDeps)
 		in.GitWritable = d.GitWritable(s.root)
 	}
 	if s.cfg.BindHostCache {
-		hostCaches, err := d.HostCacheDirs(s.userHome)
-		if err != nil {
-			return mxcGrantInput{}, err
-		}
-		in.HostCacheDirs = hostCaches
+		in.HostCacheDirs = d.HostCacheDirs(s.userHome)
 	}
 	return in, nil
 }
@@ -233,7 +230,7 @@ func (s *Sandbox) wrapAdmittedMXC(rt *mxcRuntime, cmd *exec.Cmd, readOnlyProject
 	}
 	policy, err := buildMXCPolicy(mxcPolicyInput{
 		Cwd:       s.workDir,
-		Env:       s.mxcPolicyEnv(cmd.Env, extraEnv),
+		Env:       s.mxcPolicyEnvForDir(cmd.Env, extraEnv, cmd.Dir),
 		ReadWrite: grants.RW,
 		ReadOnly:  grants.RO,
 	})
@@ -313,8 +310,15 @@ func validateMXCRuntime(rt *mxcRuntime, tmpDir string, cmd *exec.Cmd) error {
 // Windows TEMP/TMP/cache overrides, then the caller's entries last so they
 // win. The result is normalized to one entry per case-insensitive name, which
 // is how Windows resolves the environment, so the caller's spelling wins over
-// a default or recovered entry of the same name.
+// a default or recovered entry of the same name. Callers that build a policy
+// without a command pass an empty dir to mxcPolicyEnvForDir.
 func (s *Sandbox) mxcPolicyEnv(inherited, extraEnv []string) []string {
+	return s.mxcPolicyEnvForDir(inherited, extraEnv, "")
+}
+
+// mxcPolicyEnvForDir is mxcPolicyEnv for a command whose working directory is
+// dir, which selects the worktree GOFLAGS injection.
+func (s *Sandbox) mxcPolicyEnvForDir(inherited, extraEnv []string, dir string) []string {
 	if inherited == nil {
 		inherited = os.Environ()
 	}
@@ -322,6 +326,7 @@ func (s *Sandbox) mxcPolicyEnv(inherited, extraEnv []string) []string {
 	filtered := filterEnvFor("windows", inherited, s.envPolicy)
 	scoped := sandboxEnvFor(true, filtered, inherited, s.scope != nil)
 	env := windowsSandboxEnv(scoped, s.tmpDir, privateCacheDir(sandboxHome), s.cfg.BindHostCache)
+	env = s.goTrimpathEnv(env, extraEnv, dir, true)
 	return normalizeWindowsEnv(append(env, extraEnv...))
 }
 
@@ -395,10 +400,12 @@ func scopeGitCommonDirs(scope WriteScope, prepareLogs bool) ([]string, error) {
 
 // mxcHostCacheDirs lists the host caches granted writable when
 // sandbox.bind_host_cache is set: the host ~/.cache when it exists and the Go
-// build cache under the user cache directory.
-func mxcHostCacheDirs(userHome string) ([]string, error) {
+// build cache under the user cache directory. Each entry is granted only when
+// it resolves, so an unavailable user cache directory drops the Go build cache
+// grant instead of failing the wrap.
+func mxcHostCacheDirs(userHome string) []string {
 	if userHome == "" {
-		return nil, nil
+		return nil
 	}
 	var dirs []string
 	if cacheDir := cacheMountPath(userHome); cacheDir != "" {
@@ -406,7 +413,8 @@ func mxcHostCacheDirs(userHome string) ([]string, error) {
 	}
 	cacheRoot, err := os.UserCacheDir()
 	if err != nil {
-		return nil, fmt.Errorf("resolve user cache directory: %w", err)
+		slog.Warn("skipping Go build cache grant", "error", err)
+		return dirs
 	}
-	return append(dirs, filepath.Join(cacheRoot, "go-build")), nil
+	return append(dirs, filepath.Join(cacheRoot, "go-build"))
 }

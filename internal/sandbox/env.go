@@ -324,9 +324,16 @@ func windowsSandboxEnv(env []string, tmpDir, privateCache string, bindHostCache 
 
 // setEnvFold removes every case variant of name and appends name=value.
 func setEnvFold(env []string, name, value string) []string {
+	return setEnvName(env, name, value, true)
+}
+
+// setEnvName removes every entry named name and appends name=value, folding
+// case when asked so a Windows child resolves the entry Steiner set.
+func setEnvName(env []string, name, value string, foldCase bool) []string {
 	out := make([]string, 0, len(env)+1)
 	for _, kv := range env {
-		if key, _, ok := strings.Cut(kv, "="); ok && strings.EqualFold(key, name) {
+		key, _, ok := strings.Cut(kv, "=")
+		if ok && (key == name || (foldCase && strings.EqualFold(key, name))) {
 			continue
 		}
 		out = append(out, kv)

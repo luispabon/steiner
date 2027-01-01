@@ -574,3 +574,134 @@ func TestResetTmp_AdoptsUnlockedReplacement(t *testing.T) {
 		t.Errorf("adopted dir is not locked: acquire error = %v, want errTmpDirLockBusy", err)
 	}
 }
+
+// TestChmodDirNoFollow covers the read-only-tree preparation step: it marks a
+// real directory 0o700 and never touches the target of a symlink.
+func TestChmodDirNoFollow(t *testing.T) {
+	base := t.TempDir()
+	target := filepath.Join(base, "target")
+	if err := os.Mkdir(target, 0o755); err != nil {
+		t.Fatalf("mkdir target: %v", err)
+	}
+	if err := os.Chmod(target, 0o755); err != nil {
+		t.Fatalf("chmod target: %v", err)
+	}
+	link := filepath.Join(base, "link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatalf("symlink: %v", err)
+	}
+	file := filepath.Join(base, "file")
+	if err := os.WriteFile(file, []byte("x"), 0o644); err != nil {
+		t.Fatalf("write file: %v", err)
+	}
+
+	chmodDirNoFollow(link)
+	assertMode(t, target, 0o755, "symlink target")
+	chmodDirNoFollow(filepath.Join(base, "missing"))
+	chmodDirNoFollow(file)
+	assertMode(t, file, 0o644, "regular file")
+	chmodDirNoFollow(target)
+	assertMode(t, target, 0o700, "real directory")
+}
+
+// assertMode fails unless path has exactly the wanted permission bits.
+func assertMode(t *testing.T, path string, want os.FileMode, label string) {
+	t.Helper()
+	info, err := os.Lstat(path)
+	if err != nil {
+		t.Fatalf("lstat %s: %v", label, err)
+	}
+	if got := info.Mode().Perm(); got != want {
+		t.Errorf("%s mode = %#o, want %#o", label, got, want)
+	}
+}
+
+// TestForceRemoveAll_LeavesSymlinkedDirectoryMode pins the reason the chmod
+// goes through a no-follow descriptor: a symlink inside the tree must never
+// retarget the chmod, and its target must survive the removal.
+func TestForceRemoveAll_LeavesSymlinkedDirectoryMode(t *testing.T) {
+	outside := filepath.Join(t.TempDir(), "outside")
+	if err := os.Mkdir(outside, 0o755); err != nil {
+		t.Fatalf("mkdir outside: %v", err)
+	}
+	if err := os.Chmod(outside, 0o755); err != nil {
+		t.Fatalf("chmod outside: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(outside, "keep"), []byte("host data"), 0o644); err != nil {
+		t.Fatalf("write outside file: %v", err)
+	}
+	tree := filepath.Join(t.TempDir(), "tree")
+	if err := os.MkdirAll(filepath.Join(tree, "readonly"), 0o755); err != nil {
+		t.Fatalf("mkdir tree: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(tree, "readonly", "file"), []byte("x"), 0o444); err != nil {
+		t.Fatalf("write tree file: %v", err)
+	}
+	if err := os.Symlink(outside, filepath.Join(tree, "readonly", "link")); err != nil {
+		t.Fatalf("symlink: %v", err)
+	}
+
+	if err := forceRemoveAll(tree); err != nil {
+		t.Fatalf("forceRemoveAll: %v", err)
+	}
+	if _, err := os.Lstat(tree); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("tree still present: %v", err)
+	}
+	assertMode(t, outside, 0o755, "symlink target directory")
+	if _, err := os.Stat(filepath.Join(outside, "keep")); err != nil {
+		t.Errorf("symlink target contents were removed: %v", err)
+	}
+}
+
+// TestAcquireOwnTmpDirLock_RetriesBusy covers the retry that keeps a session
+// starting beside a sibling's liveness probe from failing with a busy lock.
+func TestAcquireOwnTmpDirLock_RetriesBusy(t *testing.T) {
+	prevDelay, prevAttempts := tmpDirLockRetryDelay, tmpDirLockRetryAttempts
+	tmpDirLockRetryDelay, tmpDirLockRetryAttempts = time.Millisecond, 3
+	t.Cleanup(func() {
+		tmpDirLockRetryDelay, tmpDirLockRetryAttempts = prevDelay, prevAttempts
+	})
+
+	tests := []struct {
+		name     string
+		busy     int
+		failWith error
+		wantErr  error
+		wantCall int
+	}{
+		{name: "succeeds after busy probes", busy: 2, wantCall: 3},
+		{name: "returns busy once the attempts are spent", busy: 9, wantErr: errTmpDirLockBusy, wantCall: 4},
+		{name: "does not retry a non-busy failure", failWith: errTmpDirLockUnsupported, wantErr: errTmpDirLockUnsupported, wantCall: 1},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			stubTmpDirLockAcquire(t, func(dir string) (*os.File, error) {
+				calls++
+				if tc.failWith != nil {
+					return nil, tc.failWith
+				}
+				if calls <= tc.busy {
+					return nil, errTmpDirLockBusy
+				}
+				return acquireTmpDirLock(dir)
+			})
+			dir := t.TempDir()
+			lock, err := acquireOwnTmpDirLock(dir)
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("acquireOwnTmpDirLock() error = %v, want %v", err, tc.wantErr)
+			}
+			if calls != tc.wantCall {
+				t.Errorf("acquire calls = %d, want %d", calls, tc.wantCall)
+			}
+			if err == nil {
+				// The held lock is visible to a second acquire, so it really is held.
+				if _, busyErr := acquireTmpDirLock(dir); !errors.Is(busyErr, errTmpDirLockBusy) {
+					t.Errorf("second acquire error = %v, want errTmpDirLockBusy", busyErr)
+				}
+				// Best-effort test cleanup; nothing observes a close error.
+				_ = lock.Close()
+			}
+		})
+	}
+}

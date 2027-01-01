@@ -11,7 +11,7 @@ Code: `internal/oneshot` (orchestration), `cmd/steiner` (`cmd_oneshot.go`, `cmd_
 - `NewOrchestrator` calls `RequireModels` (`preflight.go`) before any run state exists. Each phase needs a model reference from its `oneshot` assignment, falling back to `default_model`. The advisor uses its own assignment, falling back to `default_model`. A blank reference returns `config.ErrNoModelConfigured`. Nothing falls back to the active orchestrator model.
 - `buildRuntimeWithRoots` runs the same check through `preflightRuntimeModels`, so an empty config fails before the worktree, lock, or manifest exists. Errors wrap as `oneshot <phase> phase model: %w` or `oneshot advisor model: %w`.
 - `runOneshotTask` and `runOneshotResume` then call `RequireSubAgents` (fails when sub-agents are disabled). There is no provider-type gate: `claude_subscription` is accepted in every role. `newPhaseRunner` passes the runtime `providerFactory` through unchanged, so each phase, its advisor and sub-agents, and its compaction fallback build the same way.
-- `buildRuntimeWithRoots` creates a `ClaudeSubscriptionPool` per phase runtime (`newClaudeSubscriptionPool`) with the phase worktree as the child `WorkDir`. The pool locates and version-checks the CLI lazily on its first acquire, so a missing CLI, an old version, or a signed-out login fails the phase when it first uses the CLI instead of blocking the run before state exists. `closeRuntime` (called when the phase runner finishes) closes the pool and terminates its CLI processes.
+- `buildNestedRuntimeWithOptions` creates a `ClaudeSubscriptionPool` per phase runtime (`newClaudeSubscriptionPool`) with the phase worktree as the child `WorkDir`. The pool locates and version-checks the CLI lazily on its first acquire, so a missing CLI, an old version, or a signed-out login fails the phase when it first uses the CLI instead of blocking the run before state exists. The runner's `Close` closes the pool and terminates its CLI processes; `RunPhase` calls it on return, and `runPhase` calls it when the runner is abandoned because the phase session could not start.
 
 ## Run identity and provisioning
 
@@ -41,6 +41,10 @@ The run ID is 8 random bytes, hex-encoded (`generateRunID`). The slug comes from
 - `startPhaseHeartbeat` refreshes the lock every `defaultLockStaleAfter/3` (5 minutes). It also refreshes at phase start and after a phase succeeds.
 - `Heartbeat` and `Release` check that owner and `acquired_at` still match. A mismatch returns `errLockLost`. A failed heartbeat cancels the running phase. A lost lock makes `Release` a no-op, and `finalizePhaseFailure` skips its manifest write, so a foreign lock is never modified.
 
+## State retention
+
+`PruneCompletedRuns` (`prune.go`) removes `.steiner/oneshot/<run-id>` directories for completed runs older than `completedRunRetention` (30 days). A run is removed only when its manifest loads, the directory name equals `manifest.RunID`, `firstIncompletePhase` returns no phase and `reportPending`, `closeoutOutcomeUnknown`, and `closeoutRetryable` are all false (the same predicates `ListResumableRuns` uses to skip it), `UpdatedAt` is older than the window, and `AcquireRunLock` succeeds the way `Resume` takes it. The manifest is re-read under the lock; the run directory is then renamed to a `.pruning-<run-id>-<random>` tombstone, the lock released (its file moves with the directory), and the tombstone removed with `os.RemoveAll`. `ListResumableRuns` ignores dot-prefixed entries, and `PruneCompletedRuns` removes leftover tombstones from an interrupted removal. Failed, incomplete, live-locked, corrupt, and recent runs stay, so the resumable listing is unchanged. Interactive TUI, oneshot CLI, and oneshot phase runtimes start this prune at runtime build through `startRuntimeStatePrune` (`cmd/steiner/runtime_build_prepare.go`), alongside `delegation.SweepStaleWorktreeDirs`, on a 10-second background context that is not awaited; exec runs, inspection commands, and ACP session hosts never prune.
+
 ## Sandbox and worktree
 
 Each phase runtime uses the main checkout as the state root and the run worktree as its working directory and scoped write root. Active sandbox subprocesses start in the worktree; an invalid scope fails the runtime rather than falling back. Mounts, shared Git metadata and exceptions are described in [Oneshot scope](sandboxing.md#oneshot-scope). This contains main checkout writes, not shared Git metadata changes or all host Git effects.
@@ -53,7 +57,7 @@ For an active sandbox, `PhaseRuntimeContext` carries a synchronized, invocation-
 
 ## Phase execution
 
-Phases run in order: plan, implement, review. `Run` and `resumeFromManifest` drive them through `runPhaseLoop`, which skips finished phases when resuming and preserves the previous phase for transitions. `runPhase` delegates runner construction to `newPhaseRunner`, which builds a fresh runner for each phase:
+Phases run in order: plan, implement, review. `Run` and `resumeFromManifest` drive them through `runPhaseLoop`, which skips finished phases when resuming and preserves the previous phase for transitions. `runPhase` delegates runner construction to `newPhaseRunner`, which builds a fresh runner for each phase. Phase runtimes are built with process logger configuration off, so the launching oneshot or TUI runtime keeps owning `slog`. If the phase session cannot start, `runPhase` calls the runner's `Close` to release the runtime it built.
 
 - A new `PhaseRunner` and `prompt.StaticContextCache`, in workflow mode `prompt.DelegatedChildWorkflowMode()`.
 - `WorkDir` is the worktree. `ProjectRoot` stays the main checkout, which holds the manifest. `ProjectAgentsPath` is `<worktree>/AGENTS.md`.

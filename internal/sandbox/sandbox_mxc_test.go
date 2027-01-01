@@ -134,7 +134,7 @@ func newMXCTestDeps() *mxcTestDeps {
 		PlanDirs:        func(string) []string { return d.planDirs },
 		GitWritable:     func(string) []string { return d.gitWritable },
 		ScopeCommonDirs: func(WriteScope) ([]string, error) { return d.commonDirs, nil },
-		HostCacheDirs:   func(string) ([]string, error) { return d.hostCaches, nil },
+		HostCacheDirs:   func(string) []string { return d.hostCaches },
 		Prepare: func(*Sandbox, bool) error {
 			d.prepareCalls++
 			return d.prepareErr
@@ -713,5 +713,54 @@ func TestMXCScopeCommonDirs(t *testing.T) {
 	}
 	if _, err := mxcScopeCommonDirs(WriteScope{CommonDir: common}); err == nil {
 		t.Fatal("mxcScopeCommonDirs accepted a non-directory common dir entry")
+	}
+}
+
+// TestMXCHostCacheDirs covers the grants sandbox.bind_host_cache adds on
+// Windows: the host cache always, the Go build cache only while the user cache
+// directory resolves.
+func TestMXCHostCacheDirs(t *testing.T) {
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatalf("resolve temp home: %v", err)
+	}
+	cacheDir := filepath.Join(home, ".cache")
+	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
+		t.Fatalf("mkdir host cache: %v", err)
+	}
+	userCache := filepath.Join(home, "usercache")
+	tests := []struct {
+		name    string
+		env     map[string]string
+		wantDir string
+	}{
+		{
+			name:    "Go build cache joins the host cache",
+			env:     map[string]string{"XDG_CACHE_HOME": userCache, "LocalAppData": userCache},
+			wantDir: filepath.Join(userCache, "go-build"),
+		},
+		{
+			name: "unresolvable user cache dir only drops the Go build cache",
+			env: map[string]string{
+				"HOME": "", "XDG_CACHE_HOME": "", "LocalAppData": "", "AppData": "",
+			},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			for name, value := range tc.env {
+				t.Setenv(name, value)
+			}
+			want := []string{cacheDir}
+			if tc.wantDir != "" {
+				want = append(want, tc.wantDir)
+			}
+			if got := mxcHostCacheDirs(home); !slices.Equal(got, want) {
+				t.Errorf("mxcHostCacheDirs() = %q, want %q", got, want)
+			}
+			if got := mxcHostCacheDirs(""); got != nil {
+				t.Errorf("mxcHostCacheDirs(\"\") = %q, want nil", got)
+			}
+		})
 	}
 }
