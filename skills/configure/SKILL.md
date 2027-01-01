@@ -77,7 +77,7 @@ Compact canonical reference for safe configuration edits.
 |`sandbox.warning_on_unsupported_platform`|bool|`true`|Controls `--exec` warning, not TUI or oneshot.|
 |`sandbox.env_passthrough`|[]string|`[]`|Extra env names; trailing `*` is a prefix.|
 |`sandbox.env_passthrough_all`|bool|`false`|Pass all host env, including credentials; always warns.|
-|`sandbox.bind_host_cache`|bool|`false`|Bind real `~/.cache` read-write.|
+|`sandbox.bind_host_cache`|bool|`true`|Real `~/.cache`; false: private.|
 |`sandbox.host_mounts.<index>.path`|string|unset|Host path; `~` expands.|
 |`sandbox.host_mounts.<index>.mode`|string|unset|`ro` or `rw`; default is read-only.|
 |`sandbox.windows_launcher_path`|string|unset|Absolute MXC launcher path; `~` expands; ignored off Windows; must match pinned build.|

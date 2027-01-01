@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -56,7 +57,7 @@ type mxcWrapDeps struct {
 	PlanDirs        func(root string) []string
 	GitWritable     func(root string) []string
 	ScopeCommonDirs func(scope WriteScope) ([]string, error)
-	HostCacheDirs   func(userHome string) ([]string, error)
+	HostCacheDirs   func(userHome string) []string
 
 	Prepare   func(*Sandbox, bool) error
 	EnsureTmp func(*Sandbox) (bool, error)
@@ -128,11 +129,7 @@ func (s *Sandbox) mxcGrantInputFor(readOnly bool, gitRoot string, d mxcWrapDeps)
 		in.GitWritable = d.GitWritable(s.root)
 	}
 	if s.cfg.BindHostCache {
-		hostCaches, err := d.HostCacheDirs(s.userHome)
-		if err != nil {
-			return mxcGrantInput{}, err
-		}
-		in.HostCacheDirs = hostCaches
+		in.HostCacheDirs = d.HostCacheDirs(s.userHome)
 	}
 	return in, nil
 }
@@ -395,10 +392,12 @@ func scopeGitCommonDirs(scope WriteScope, prepareLogs bool) ([]string, error) {
 
 // mxcHostCacheDirs lists the host caches granted writable when
 // sandbox.bind_host_cache is set: the host ~/.cache when it exists and the Go
-// build cache under the user cache directory.
-func mxcHostCacheDirs(userHome string) ([]string, error) {
+// build cache under the user cache directory. Each entry is granted only when
+// it resolves, so an unavailable user cache directory drops the Go build cache
+// grant instead of failing the wrap.
+func mxcHostCacheDirs(userHome string) []string {
 	if userHome == "" {
-		return nil, nil
+		return nil
 	}
 	var dirs []string
 	if cacheDir := cacheMountPath(userHome); cacheDir != "" {
@@ -406,7 +405,8 @@ func mxcHostCacheDirs(userHome string) ([]string, error) {
 	}
 	cacheRoot, err := os.UserCacheDir()
 	if err != nil {
-		return nil, fmt.Errorf("resolve user cache directory: %w", err)
+		slog.Warn("skipping Go build cache grant", "error", err)
+		return dirs
 	}
-	return append(dirs, filepath.Join(cacheRoot, "go-build")), nil
+	return append(dirs, filepath.Join(cacheRoot, "go-build"))
 }
