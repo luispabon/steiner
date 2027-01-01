@@ -1186,6 +1186,10 @@ type hookedPhaseRunner struct {
 	afterRun func() error
 }
 
+func (r hookedPhaseRunner) Close() error {
+	return r.inner.Close()
+}
+
 func (r hookedPhaseRunner) RunPhase(ctx context.Context, in PhaseRunInput) (RunResult, error) {
 	result, err := r.inner.RunPhase(ctx, in)
 	if hookErr := r.afterRun(); hookErr != nil {

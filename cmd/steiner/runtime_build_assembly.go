@@ -211,6 +211,7 @@ func assembleCLIRuntime(a runtimeAssembly) cliRuntime {
 		sharedInput:                  a.sharedInput,
 		approvalIn:                   a.approvalInput,
 		closeFn:                      a.runtime.closeFn,
+		closeLog:                     a.runtime.closeLog,
 		historyWriter:                a.historyWriter,
 		sessionStore:                 a.sessionStore,
 		delegationLogger:             a.runtime.delegationLogger,

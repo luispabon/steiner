@@ -88,13 +88,25 @@ func buildRuntimeWithRoots(ctx context.Context, cmd *cobra.Command, flags *cliFl
 }
 
 func buildRuntimeWithOptions(ctx context.Context, cmd *cobra.Command, flags *cliFlags, projectRoot, workDir, modelAlias string, options runtimeBuildOptions) (cliRuntime, error) {
+	return buildRuntimeWithOptionsAndLogger(ctx, cmd, flags, projectRoot, workDir, modelAlias, options, true)
+}
+
+// buildNestedRuntimeWithOptions is buildRuntimeWithOptions for a runtime built
+// inside an owning process, such as an in-process oneshot phase. The owner
+// keeps process logging, so the nested runtime neither opens a slog file nor
+// replaces slog.Default.
+func buildNestedRuntimeWithOptions(ctx context.Context, cmd *cobra.Command, flags *cliFlags, projectRoot, workDir, modelAlias string, options runtimeBuildOptions) (cliRuntime, error) {
+	return buildRuntimeWithOptionsAndLogger(ctx, cmd, flags, projectRoot, workDir, modelAlias, options, false)
+}
+
+func buildRuntimeWithOptionsAndLogger(ctx context.Context, cmd *cobra.Command, flags *cliFlags, projectRoot, workDir, modelAlias string, options runtimeBuildOptions, configureGlobalLogger bool) (cliRuntime, error) {
 	return buildRuntimeCore(ctx, cmd, flags, runtimeOptions{
 		ProjectRoot:           projectRoot,
 		WorkDir:               workDir,
 		ModelAlias:            modelAlias,
 		ExtraRoots:            options.ExtraRoots,
 		HandleRunSignals:      true,
-		ConfigureGlobalLogger: true,
+		ConfigureGlobalLogger: configureGlobalLogger,
 		NoteGlobalResume:      true,
 	}, options)
 }
@@ -197,7 +209,7 @@ func attachRuntimeObservability(rt *cliRuntime, cmd *cobra.Command, flags *cliFl
 	flushDialogWarnings(flags)
 	rt.events = events
 	rt.closeFn = closeFn
-	rt.closeLog = closeLog
+	rt.closeLog = newLogCloser(closeLog)
 	sl := flags.startupLog
 	sl.step("Logging", runtimeLogDetail(cfg, flags))
 	if flags.trustResolved {

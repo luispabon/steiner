@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -132,7 +133,7 @@ type cliRuntime struct {
 	sharedInput                  *bufio.Reader
 	approvalIn                   *bufio.Reader
 	closeFn                      func() error
-	closeLog                     func() error // process slog file, closed after the final shutdown log
+	closeLog                     *logCloser // process slog file, closed once after the final shutdown log
 	historyWriter                *history.Writer
 	sessionStore                 *session.Store
 	delegationSessionStore       *delegation.SessionStore
@@ -235,17 +236,40 @@ func closeRuntimeAndLog(rt *cliRuntime) {
 	closeRuntimeLog(rt)
 }
 
-// closeRuntimeLog closes the runtime's slog file once. It is nil-safe and
-// idempotent so an owner can close it explicitly and still keep a safety
-// defer.
+// closeRuntimeLog closes the runtime's slog file once. The closer is shared by
+// every value copy of the runtime, so any owner or nested copy reaching a
+// shutdown path still closes the handle at most once.
 func closeRuntimeLog(rt *cliRuntime) {
-	if rt == nil || rt.closeLog == nil {
+	if rt == nil {
 		return
 	}
-	closer := rt.closeLog
-	rt.closeLog = nil
-	// Best effort: the process is tearing down and no sink remains open.
-	_ = closer()
+	rt.closeLog.Close()
+}
+
+// logCloser owns a process slog file handle shared across value copies of the
+// cliRuntime that opened it. sync.Once guarantees a single close even when
+// copies of the runtime both run a shutdown path.
+type logCloser struct {
+	once  sync.Once
+	close func() error
+}
+
+func newLogCloser(close func() error) *logCloser {
+	if close == nil {
+		return nil
+	}
+	return &logCloser{close: close}
+}
+
+// Close closes the log file at most once.
+func (c *logCloser) Close() {
+	if c == nil || c.close == nil {
+		return
+	}
+	c.once.Do(func() {
+		// Best effort: the process is tearing down and no sink remains open.
+		_ = c.close()
+	})
 }
 
 // emitCloseWarning emits a session_health warning diagnostic event if err is

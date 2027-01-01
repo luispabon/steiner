@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -20,6 +21,7 @@ import (
 	"github.com/luispabon/steiner/internal/config"
 	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/interactive"
+	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/session"
 )
 
@@ -487,4 +489,56 @@ func TestSessionHostRestoreFailureClosesHost(t *testing.T) {
 		t.Errorf("read sandbox tmp parent after restore failure: %v", readErr)
 	}
 	assertSessionHostStdoutEmpty(t, stdout)
+}
+
+// TestSessionHostCloseWritesShutdownCompleteToSlogFile proves a host owning a
+// real log file keeps steiner.slog open through its quit summary and then
+// closes the handle.
+func TestSessionHostCloseWritesShutdownCompleteToSlogFile(t *testing.T) {
+	home := prepareSessionHostEnvironment(t)
+	srv := newScriptedSessionHostProvider(t, 1, "unused-marker")
+	writeSessionHostConfig(t, home, srv.URL)
+	previous := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	root := t.TempDir()
+	logFile := filepath.Join(t.TempDir(), "session.log")
+	trust := config.ProjectTrustIgnore
+	host, err := buildSessionHost(context.Background(), &cliFlags{exec: true, logFile: logFile}, runtimeOptions{
+		ProjectRoot:           root,
+		WorkDir:               root,
+		ConfigTrust:           &trust,
+		Events:                &sessionHostEventSink{},
+		ConfigureGlobalLogger: true,
+	})
+	if err != nil {
+		t.Fatalf("buildSessionHost() error = %v", err)
+	}
+	if host.rt.closeLog == nil {
+		t.Fatal("host runtime has no slog closer despite ConfigureGlobalLogger")
+	}
+	if err := host.Close(context.Background()); err != nil {
+		t.Fatalf("Close() error = %v", err)
+	}
+	if err := host.Close(context.Background()); err != nil {
+		t.Fatalf("second Close() error = %v", err)
+	}
+
+	data, err := os.ReadFile(output.SlogPath(logFile))
+	if err != nil {
+		t.Fatalf("read slog file: %v", err)
+	}
+	text := string(data)
+	for _, parts := range [][]string{
+		{`msg="shutdown step done"`, "step=closeRuntime"},
+		{`msg="shutdown complete"`},
+	} {
+		if !slogFileHasLine(text, parts...) {
+			t.Errorf("slog file missing line with %v\nlog:\n%s", parts, text)
+		}
+	}
+	// A second closeRuntimeLog on a copy of the runtime must not touch the
+	// handle, and the writer must already be closed.
+	closeRuntimeLog(host.rt)
+	assertSlogWriterClosed(t, logFile)
 }

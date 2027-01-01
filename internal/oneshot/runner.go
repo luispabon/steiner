@@ -11,6 +11,11 @@ import (
 // PhaseRunner executes one autonomous phase run with caller-provided context.
 type PhaseRunner interface {
 	RunPhase(ctx context.Context, in PhaseRunInput) (RunResult, error)
+	// Close releases any resources the runner still owns. RunPhase releases
+	// the phase runtime before returning, so Close after RunPhase is a no-op;
+	// the orchestrator calls it when a runner is abandoned before the phase
+	// starts.
+	Close() error
 }
 
 // PhaseRunInput is the input of one phase run.

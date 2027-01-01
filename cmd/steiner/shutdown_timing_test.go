@@ -208,7 +208,7 @@ func TestRunQuitSequenceLogsFinalLinesToRealSlogFile(t *testing.T) {
 	if closeLog == nil {
 		t.Fatal("buildRuntimeEventSink() returned no slog file closer")
 	}
-	rt := &cliRuntime{events: events, closeFn: closeFn, closeLog: closeLog}
+	rt := &cliRuntime{events: events, closeFn: closeFn, closeLog: newLogCloser(closeLog)}
 
 	runQuitSequence(sessionQuitSequence(context.Background(), nil, rt, nil, nil))
 	closeRuntimeLog(rt)
@@ -234,7 +234,7 @@ func TestRunQuitSequenceLogsFinalLinesToRealSlogFile(t *testing.T) {
 func TestCloseRuntimeLeavesSlogFileOpenForOwner(t *testing.T) {
 	captureSlogRecords(t)
 	closes := 0
-	rt := &cliRuntime{events: evt.NoopSink{}, closeLog: func() error { closes++; return nil }}
+	rt := &cliRuntime{events: evt.NoopSink{}, closeLog: newLogCloser(func() error { closes++; return nil })}
 
 	closeRuntime(rt)
 	if closes != 0 {
@@ -250,11 +250,29 @@ func TestCloseRuntimeLeavesSlogFileOpenForOwner(t *testing.T) {
 func TestCloseRuntimeAndLogClosesSlogFileOnce(t *testing.T) {
 	captureSlogRecords(t)
 	closes := 0
-	rt := &cliRuntime{events: evt.NoopSink{}, closeLog: func() error { closes++; return nil }}
+	rt := &cliRuntime{events: evt.NoopSink{}, closeLog: newLogCloser(func() error { closes++; return nil })}
 
 	closeRuntimeAndLog(rt)
 	closeRuntimeAndLog(rt)
 	if closes != 1 {
 		t.Fatalf("closeRuntimeAndLog close calls = %d, want 1", closes)
+	}
+}
+
+// TestCloseRuntimeLogClosesSharedHandleOnceAcrossCopies pins that value copies
+// of cliRuntime share one log closer: buildInteractiveRuntime and cliRunner
+// copy the runtime by value, and a second owner reaching shutdown must not
+// close the handle again.
+func TestCloseRuntimeLogClosesSharedHandleOnceAcrossCopies(t *testing.T) {
+	captureSlogRecords(t)
+	closes := 0
+	rt := &cliRuntime{events: evt.NoopSink{}, closeLog: newLogCloser(func() error { closes++; return nil })}
+	firstCopy := *rt
+	secondCopy := *rt
+
+	closeRuntimeLog(&firstCopy)
+	closeRuntimeLog(&secondCopy)
+	if closes != 1 {
+		t.Fatalf("shared log closer calls across copies = %d, want 1", closes)
 	}
 }

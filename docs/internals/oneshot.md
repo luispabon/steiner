@@ -11,7 +11,7 @@ Code: `internal/oneshot` (orchestration), `cmd/steiner` (`cmd_oneshot.go`, `cmd_
 - `NewOrchestrator` calls `RequireModels` (`preflight.go`) before any run state exists. Each phase needs a model reference from its `oneshot` assignment, falling back to `default_model`. The advisor uses its own assignment, falling back to `default_model`. A blank reference returns `config.ErrNoModelConfigured`. Nothing falls back to the active orchestrator model.
 - `buildRuntimeWithRoots` runs the same check through `preflightRuntimeModels`, so an empty config fails before the worktree, lock, or manifest exists. Errors wrap as `oneshot <phase> phase model: %w` or `oneshot advisor model: %w`.
 - `runOneshotTask` and `runOneshotResume` then call `RequireSubAgents` (fails when sub-agents are disabled). There is no provider-type gate: `claude_subscription` is accepted in every role. `newPhaseRunner` passes the runtime `providerFactory` through unchanged, so each phase, its advisor and sub-agents, and its compaction fallback build the same way.
-- `buildRuntimeWithRoots` creates a `ClaudeSubscriptionPool` per phase runtime (`newClaudeSubscriptionPool`) with the phase worktree as the child `WorkDir`. The pool locates and version-checks the CLI lazily on its first acquire, so a missing CLI, an old version, or a signed-out login fails the phase when it first uses the CLI instead of blocking the run before state exists. `closeRuntime` (called when the phase runner finishes) closes the pool and terminates its CLI processes.
+- `buildNestedRuntimeWithOptions` creates a `ClaudeSubscriptionPool` per phase runtime (`newClaudeSubscriptionPool`) with the phase worktree as the child `WorkDir`. The pool locates and version-checks the CLI lazily on its first acquire, so a missing CLI, an old version, or a signed-out login fails the phase when it first uses the CLI instead of blocking the run before state exists. The runner's `Close` closes the pool and terminates its CLI processes; `RunPhase` calls it on return, and `runPhase` calls it when the runner is abandoned because the phase session could not start.
 
 ## Run identity and provisioning
 
@@ -57,7 +57,7 @@ For an active sandbox, `PhaseRuntimeContext` carries a synchronized, invocation-
 
 ## Phase execution
 
-Phases run in order: plan, implement, review. `Run` and `resumeFromManifest` drive them through `runPhaseLoop`, which skips finished phases when resuming and preserves the previous phase for transitions. `runPhase` delegates runner construction to `newPhaseRunner`, which builds a fresh runner for each phase:
+Phases run in order: plan, implement, review. `Run` and `resumeFromManifest` drive them through `runPhaseLoop`, which skips finished phases when resuming and preserves the previous phase for transitions. `runPhase` delegates runner construction to `newPhaseRunner`, which builds a fresh runner for each phase. Phase runtimes are built with process logger configuration off, so the launching oneshot or TUI runtime keeps owning `slog`. If the phase session cannot start, `runPhase` calls the runner's `Close` to release the runtime it built.
 
 - A new `PhaseRunner` and `prompt.StaticContextCache`, in workflow mode `prompt.DelegatedChildWorkflowMode()`.
 - `WorkDir` is the worktree. `ProjectRoot` stays the main checkout, which holds the manifest. `ProjectAgentsPath` is `<worktree>/AGENTS.md`.

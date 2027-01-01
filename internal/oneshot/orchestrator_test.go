@@ -92,6 +92,8 @@ type phaseRunnerStub struct {
 	started       chan struct{}
 }
 
+func (r phaseRunnerStub) Close() error { return nil }
+
 func (r phaseRunnerStub) RunPhase(ctx context.Context, in PhaseRunInput) (RunResult, error) {
 	conversation, skillNames := in.Conversation, in.SkillNames
 	if in.RegisterControl != nil {
