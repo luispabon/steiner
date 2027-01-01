@@ -41,6 +41,10 @@ The run ID is 8 random bytes, hex-encoded (`generateRunID`). The slug comes from
 - `startPhaseHeartbeat` refreshes the lock every `defaultLockStaleAfter/3` (5 minutes). It also refreshes at phase start and after a phase succeeds.
 - `Heartbeat` and `Release` check that owner and `acquired_at` still match. A mismatch returns `errLockLost`. A failed heartbeat cancels the running phase. A lost lock makes `Release` a no-op, and `finalizePhaseFailure` skips its manifest write, so a foreign lock is never modified.
 
+## State retention
+
+`PruneCompletedRuns` (`prune.go`) removes `.steiner/oneshot/<run-id>` directories for completed runs older than `completedRunRetention` (30 days). A run is removed only when its manifest loads, the directory name equals `manifest.RunID`, `firstIncompletePhase` returns no phase and `reportPending`, `closeoutOutcomeUnknown`, and `closeoutRetryable` are all false (the same predicates `ListResumableRuns` uses to skip it), `UpdatedAt` is older than the window, and `AcquireRunLock` succeeds the way `Resume` takes it. The manifest is re-read under the lock before `os.RemoveAll`, and the lock is released afterwards. Failed, incomplete, live-locked, corrupt, and recent runs stay, so the resumable listing is unchanged. Interactive and oneshot runtimes start this prune at runtime build through `startRuntimeStatePrune` (`cmd/steiner/runtime_build_prepare.go`), alongside `delegation.SweepStaleWorktreeDirs`, on a 10-second background context that is not awaited.
+
 ## Sandbox and worktree
 
 Each phase runtime uses the main checkout as the state root and the run worktree as its working directory and scoped write root. Active sandbox subprocesses start in the worktree; an invalid scope fails the runtime rather than falling back. Mounts, shared Git metadata and exceptions are described in [Oneshot scope](sandboxing.md#oneshot-scope). This contains main checkout writes, not shared Git metadata changes or all host Git effects.
