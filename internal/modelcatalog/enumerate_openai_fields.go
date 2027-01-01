@@ -18,10 +18,30 @@ func (l *lenient[T]) UnmarshalJSON(data []byte) error {
 	return nil // mismatches are intentionally ignored
 }
 
+// lenientStrings decodes a JSON array of strings, keeping the string elements
+// and dropping the rest so one bad entry never discards the whole list.
+type lenientStrings struct{ Value []string }
+
+func (l *lenientStrings) UnmarshalJSON(data []byte) error {
+	var raw []json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return nil // non-array values are intentionally ignored
+	}
+	out := make([]string, 0, len(raw))
+	for _, item := range raw {
+		var s string
+		if err := json.Unmarshal(item, &s); err == nil {
+			out = append(out, s)
+		}
+	}
+	l.Value = out
+	return nil
+}
+
 // openAICapabilities holds the vendor "capabilities" object some local
 // servers (Radiance) publish on /v1/models.
 type openAICapabilities struct {
-	ReasoningEfforts lenient[[]string] `json:"reasoning_efforts"`
+	ReasoningEfforts lenientStrings `json:"reasoning_efforts"`
 }
 
 func contextFromMaxModelLen(v float64) int {

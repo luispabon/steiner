@@ -125,6 +125,16 @@ func TestOpenAIEnumeratorLenientExtensionFields(t *testing.T) {
 			body:        `{"data":[{"id":"m","capabilities":{"reasoning_efforts":["", " low ", "low"]}}]}`,
 			wantEfforts: []string{"low"},
 		},
+		{
+			name:        "efforts keeps strings and drops other elements",
+			body:        `{"data":[{"id":"m","capabilities":{"reasoning_efforts":["low",1,"high"]}}]}`,
+			wantEfforts: []string{"low", "high"},
+		},
+		{
+			name:        "efforts drops null elements",
+			body:        `{"data":[{"id":"m","capabilities":{"reasoning_efforts":["low",null,"high"]}}]}`,
+			wantEfforts: []string{"low", "high"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -151,7 +161,7 @@ func TestOpenAIEnumeratorLenientExtensionFields(t *testing.T) {
 	}
 }
 
-func TestOpenAIEnumeratorExtensionFieldsInertForStandardTypes(t *testing.T) {
+func TestOpenAIEnumeratorAbsentFieldsYieldZeroValues(t *testing.T) {
 	tests := []struct {
 		name         string
 		providerType string
@@ -162,6 +172,12 @@ func TestOpenAIEnumeratorExtensionFieldsInertForStandardTypes(t *testing.T) {
 		{name: "mistral", providerType: "mistral", body: `{"data":[{"id":"mistral-large"}]}`},
 		{name: "anthropic", providerType: "anthropic", body: `{"data":[{"id":"claude-sonnet-4"}]}`},
 		{name: "opencode_go", providerType: "opencode_go", body: `{"data":[{"id":"zen-model"}]}`},
+		{
+			name:         "openai reads max_model_len",
+			providerType: "openai",
+			body:         `{"data":[{"id":"main","max_model_len":200000}]}`,
+			wantContext:  200000,
+		},
 		{
 			name:         "openai_compat reads max_model_len",
 			providerType: "openai_compat",
