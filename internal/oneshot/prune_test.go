@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -75,6 +76,15 @@ func TestPruneCompletedRuns(t *testing.T) {
 			manifest: func() Manifest {
 				m := completedRunManifest("fail01", old)
 				m.PhaseStatuses[PhaseImplement] = PhaseStatusFailed
+				return m
+			},
+		},
+		{
+			name:    "incomplete phase old kept",
+			dirName: "inc001",
+			manifest: func() Manifest {
+				m := completedRunManifest("inc001", old)
+				m.PhaseStatuses[PhaseImplement] = PhaseStatusPending
 				return m
 			},
 		},
@@ -164,7 +174,70 @@ func TestPruneCompletedRuns(t *testing.T) {
 			if !tc.wantRemove && err != nil {
 				t.Errorf("run state %s was removed: %v", tc.dirName, err)
 			}
+			if tc.wantRemove {
+				if left := pruningTombstones(t, projectRoot); len(left) != 0 {
+					t.Errorf("prune left tombstones behind: %v", left)
+				}
+			}
 		})
+	}
+}
+
+// pruningTombstones lists the leftover prune tombstones under the state dir.
+func pruningTombstones(t *testing.T, projectRoot string) []string {
+	t.Helper()
+	stateDir := filepath.Join(projectRoot, steinerDirName, oneshotStateDirName)
+	entries, err := os.ReadDir(stateDir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		t.Fatalf("read oneshot state dir: %v", err)
+	}
+	var names []string
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), pruningTombstonePrefix) {
+			names = append(names, entry.Name())
+		}
+	}
+	return names
+}
+
+func TestPruneCompletedRunsRemovesLeftoverTombstone(t *testing.T) {
+	now := time.Now().UTC()
+	projectRoot := t.TempDir()
+	tombstoneName := pruningTombstonePrefix + "aborted1-deadbeef"
+	writePruneRun(t, projectRoot, tombstoneName, completedRunManifest("aborted1", now.Add(-completedRunRetention-time.Hour)))
+
+	removed, err := PruneCompletedRuns(context.Background(), projectRoot, now)
+	if err != nil {
+		t.Fatalf("PruneCompletedRuns: %v", err)
+	}
+	if removed != 1 {
+		t.Errorf("removed = %d, want 1", removed)
+	}
+	if _, err := os.Stat(pruneRunDir(projectRoot, tombstoneName)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("leftover tombstone remains after prune: %v", err)
+	}
+	if left := pruningTombstones(t, projectRoot); len(left) != 0 {
+		t.Errorf("tombstones remain after prune: %v", left)
+	}
+}
+
+func TestListResumableRunsIgnoresPruningTombstones(t *testing.T) {
+	now := time.Now().UTC()
+	projectRoot := t.TempDir()
+	// A resumable manifest inside a tombstone must not be listed as a run.
+	pending := completedRunManifest("gone01", now)
+	pending.PhaseStatuses[PhaseReview] = PhaseStatusPending
+	writePruneRun(t, projectRoot, pruningTombstonePrefix+"gone01-deadbeef", pending)
+
+	runs, err := ListResumableRuns(projectRoot)
+	if err != nil {
+		t.Fatalf("ListResumableRuns: %v", err)
+	}
+	if len(runs) != 0 {
+		t.Errorf("ListResumableRuns listed tombstone entries: %+v", runs)
 	}
 }
 

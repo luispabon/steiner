@@ -96,10 +96,13 @@ func pruneRuntimeState(ctx context.Context, projectRoot string) {
 	}
 }
 
-// startRuntimeStatePrune starts pruneRuntimeState in the background. The
-// context derives from the runtime's build context, so a caller that cancels it
-// at shutdown (a headless session host or an ACP session) aborts the cleanup;
-// the goroutine is not awaited.
+// startRuntimeStatePrune starts pruneRuntimeState in the background for runtime
+// builds that require a model and are not exec: the interactive TUI, oneshot
+// CLI runs, and oneshot phase runtimes. Exec runs, inspection commands, and
+// ACP session hosts (requireNoModel) never prune. The context is bounded by
+// runtimeStatePruneTimeout and is cancelled early when the build context is;
+// TUI builds pass a context that is never cancelled, and the goroutine is not
+// awaited.
 func startRuntimeStatePrune(ctx context.Context, projectRoot string, flags *cliFlags) {
 	if !prunesRuntimeState(flags) {
 		return

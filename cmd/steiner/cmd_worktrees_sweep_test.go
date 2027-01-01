@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -71,5 +73,32 @@ func TestWorktreesPruneAllSweepsStaleLeftovers(t *testing.T) {
 	}
 	if _, err := os.Stat(base); err != nil {
 		t.Errorf("delegation worktree base lost after prune-all: %v", err)
+	}
+}
+
+func TestWorktreesPruneAllSweepFailureReturnsError(t *testing.T) {
+	originalPrune := pruneAllCodeWorktrees
+	t.Cleanup(func() { pruneAllCodeWorktrees = originalPrune })
+	pruneAllCodeWorktrees = func(context.Context, string) (delegation.PruneAllResult, error) {
+		return delegation.PruneAllResult{Removed: 2}, nil
+	}
+	sweepErr := errors.New("git worktree list failed")
+	originalSweep := sweepStaleWorktreeDirs
+	t.Cleanup(func() { sweepStaleWorktreeDirs = originalSweep })
+	sweepStaleWorktreeDirs = func(context.Context, string, time.Time) (delegation.SweepResult, error) {
+		return delegation.SweepResult{}, sweepErr
+	}
+
+	cmd := newWorktreesCommand(&cliFlags{})
+	cmd.SetArgs([]string{"--prune-all"})
+	var out, errOut bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&errOut)
+	err := cmd.Execute()
+	if !errors.Is(err, sweepErr) {
+		t.Fatalf("prune-all error = %v, want wrapped %v", err, sweepErr)
+	}
+	if !strings.Contains(err.Error(), "sweep stale worktree leftovers") {
+		t.Errorf("prune-all error = %q, want it to name the sweep", err.Error())
 	}
 }

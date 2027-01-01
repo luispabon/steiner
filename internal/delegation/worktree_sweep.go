@@ -39,12 +39,14 @@ type SweepResult struct {
 func SweepStaleWorktreeDirs(ctx context.Context, projectRoot string, now time.Time) (SweepResult, error) {
 	worktreeMu.Lock()
 	defer worktreeMu.Unlock()
+	// The mutex wait is not ctx-bounded; the caller's goroutine is not awaited,
+	// so a cancelled sweep leaves the lock to the next holder.
+	if err := ctx.Err(); err != nil {
+		return SweepResult{}, err
+	}
 
 	root, err := worktreeRoot(projectRoot)
 	if err != nil {
-		return SweepResult{}, err
-	}
-	if err := ctx.Err(); err != nil {
 		return SweepResult{}, err
 	}
 	entries, err := listWorktreeEntriesHost(ctx, root, HostGitOptions{})
@@ -248,6 +250,9 @@ func (s *worktreeSweeper) sweepLockFile(path string) (bool, error) {
 	if err := lock.Release(); err != nil {
 		return false, fmt.Errorf("release worktree use-lock %s: %w", path, err)
 	}
+	// Deliberate exception to filelock's never-delete rule, matching
+	// removeWorktreeUseLockFile: the worktree has been gone for the whole max
+	// age and no holder exists, so nothing can still be using this path.
 	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return false, fmt.Errorf("remove orphaned worktree lock %s: %w", path, err)
 	}
