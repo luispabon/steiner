@@ -13,7 +13,9 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"strconv"
+	"sync"
 
 	"github.com/luispabon/steiner/internal/filelock"
 )
@@ -28,18 +30,58 @@ const (
 // rotateLockSuffix names the sibling lock file guarding one log's rotation.
 const rotateLockSuffix = ".rotate.lock"
 
+// rotationClaims holds the cleaned absolute paths this process has claimed for
+// rotation, so each log rotates at most once per process.
+var (
+	rotationMu     sync.Mutex
+	rotationClaims = map[string]struct{}{}
+)
+
+// claimRotation records key as claimed in this process and reports whether the
+// caller is the first to claim it.
+func claimRotation(key string) bool {
+	rotationMu.Lock()
+	defer rotationMu.Unlock()
+	if _, seen := rotationClaims[key]; seen {
+		return false
+	}
+	rotationClaims[key] = struct{}{}
+	return true
+}
+
+// rotationKey returns the cleaned absolute form of path, so relative and
+// absolute spellings of one log share a claim.
+func rotationKey(path string) string {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return filepath.Clean(path)
+	}
+	return abs
+}
+
 // RotateIfLarge rotates path when it is at least maxBytes large, keeping keep
 // generations: path.1 is the newest and path.<keep> the oldest, and content
 // beyond keep is dropped. A path that is missing, is smaller than maxBytes, or
 // is empty returns nil. A non-positive maxBytes or a keep below 1 disables
 // rotation.
 //
+// A process rotates a given log path at most once. The first call that reaches
+// the size check claims the cleaned absolute path, whether or not it rotated,
+// and every later call for that path in the same process returns nil. A live
+// writer in this process may still hold the file open, for example an
+// interactive session whose oneshot phase builds a runtime in-process, so a
+// second rename would split the log across two files. A log that grows past
+// maxBytes while its process runs therefore rotates on the next process start.
+// A stat failure claims nothing, so a later open in the same process can still
+// rotate the log.
+//
 // The shift is guarded by a non-blocking internal/filelock lock on
 // path.rotateLockSuffix, created only when a rotation is due. While another
-// process holds that lock, RotateIfLarge returns nil without rotating, so
-// processes sharing one project rotate the log at most once. On a platform or
-// filesystem without advisory locking the shift runs unprotected, which can
-// drop one generation of a log several processes open at the same moment.
+// process holds that lock, RotateIfLarge returns nil without rotating, and the
+// path stays claimed for this process. So processes sharing one project rotate
+// the log at most once. On a platform or filesystem without advisory locking
+// the shift runs unprotected, which can drop one generation of a log several
+// processes open at the same moment.
 //
 // Every failure is returned: the caller opens its log either way and decides
 // how to report it.
@@ -48,8 +90,11 @@ func RotateIfLarge(path string, maxBytes int64, keep int) error {
 		return nil
 	}
 	large, err := atLeast(path, maxBytes)
-	if err != nil || !large {
+	if err != nil {
 		return err
+	}
+	if !claimRotation(rotationKey(path)) || !large {
+		return nil
 	}
 	lock, err := filelock.TryAcquire(path + rotateLockSuffix)
 	if err != nil {
