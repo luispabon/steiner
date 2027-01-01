@@ -141,7 +141,24 @@ func shiftGenerations(path string, keep int) error {
 	if err := os.Rename(path, path+".1"); err != nil {
 		return fmt.Errorf("rotate log file: %w", err)
 	}
-	return nil
+	return removeOldGenerations(path, keep)
+}
+
+// removeOldGenerations deletes the generations above keep that the shift
+// cannot reach. A removal failure is reported after a successful shift.
+func removeOldGenerations(path string, keep int) error {
+	for i := keep + 1; ; i++ {
+		gen := path + "." + strconv.Itoa(i)
+		if _, err := os.Stat(gen); err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			return fmt.Errorf("stat rotated log file: %w", err)
+		}
+		if err := os.Remove(gen); err != nil {
+			return fmt.Errorf("remove rotated log file: %w", err)
+		}
+	}
 }
 
 // renameGeneration moves one rotated generation up a slot, treating a missing
