@@ -273,6 +273,35 @@ func TestResolveModelMetadataCatalogMissFallsThroughToModelsDev(t *testing.T) {
 	}
 }
 
+func TestCatalogContextOnlyLeavesMaxOutputUnknown(t *testing.T) {
+	writeModelsDevCache(t, "{}")
+	cfg := config.Config{
+		Providers: map[string]config.ProviderConfig{
+			"local": {Type: config.ProviderTypeOpenAICompat, BaseURL: "http://localhost:1"},
+		},
+		Models: config.ModelsConfig{Definitions: map[string]config.ModelConfig{
+			"main": {Provider: "local", ID: "main"},
+		}},
+	}
+	catalog := fakeModelCatalog{"local\x00main": {ContextWindow: 200000}}
+	rm, err := resolveReferenceWithLoader(context.Background(), &cfg, "main", true, http.DefaultClient, nil, catalog)
+	if err != nil {
+		t.Fatalf("resolveReferenceWithLoader() error = %v", err)
+	}
+	if rm.Facts.ContextWindow.Value != 200000 || rm.Facts.ContextWindow.Source != FactSourceCatalog {
+		t.Fatalf("ContextWindow = %+v, want catalog 200000", rm.Facts.ContextWindow)
+	}
+	if rm.Facts.MaxOutputTokens.Known {
+		t.Fatalf("MaxOutputTokens = %+v, want Known=false", rm.Facts.MaxOutputTokens)
+	}
+	if len(rm.Warnings) != 0 {
+		t.Fatalf("Warnings = %v, want none", rm.Warnings)
+	}
+	if rm.EffectiveLimits.NormalSummaryMaxTokens <= 0 {
+		t.Fatalf("NormalSummaryMaxTokens = %d, want positive", rm.EffectiveLimits.NormalSummaryMaxTokens)
+	}
+}
+
 func TestCatalogSourceEffortsDeepCopy(t *testing.T) {
 	catalog := fakeModelCatalog{
 		"router\x00model": {SupportedEfforts: []string{"low", "high"}},

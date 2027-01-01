@@ -1,0 +1,12 @@
+{
+  "object": "list",
+  "data": [
+    {"id": "main", "object": "model", "owned_by": "radiance", "max_model_len": 200000,
+     "root": "/models/x.rad", "parent": "swift-qwen4", "state": "resident",
+     "capabilities": {"chat": true, "tools": true, "reasoning": true, "image": true, "video": true,
+       "audio": false, "embedding": false, "logprobs": true, "decision": null,
+       "reasoning_efforts": ["none", "minimal", "low", "high", "xhigh"]}},
+    {"id": "Qwen/Qwen3-8B", "object": "model", "owned_by": "vllm", "max_model_len": 32768},
+    {"id": "plain", "object": "model"}
+  ]
+}

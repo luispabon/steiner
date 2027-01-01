@@ -361,7 +361,7 @@ Steiner asks configured providers which models they offer and adds them to the m
 
 - At startup, cached results load first. Providers with a missing or stale cache refresh in the background, and new entries appear in the picker as each provider answers. Steiner does not refresh again during the session.
 - A cached list stays fresh for seven days. Changing a provider's type or base URL invalidates its cache.
-- Discovered context windows, output limits, and reasoning efforts also feed model metadata. Settings on an alias still win.
+- Discovered context windows, output limits, and reasoning efforts also feed model metadata. Settings on an alias still win. OpenAI-compatible servers that publish `max_model_len` (vLLM, Radiance) supply the context window. After upgrading, the cache refreshes once automatically.
 - The picker shows `<provider>/<alias>` for configured aliases and `<provider>/<model-id>` for discovered models. An alias hides the matching raw entry.
 - The picker ranks models by how often you have switched to them, then aliases before raw entries, then by name. Switch counts are keyed by provider key and backend model ID, so renaming an alias keeps its count.
 - Discovery never writes model definitions back to your config, and API keys are never written to the cache.
@@ -381,7 +381,7 @@ Steiner needs each model's context window, output limit, and reasoning support. 
 
 The models.dev data is cached for seven days. When the cache is stale, Steiner refreshes it as needed and keeps using the old copy if the refresh fails.
 
-Generic types (`openai_compat`, `ollama`, `litellm`) front arbitrary backends, so Steiner cannot always tell which model sits behind an ID. When it cannot, it uses conservative context and output limits. If you know the real limits, set them on an [alias](#aliases) with `advanced.limits`.
+Generic types (`openai_compat`, `ollama`, `litellm`) front arbitrary backends, so Steiner cannot always tell which model sits behind an ID. When it cannot, it uses conservative context and output limits. If you know the real limits, set them on an [alias](#aliases) with `advanced.limits`. A server that reports `max_model_len` needs no `advanced.limits.context_window`. Output limit stays unknown unless you set `max_output_tokens`.
 
 ## Cache commands and files
 

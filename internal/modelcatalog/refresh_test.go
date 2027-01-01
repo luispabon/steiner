@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -85,6 +87,36 @@ func TestServiceRefreshFallsThroughOnCacheStatusError(t *testing.T) {
 	got := service.RefreshAll(context.Background(), []Endpoint{{Alias: "local", Type: "openai_compat", BaseURL: "current"}}, RefreshOptions{})
 	if !called || got.Results[0].Status == RefreshStatusFreshSkipped {
 		t.Fatalf("refresh: called=%v report=%+v", called, got)
+	}
+}
+
+func TestServiceRefreshPersistsOpenAICompatMaxModelLen(t *testing.T) {
+	fixture, err := os.ReadFile("testdata/openai_compat_models.json")
+	if err != nil {
+		t.Fatalf("read fixture: %v", err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(fixture)
+	}))
+	defer server.Close()
+
+	cache := NewCache(t.TempDir())
+	service := NewService(nil, cache, NewStore(filepath.Join(t.TempDir(), "popularity.json")), server.Client())
+	endpoint := Endpoint{Alias: "radiance", Type: "openai_compat", BaseURL: server.URL}
+	if got := service.RefreshAll(context.Background(), []Endpoint{endpoint}, RefreshOptions{Force: true}); got.Results[0].Status != RefreshStatusUpdated {
+		t.Fatalf("refresh: %+v", got)
+	}
+
+	cfg := &config.Config{Providers: map[string]config.ProviderConfig{
+		"radiance": {Type: config.ProviderTypeOpenAICompat, BaseURL: server.URL},
+	}}
+	model, found := service.Model(cfg, "radiance", "main")
+	if !found || model.ContextLength != 200000 {
+		t.Fatalf("model: found=%v context=%d, want 200000", found, model.ContextLength)
+	}
+	want := []string{"none", "minimal", "low", "high", "xhigh"}
+	if !reflect.DeepEqual(model.SupportedEfforts, want) {
+		t.Fatalf("efforts=%v, want %v", model.SupportedEfforts, want)
 	}
 }
 
