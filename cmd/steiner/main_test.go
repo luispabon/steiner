@@ -99,6 +99,11 @@ func TestMain(m *testing.M) {
 	// command execution, so the hook is disabled for the run.
 	cobra.MousetrapHelpText = ""
 
+	// Runtime builds start a background startup prune that shells out to git
+	// and logs asynchronously. Keep it out of the shared test process so its
+	// warning cannot land in another test's slog capture handler.
+	runRuntimeStatePrune = func(context.Context, string) {}
+
 	tmp, err := os.MkdirTemp("", "steiner-cmd-test")
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "failed to create temp dir for cmd tests: %v\n", err)

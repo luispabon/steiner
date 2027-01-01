@@ -91,6 +91,8 @@ func (m *Model) closeFileIndex() {
 		m.fileIndex = nil
 		// Close waits for a running scan, so it must not hold the update loop;
 		// Close stays safe to call twice and from any goroutine.
+		// Best-effort: the process may have closed the slog file before this
+		// detached goroutine finishes.
 		go func() {
 			start := time.Now()
 			idx.Close()

@@ -130,12 +130,12 @@ func buildRuntimeCore(ctx context.Context, cmd *cobra.Command, flags *cliFlags, 
 	}
 	engine, err := buildRuntimeEngine(ctx, &rt, &prepared, flags)
 	if err != nil {
-		closeRuntime(&rt)
+		closeRuntimeAndLog(&rt)
 		return cliRuntime{}, err
 	}
 	servers, err := connectRuntimeServers(ctx, &prepared, flags, &rt, engine.sandbox)
 	if err != nil {
-		closeRuntime(&rt)
+		closeRuntimeAndLog(&rt)
 		return cliRuntime{}, err
 	}
 
@@ -145,7 +145,7 @@ func buildRuntimeCore(ctx context.Context, cmd *cobra.Command, flags *cliFlags, 
 	}
 	historyWriter, sessionStore, err := buildRuntimeSessionStores(engine.homeDir)
 	if err != nil {
-		closeRuntime(&rt)
+		closeRuntimeAndLog(&rt)
 		return cliRuntime{}, err
 	}
 	sharedInput, approvalInput, approvalClose := buildRuntimeInputs(cmd.InOrStdin())
@@ -188,15 +188,16 @@ func buildRuntimeCore(ctx context.Context, cmd *cobra.Command, flags *cliFlags, 
 }
 
 func attachRuntimeObservability(rt *cliRuntime, cmd *cobra.Command, flags *cliFlags, cfg config.Config, options runtimeOptions) error {
-	events, closeFn, err := buildRuntimeEventSink(cfg, cmd, flags, options.Events, options.ConfigureGlobalLogger)
+	events, closeFn, closeLog, err := buildRuntimeEventSink(cfg, cmd, flags, options.Events, options.ConfigureGlobalLogger)
 	if err != nil {
 		return err
 	}
 	// Flush now while the configured slog writer is open: a later build error
-	// closes it through closeRuntime, before the deferred flush would run.
+	// closes it through closeRuntimeAndLog, before the deferred flush would run.
 	flushDialogWarnings(flags)
 	rt.events = events
 	rt.closeFn = closeFn
+	rt.closeLog = closeLog
 	sl := flags.startupLog
 	sl.step("Logging", runtimeLogDetail(cfg, flags))
 	if flags.trustResolved {
@@ -204,19 +205,19 @@ func attachRuntimeObservability(rt *cliRuntime, cmd *cobra.Command, flags *cliFl
 	}
 	diagnosticsWriter, err := buildRuntimeDiagnostics(cfg)
 	if err != nil {
-		closeRuntime(rt)
+		closeRuntimeAndLog(rt)
 		return err
 	}
 	rt.diagnostics = diagnosticsWriter
 	delegationLogger, err := buildDelegationLogger(cfg, flags, diagnosticsWriter)
 	if err != nil {
-		closeRuntime(rt)
+		closeRuntimeAndLog(rt)
 		return err
 	}
 	rt.delegationLogger = delegationLogger
 	streamErrorLog, err := buildStreamErrorLogger(cfg, flags, diagnosticsWriter)
 	if err != nil {
-		closeRuntime(rt)
+		closeRuntimeAndLog(rt)
 		return fmt.Errorf("build stream error logger: %w", err)
 	}
 	rt.streamErrorLog = streamErrorLog

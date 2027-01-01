@@ -132,6 +132,7 @@ type cliRuntime struct {
 	sharedInput                  *bufio.Reader
 	approvalIn                   *bufio.Reader
 	closeFn                      func() error
+	closeLog                     func() error // process slog file, closed after the final shutdown log
 	historyWriter                *history.Writer
 	sessionStore                 *session.Store
 	delegationSessionStore       *delegation.SessionStore
@@ -218,11 +219,33 @@ func defaultBuildRuntime(ctx context.Context, cmd *cobra.Command, flags *cliFlag
 }
 
 // closeRuntime tears the runtime down, timing every step (closeRuntimeSteps)
-// so a slow or hung exit names the step responsible.
+// so a slow or hung exit names the step responsible. It does not close the
+// slog file: the owner closes it through closeRuntimeLog after its last log
+// line, or closeRuntimeAndLog when it has no cleanup of its own to log.
 func closeRuntime(rt *cliRuntime) {
 	for _, step := range closeRuntimeSteps(rt) {
 		timeStep(step.name, step.fn)
 	}
+}
+
+// closeRuntimeAndLog tears the runtime down and closes the slog file right
+// after, for owners whose cleanup has no log lines of its own.
+func closeRuntimeAndLog(rt *cliRuntime) {
+	closeRuntime(rt)
+	closeRuntimeLog(rt)
+}
+
+// closeRuntimeLog closes the runtime's slog file once. It is nil-safe and
+// idempotent so an owner can close it explicitly and still keep a safety
+// defer.
+func closeRuntimeLog(rt *cliRuntime) {
+	if rt == nil || rt.closeLog == nil {
+		return
+	}
+	closer := rt.closeLog
+	rt.closeLog = nil
+	// Best effort: the process is tearing down and no sink remains open.
+	_ = closer()
 }
 
 // emitCloseWarning emits a session_health warning diagnostic event if err is

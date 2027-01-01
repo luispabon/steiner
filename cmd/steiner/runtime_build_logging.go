@@ -19,7 +19,11 @@ import (
 	"github.com/luispabon/steiner/internal/provider"
 )
 
-func buildRuntimeEventSink(cfg config.Config, cmd *cobra.Command, flags *cliFlags, base evt.EventSink, configureGlobalLogger bool) (evt.EventSink, func() error, error) {
+// buildRuntimeEventSink returns the event sink together with two closers:
+// closeFn closes the runtime's sinks and closeLog closes only the process slog
+// file. The owner closes closeLog after its final log line, because closing the
+// slog file from closeFn would drop the shutdown timing lines that follow.
+func buildRuntimeEventSink(cfg config.Config, cmd *cobra.Command, flags *cliFlags, base evt.EventSink, configureGlobalLogger bool) (evt.EventSink, func() error, func() error, error) {
 	events := base
 	if events == nil {
 		events = evt.EventSink(evt.NoopSink{})
@@ -35,14 +39,14 @@ func buildRuntimeEventSink(cfg config.Config, cmd *cobra.Command, flags *cliFlag
 	if configureGlobalLogger {
 		slogWriter, closer, err := runtimeSlogWriter(logFile)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		output.ConfigureLogger(slogWriter, cfg.Logging.Level)
 		slogCloser = closer
 	}
 
 	if strings.TrimSpace(logFile) == "" {
-		return events, slogCloser, nil
+		return events, nil, slogCloser, nil
 	}
 	fileSink, err := output.NewFileLogSink(logFile, output.FileLogOptions{
 		ThinkingChunk:           cfg.Logging.ThinkingChunk,
@@ -60,9 +64,9 @@ func buildRuntimeEventSink(cfg config.Config, cmd *cobra.Command, flags *cliFlag
 			flushDialogWarnings(flags)
 			_ = slogCloser()
 		}
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	return output.NewMultiSink(events, fileSink), joinClosers(slogCloser, fileSink.Close), nil
+	return output.NewMultiSink(events, fileSink), fileSink.Close, slogCloser, nil
 }
 
 // runtimeSlogWriter picks the destination for the process-wide slog handler:

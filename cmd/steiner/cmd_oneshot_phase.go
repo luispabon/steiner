@@ -230,7 +230,7 @@ func (r phaseRunner) RunPhase(ctx context.Context, in oneshot.PhaseRunInput) (on
 	r.runner.recallArchive = phaseRecallArchive(&r.runner.runtime, in.Session.ID)
 	// closeRuntime runs after RunPhaseOnDriver has already shut the sub-agents
 	// down and settled the driver, so its own shutdown is a no-op on failure.
-	defer closeRuntime(&r.runner.runtime)
+	defer closeRuntimeAndLog(&r.runner.runtime)
 	resetFallbackModelWarnings()
 
 	rt := &r.runner.runtime
